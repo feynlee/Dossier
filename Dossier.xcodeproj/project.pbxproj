@@ -123,6 +123,7 @@
 				Forms/FormCatalogCore.swift,
 				Forms/FormField.swift,
 				Forms/FormMatching.swift,
+				Models/Relation.swift,
 				Parsing/SimpleDate.swift,
 				Security/Sealer.swift,
 				Security/VaultKeys.swift,

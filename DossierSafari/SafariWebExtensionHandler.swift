@@ -16,9 +16,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
     nonisolated func beginRequest(with context: NSExtensionContext) {
         let item = context.inputItems.first as? NSExtensionItem
-        let message = item?.userInfo?[SFExtensionMessageKey] as? [String: Any] ?? [:]
+        let received = item?.userInfo?[SFExtensionMessageKey] as? [String: Any] ?? [:]
         nonisolated(unsafe) let context = context
-        nonisolated(unsafe) let message = message
+        nonisolated(unsafe) let message = received
         Task { @MainActor in
             let reply = await Self.handle(message)
             let response = NSExtensionItem()
@@ -72,7 +72,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             item["token"] = field.id
             item["field"] = field.label
             item["filled"] = !field.currentValue.isEmpty
-            item["alternatives"] = alternatives(to: entry, in: catalog).map(describe)
+            item["alternatives"] = alternatives(to: entry, in: catalog).map { describe($0) }
             result.append(item)
         }
         return [
