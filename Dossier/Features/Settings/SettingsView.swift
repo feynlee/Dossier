@@ -150,10 +150,16 @@ struct SettingsView: View {
                     if !autoFillEnabled {
                         Button("Turn On in Settings", systemImage: "gear") { ASSettingsHelper.openCredentialProviderAppSettings() }
                     }
+                    NavigationLink {
+                        SafariSettingsView()
+                    } label: {
+                        TileRow(symbol: "safari", badge: nil, title: "Safari", subtitle: "Fill whole web forms, and choose what Safari can fill")
+                    }
+                    .accessibilityIdentifier("settings safari")
                 } header: {
                     Text("AutoFill")
                 } footer: {
-                    Text("Fill a field in Safari, Chrome or any app with one of your values, after Face ID. Turn on Dossier in Settings › General › AutoFill & Passwords.")
+                    Text("Fill a field in Safari, Chrome or any app with one of your values, after Face ID. Turn on Dossier in Settings › General › AutoFill & Passwords. In Safari, Dossier can also fill a whole form.")
                 }
 
                 Section {

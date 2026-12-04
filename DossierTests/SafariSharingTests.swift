@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+@testable import Dossier
+
+struct SafariSharingTests {
+    @Test func sortsSlotsIntoTheKindsYouChooseFrom() {
+        #expect(SafariSharing.kind(ofSlot: "you.givenName") == .names)
+        #expect(SafariSharing.kind(ofSlot: "you.dateOfBirth") == .names)
+        #expect(SafariSharing.kind(ofSlot: "you.alienNumber") == .numbers)
+        #expect(SafariSharing.kind(ofSlot: "passport.number") == .numbers)
+        #expect(SafariSharing.kind(ofSlot: "licence.expiryDate") == .numbers)
+        #expect(SafariSharing.kind(ofSlot: "address.street") == .address)
+        #expect(SafariSharing.kind(ofSlot: "previousAddress.city") == .address)
+        #expect(SafariSharing.kind(ofSlot: "you.detail.email") == .address)
+        #expect(SafariSharing.kind(ofSlot: "you.detail.blood-type") == .other)
+        #expect(SafariSharing.kind(ofSlot: "trip.departure") == .travel)
+        #expect(SafariSharing.kind(ofSlot: "family.father.fullName") == .family)
+    }
+
+    @Test func sharesNamesAddressAndNumbersByDefault() {
+        let defaults = Set(SafariSharing.Kind.allCases.filter(\.isOnByDefault))
+        #expect(defaults == [.names, .address, .numbers])
+    }
+
+    /// The Safari page script copies the app's scan and fill code. Every line of the app's code must still be
+    /// in it, so the two never drift apart.
+    @Test func safariPageScriptHasTheAppsScanAndFillCode() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "DossierSafari/content.js")
+        let script = try String(contentsOf: url, encoding: .utf8)
+        let lines = (WebFillScript.scan + "\n" + WebFillScript.fill).split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0 != "return fields;" && $0 != "return results;" }
+        let missing = lines.filter { !script.contains($0) }
+        #expect(missing.isEmpty, "Copy WebFillScript changes into DossierSafari/content.js: \(missing.prefix(3))")
+    }
+}
