@@ -27,7 +27,10 @@ struct SafariSharingTests {
     @Test func safariPageScriptHasTheAppsScanAndFillCode() throws {
         let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "DossierSafari/content.js")
         let script = try String(contentsOf: url, encoding: .utf8)
-        let lines = (WebFillScript.scan + "\n" + WebFillScript.fill).split(separator: "\n")
+        // The helpers end in "};" with no newline, so the next line joins them. Split there too.
+        let lines = (WebFillScript.scan + "\n" + WebFillScript.fill)
+            .replacingOccurrences(of: "};", with: "};\n")
+            .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && $0 != "return fields;" && $0 != "return results;" }
         let missing = lines.filter { !script.contains($0) }
