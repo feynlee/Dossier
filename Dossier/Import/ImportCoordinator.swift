@@ -224,6 +224,9 @@ final class ImportCoordinator {
                     document.relatedHash = other.contentHash
                     document.kindRaw = other.kindRaw
                     document.title = other.title
+                    // Kept for "Use New File", so a later change to this file is noticed.
+                    document.fileSize = info?.size ?? 0
+                    document.fileModifiedAt = info?.modified
                     try? context.save()
                     continue
                 }
@@ -556,7 +559,8 @@ final class ImportCoordinator {
                 other.fileName = name
                 other.fileSize = size
                 other.fileModifiedAt = modified
-                other.contentHash = hash
+                // An exact copy has no hash of its own ("pending-…"): the content is the same, so keep the hash.
+                if !hash.hasPrefix(SourceDocument.pendingPrefix) { other.contentHash = hash }
                 other.sourceMissing = false
             } else {
                 finishDecision(document)
