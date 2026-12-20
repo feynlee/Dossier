@@ -31,10 +31,11 @@ struct AddFieldsSheet: View {
                 Section {
                 } header: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Need specific fields?").font(.title2.bold()).foregroundStyle(.primary)
+                        // Label colours, not .primary: a header shows .primary in its own secondary colour.
+                        Text("Need specific fields?").font(.title2.bold()).foregroundStyle(Color(uiColor: .label))
                         Text("By default, Dossier reads what it thinks is important in each file. To ask for specific fields, select files and add them.")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(uiColor: .secondaryLabel))
                     }
                     .textCase(nil)
                 }
