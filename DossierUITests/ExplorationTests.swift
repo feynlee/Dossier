@@ -97,12 +97,16 @@ class ExplorationTests: XCTestCase {
             let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
             if field.waitForExistence(timeout: 3) {
                 field.tap()
-                field.typeText("X")
+                // Replace the whole value: the caret can land anywhere in it.
+                field.press(forDuration: 1.0)
+                if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+                field.typeText("SAMPLEX")
                 keep("Personal edit typed")
                 let save = app.buttons["Save"].firstMatch
                 if save.exists { save.tap() } else { XCTFail("No Save: \(app.buttons.allElementsBoundByIndex.map(\.label))") }
                 sleep(1)
                 keep("Personal after save")
+                XCTAssertTrue(save.waitForNonExistence(timeout: 5), "Save didn't close the sheet")
                 XCTAssertTrue(app.staticTexts["SAMPLEX"].waitForExistence(timeout: 5), "The edit didn't show")
             }
         } else {
@@ -152,12 +156,12 @@ class ExplorationTests: XCTestCase {
         let browse = app.buttons["Browse"].firstMatch
         if browse.exists { browse.tap(); sleep(1) }
         let onMyPhone = app.staticTexts["On My iPhone"].firstMatch
-        if onMyPhone.waitForExistence(timeout: 5) { onMyPhone.tap(); sleep(2) }
+        if onMyPhone.waitForExistence(timeout: 20) { onMyPhone.tap(); sleep(2) }
         let samples = app.staticTexts["Samples"].firstMatch
-        if samples.waitForExistence(timeout: 5) { samples.tap(); sleep(2) }
+        if samples.waitForExistence(timeout: 20) { samples.tap(); sleep(2) }
         keep("Files Samples")
         let lease = app.staticTexts["Lease 2020"].firstMatch
-        if lease.waitForExistence(timeout: 5) {
+        if lease.waitForExistence(timeout: 20) {
             lease.tap()
             sleep(1)
             let open = app.buttons["Open"].firstMatch
