@@ -108,6 +108,18 @@ nonisolated struct KeyDocuments: Codable, Equatable, Sendable {
         if Self.automaticKinds.contains(kind), !hidden.contains(hash) { hidden.append(hash) }
     }
 
+    /// Whether the list names this content hash at all.
+    func mentions(_ hash: String) -> Bool {
+        pinned.contains(hash) || hidden.contains(hash) || order.contains(hash)
+    }
+
+    /// A document's file changed, so its content hash did: keep it pinned, taken out and in place.
+    mutating func rename(_ old: String, to new: String) {
+        pinned = pinned.map { $0 == old ? new : $0 }
+        hidden = hidden.map { $0 == old ? new : $0 }
+        order = order.map { $0 == old ? new : $0 }
+    }
+
     /// Saves the stack's order as shown, top of the screen first.
     mutating func reorder(_ hashes: [String]) {
         order = hashes

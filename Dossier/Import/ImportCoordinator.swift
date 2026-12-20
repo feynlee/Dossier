@@ -438,7 +438,7 @@ final class ImportCoordinator {
         for fact in document.facts { context.delete(fact) }
         for event in document.travel { context.delete(event) }
 
-        document.contentHash = hash
+        Self.rehash(document, to: hash, context: context)
         document.kindRaw = kind.rawValue
         // Documents often print titles in capitals; the design system uses sentence case.
         document.title = reading.title.isEmpty || reading.title == reading.title.uppercased() ? kind.displayName : reading.title
@@ -556,7 +556,7 @@ final class ImportCoordinator {
                 other.fileName = name
                 other.fileSize = size
                 other.fileModifiedAt = modified
-                other.contentHash = hash
+                Self.rehash(other, to: hash, context: context)
                 other.sourceMissing = false
             } else {
                 finishDecision(document)
@@ -569,6 +569,22 @@ final class ImportCoordinator {
             finishDecision(document)
         }
         try? context.save()
+    }
+
+    /// Gives a document its new content hash (its file changed, after Edit Pages say) and moves everything
+    /// keyed by the old one along: its place in Key documents, and "Keep both" and "Same as" links on others.
+    static func rehash(_ document: SourceDocument, to hash: String, context: ModelContext) {
+        let old = document.contentHash
+        document.contentHash = hash
+        guard old != hash else { return }
+        if KeyDocuments.current.mentions(old) { KeyDocuments.update { $0.rename(old, to: hash) } }
+        let others = (try? context.fetch(FetchDescriptor<SourceDocument>())) ?? []
+        for other in others where other !== document {
+            if other.relatedHash == old { other.relatedHash = hash }
+            if other.keptAlongside.contains(old) {
+                other.keptAlongside = other.keptAlongside.map { $0 == old ? hash : $0 }
+            }
+        }
     }
 
     // MARK: Removing
