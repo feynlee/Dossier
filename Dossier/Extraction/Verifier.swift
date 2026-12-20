@@ -88,6 +88,13 @@ nonisolated enum Verifier {
 
     // MARK: Identification numbers
 
+    /// The last four letters and digits of a number, which Dossier shows and Siri says without Face ID.
+    /// Spaces and dashes don't count ("123 456 789" gives "6789"). A number of four or fewer is never shown.
+    static func hint(_ value: String) -> String {
+        let characters = value.filter { $0.isLetter || $0.isNumber }
+        return characters.count > 4 ? String(characters.suffix(4)) : ""
+    }
+
     /// Whether a value the model called a number is an identification number to keep hidden, rather than an
     /// amount, a date, a time or a measurement ("$2,950.00", "2023-10-02" and "32 ng/mL" were hidden in testing,
     /// so Siri said "a number ending in 0000").
