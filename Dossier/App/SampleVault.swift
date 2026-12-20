@@ -98,6 +98,8 @@ enum SampleVault {
         }
         try? context.save()
         UserDefaults.standard.set(true, forKey: "hasOnboarded")
+        // Each run starts with the sample's own Key documents: none pinned, taken out or reordered.
+        UserDefaults.standard.removeObject(forKey: KeyDocuments.storageKey)
     }
 
     /// A one-page PDF that says what it is.
