@@ -27,6 +27,8 @@ struct AddAddressView: View {
                 } footer: {
                     Text("Marked as added by you. It isn’t checked against a document.")
                 }
+                // Dates are stored as calendar days at midnight UTC.
+                .environment(\.timeZone, .gmt)
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(Color.dsWarning)
                 }
