@@ -104,6 +104,47 @@ final class VaultNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
     }
 
+    func testKeyDocumentsAreAWalletNotAList() {
+        // The cards sit in a scroll view, so they can fly forward; the Vault is no list in this layout.
+        let card = app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "No passport card")
+        XCTAssertFalse(app.collectionViews.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"].exists, "The card is in a list")
+
+        // A tap brings it forward over the Vault; a tap on the card puts it back.
+        card.tap()
+        let focused = app.buttons["focused card"]
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't come forward")
+        keepScreenshot("Card forward")
+        focused.tap()
+        XCTAssertTrue(focused.waitForNonExistence(timeout: 5), "Tapping the card didn't put it back")
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "The card isn't back in the deck")
+    }
+
+    func testDraggingACardReordersTheDeck() {
+        // The sample vault has one Key document in use: pin the medical exam too, from Edit.
+        tap(app.buttons["edit key documents"])
+        tap(app.buttons["pin key document"])
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Medical exam'")).firstMatch)
+        while !app.navigationBars["Vault"].exists, app.navigationBars.firstMatch.buttons.firstMatch.exists { goBack() }
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card '"))
+        let pinned = app.buttons["card Li · Medical exam I-693 · 2024-02-10"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5), "The exam didn't join the deck")
+        XCTAssertGreaterThanOrEqual(cards.count, 2)
+        keepScreenshot("Deck with two cards")
+        let top = cards.element(boundBy: 0)
+        let topID = top.identifier
+        let start = top.frame.minY
+        // Touch and hold the top card, then drag it below the next one.
+        top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+            .press(forDuration: 0.6, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).withOffset(CGVector(dx: 0, dy: 90)))
+        let moved = app.buttons[topID]
+        let end = Date().addingTimeInterval(3)
+        while Date() < end, moved.frame.minY <= start + 1 { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertGreaterThan(moved.frame.minY, start + 20, "The top card didn't move down the deck")
+        keepScreenshot("Deck reordered")
+    }
+
     func testSearchIsNotInTheToolbar() {
         // Search is on the page: pull down to open it. The toolbar has only More and +.
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
@@ -111,13 +152,25 @@ final class VaultNavigationTests: XCTestCase {
     }
 
     func testPullingDownOpensSearch() {
-        let list = app.collectionViews.firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 5))
-        list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        // The Vault is a scroll view in its wallet layout, not a list.
+        let list = app.windows.firstMatch
+        XCTAssertTrue(app.staticTexts["Key documents"].waitForExistence(timeout: 5))
+        // Start the pull on a card: the cards' touch-and-hold mustn't stop the Vault from scrolling.
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card '")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5), "Pulling down didn't show search")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Pulling down didn't put the keyboard up for search")
         keepScreenshot("Pulled down to search")
+    }
+
+    func testPullingDownBelowTheCardsOpensSearch() {
+        let list = app.windows.firstMatch
+        XCTAssertTrue(app.staticTexts["Key documents"].waitForExistence(timeout: 5))
+        list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+            .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Pulling down didn't put the keyboard up for search")
     }
 
     func testPersonalInformationIsATabNotAVaultRow() {

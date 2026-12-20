@@ -127,20 +127,12 @@ nonisolated struct KeyDocuments: Codable, Equatable, Sendable {
 
 // MARK: Wallet
 
-/// Key documents as a stack of cards at the top of the Vault. Tapping a card brings it forward.
-/// IDs that expired or were renewed leave the stack and stay on the shelves.
-struct WalletStack: View {
-    /// Back to front: the last card is drawn whole.
-    let documents: [SourceDocument]
-    /// Called when you tap a card.
-    var onSelect: (SourceDocument) -> Void = { _ in }
-    /// True while the cards are drawn forward on top of the Vault: the stack keeps its place, empty.
-    var isLifted = false
-    /// Where each card is on screen, by content hash, so the cards can come forward from there.
-    var onFrame: (String, CGRect) -> Void = { _, _ in }
-
-    static let cardHeight: CGFloat = 196
-    static let peek: CGFloat = 54
+/// Which Key documents are in the wallet, and the size of its cards. The deck draws them (`WalletDeck`).
+/// IDs that expired or were renewed leave the wallet and stay on the shelves.
+enum WalletStack {
+    static let cardHeight: CGFloat = 200
+    /// How much of each card shows above the next one in the deck.
+    static let peek: CGFloat = 56
 
     /// The Key documents among these, top of the screen first.
     static func cards(_ documents: [SourceDocument], keys: KeyDocuments, status: (SourceDocument) -> DocumentLifecycle.Status) -> [SourceDocument] {
@@ -148,29 +140,6 @@ struct WalletStack: View {
             $0.hasBeenRead && keys.contains(hash: $0.contentHash, kind: $0.kind, isInUse: !status($0).isEnded)
         }
         return keys.sorted(chosen, hash: { $0.contentHash }, kind: { $0.kind }, person: { $0.libraryPerson ?? "" })
-    }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            ForEach(Array(documents.enumerated()), id: \.element.persistentModelID) { index, document in
-                Button { onSelect(document) } label: {
-                    WalletCard(document: document, isFront: index == documents.count - 1)
-                        .frame(height: Self.cardHeight)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("card \(document.libraryName ?? document.title)")
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame(document.contentHash, $0) }
-                .contextMenu {
-                    Button("Remove from Key Documents", systemImage: "rectangle.stack.badge.minus") {
-                        KeyDocuments.update { $0.remove(document.contentHash, kind: document.kind) }
-                    }
-                }
-                .offset(y: CGFloat(index) * Self.peek)
-            }
-        }
-        .opacity(isLifted ? 0 : 1)
-        .frame(height: Self.cardHeight + CGFloat(max(documents.count - 1, 0)) * Self.peek, alignment: .top)
-        .padding(.vertical, 4)
     }
 }
 

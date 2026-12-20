@@ -14,7 +14,7 @@ struct AttentionSection: View {
 
     var body: some View {
         if !decisions.isEmpty || !removed.isEmpty {
-            Section("Needs your attention") {
+            VaultGroup("Needs your attention") {
                 ForEach(decisions) { document in
                     Button { deciding = document } label: {
                         TileRow(
