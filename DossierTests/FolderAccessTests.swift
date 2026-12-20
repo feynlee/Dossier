@@ -114,6 +114,18 @@ struct ReconcilerTests {
         #expect(entry.status == .agreed(count: 2))
     }
 
+    @Test func countriesWithACommonFirstWordDiffer() {
+        let key = ProfileKey.nationality
+        let entry = Reconciler.reconcile(key, candidates: [
+            candidate("United States", from: "Passport", key: key),
+            candidate("United Kingdom", from: "Visa", priority: 1, key: key),
+        ])
+        #expect(entry.status == .conflict)
+        #expect(Reconciler.equivalent("SWEDEN", "SWEDISH", key: key))
+        #expect(Reconciler.equivalent("CHINA", "CHINESE", key: key))
+        #expect(!Reconciler.equivalent(Reconciler.normalize("South Korea", for: key), Reconciler.normalize("South Africa", for: key), key: key))
+    }
+
     @Test func leavesDoubtfulReadingsOutOfTheCompiledValue() {
         let key = ProfileKey.surname
         let entry = Reconciler.reconcile(key, candidates: [
