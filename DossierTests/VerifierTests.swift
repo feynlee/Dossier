@@ -17,6 +17,13 @@ struct VerifierTests {
         #expect(results.first { $0.key == .dateOfBirth }?.status == .verified)
     }
 
+    @Test func hintSkipsSpacesAndHidesShortNumbers() {
+        #expect(Verifier.hint("L898902C3") == "02C3")
+        #expect(Verifier.hint("123 456 789") == "6789")
+        #expect(Verifier.hint("A-12") == "")
+        #expect(Verifier.hint("1234") == "")
+    }
+
     @Test func doesNotCompareNationalityNamesWithZoneCodes() throws {
         let results = Verifier.verify([.init(key: .nationality, value: "UTOPIAN", page: 1)], pages: [["UTOPIAN"]], mrz: mrz, license: nil)
         let nationality = try #require(results.first { $0.key == .nationality })

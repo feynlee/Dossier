@@ -50,7 +50,7 @@ enum KnowledgeSnapshot {
         }
         return KnowledgeValue(
             text: VaultReader.value(of: fact),
-            hint: fact.isSensitive ? fact.sealedHint.flatMap { try? Sealer.shared.open($0) } : nil,
+            hint: fact.isSensitive ? fact.sealedHint.flatMap { try? Sealer.shared.open($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil,
             isSensitive: fact.isSensitive, strength: strength,
             factID: "\(source.contentHash)|\(fact.fieldID)",
             fingerprint: fact.fingerprint?.base64EncodedString()

@@ -309,7 +309,7 @@ final class ImportCoordinator {
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
-                sealedHint: sensitive ? try sealer.seal(String(item.value.suffix(4)), sensitive: false) : nil,
+                sealedHint: sensitive ? try sealer.seal(Verifier.hint(item.value), sensitive: false) : nil,
                 status: item.status,
                 check: item.check,
                 page: item.page
@@ -360,7 +360,7 @@ final class ImportCoordinator {
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
-                sealedHint: sensitive ? try sealer.seal(String(item.value.suffix(4)), sensitive: false) : nil,
+                sealedHint: sensitive ? try sealer.seal(Verifier.hint(item.value), sensitive: false) : nil,
                 status: item.status,
                 check: item.check,
                 page: item.page
@@ -456,7 +456,7 @@ final class ImportCoordinator {
             let fact = Fact(
                 key: item.key,
                 sealedValue: try sealer.seal(item.value, sensitive: item.key.isSensitive),
-                sealedHint: item.key.isSensitive ? try sealer.seal(String(item.value.suffix(4)), sensitive: false) : nil,
+                sealedHint: item.key.isSensitive ? try sealer.seal(Verifier.hint(item.value), sensitive: false) : nil,
                 status: item.status,
                 check: item.check,
                 page: item.page
