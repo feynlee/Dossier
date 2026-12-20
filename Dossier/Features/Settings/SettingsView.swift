@@ -142,11 +142,13 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent {
-                        Text(autoFillEnabled ? "On" : "Off")
-                    } label: {
+                    // Not LabeledContent: with a two-line label it puts the value on a line of its own.
+                    HStack {
                         TileRow(symbol: "character.cursor.ibeam", badge: nil, title: "AutoFill in other apps", subtitle: "Touch and hold a field › AutoFill › Dossier")
+                        Spacer(minLength: 8)
+                        Text(autoFillEnabled ? "On" : "Off").foregroundStyle(.secondary)
                     }
+                    .accessibilityElement(children: .combine)
                     if !autoFillEnabled {
                         Button("Turn On in Settings", systemImage: "gear") { ASSettingsHelper.openCredentialProviderAppSettings() }
                     }
