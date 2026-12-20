@@ -34,7 +34,8 @@ struct ProfileDetails {
     var isEmpty: Bool { you.isEmpty && family.isEmpty }
 
     static func build(documents: [SourceDocument]) -> ProfileDetails {
-        let facts = documents
+        // Only your documents: a family member's document holds their details, not yours.
+        let facts = documents.owners
             .filter { !$0.isGone && $0.isReady }
             .flatMap(\.facts)
             // Details about people, not what a document records (test results, vaccine doses).
