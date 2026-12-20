@@ -27,15 +27,16 @@ struct AddFieldsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                // In the header, not a row: an inset-grouped row clips text at its rounded corners.
                 Section {
+                } header: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Need specific fields?").font(.title2.bold())
+                        Text("Need specific fields?").font(.title2.bold()).foregroundStyle(.primary)
                         Text("By default, Dossier reads what it thinks is important in each file. To ask for specific fields, select files and add them.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .textCase(nil)
                 }
 
                 Section {
