@@ -179,8 +179,7 @@ struct VaultView: View {
         // A tapped card comes forward over the whole Vault, its title bar too, like a card in Apple Wallet.
         .overlay {
             WalletFocusView(
-                cards: walletCards, focused: showsLibrary ? focusedCard : nil, namespace: walletSpace,
-                onSelect: { card in withAnimation(Self.cardSpring) { focusedCard = card } },
+                focused: showsLibrary ? focusedCard : nil, namespace: walletSpace,
                 onClose: { then in putCardsBack(then: then) },
                 onOpen: { path.append(.document($0.persistentModelID)) }
             )
@@ -340,7 +339,7 @@ struct VaultView: View {
                         }
                         .padding(.horizontal, 20)
                         WalletDeck(
-                            cards: cards, namespace: walletSpace, isLifted: focusedCard != nil,
+                            cards: cards, namespace: walletSpace, lifted: focusedCard?.contentHash,
                             onSelect: bringForward,
                             onReorder: { hashes in KeyDocuments.update { $0.reorder(hashes) } }
                         )

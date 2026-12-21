@@ -14,8 +14,9 @@ struct WalletDeck: View {
     let cards: [SourceDocument]
     /// The namespace the deck and the focus view share, so a card can fly between them.
     let namespace: Namespace.ID
-    /// True while a card is forward: the cards are drawn by the focus view, and the deck keeps its place.
-    let isLifted: Bool
+    /// The card brought forward, by content hash: the focus view draws it, and the deck keeps its place.
+    /// The other cards fade and sink while it's forward, so only that card shows.
+    let lifted: String?
     let onSelect: (SourceDocument) -> Void
     /// The new order, top of the screen first, as content hashes.
     let onReorder: ([String]) -> Void
@@ -31,9 +32,12 @@ struct WalletDeck: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if !isLifted {
-                ForEach(Array(cards.enumerated()), id: \.element.persistentModelID) { index, card in
+            ForEach(Array(cards.enumerated()), id: \.element.persistentModelID) { index, card in
+                if card.contentHash != lifted {
                     cardView(card, index: index)
+                        .opacity(lifted == nil ? 1 : 0)
+                        .offset(y: lifted == nil ? 0 : 60)
+                        .allowsHitTesting(lifted == nil)
                 }
             }
         }

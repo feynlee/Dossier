@@ -143,6 +143,18 @@ final class VaultNavigationTests: XCTestCase {
         while Date() < end, moved.frame.minY <= start + 1 { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         XCTAssertGreaterThan(moved.frame.minY, start + 20, "The top card didn't move down the deck")
         keepScreenshot("Deck reordered")
+
+        // A tapped card comes forward alone: the other card doesn't show.
+        let other = app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"]
+        pinned.tap()
+        let focused = app.buttons["focused card"]
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't come forward")
+        sleep(1)
+        XCTAssertFalse(other.exists && other.isHittable, "Another card shows with the one forward")
+        keepScreenshot("One card forward")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(focused.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "The other card didn't come back")
     }
 
     func testSearchIsNotInTheToolbar() {

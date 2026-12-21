@@ -2,20 +2,15 @@ import SwiftData
 import SwiftUI
 
 /// A Key document brought forward, like a pass in Apple Wallet. The tapped card flies from the deck to the
-/// top of the screen (the deck and this view share a `matchedGeometryEffect` namespace), the other cards drop
-/// to a small stack at the bottom, and the card's fields show under it.
+/// top of the screen (the deck and this view share a `matchedGeometryEffect` namespace) and its fields fade in
+/// under it. Only that card shows: the other cards fade in the deck behind.
 ///
-/// Tap the card, pull it down, or tap Done to put the cards back. Tap a card in the bottom stack to bring
-/// that one forward instead.
+/// Tap the card, pull it down, or tap Done to put it back.
 struct WalletFocusView: View {
-    /// Every Key document, top of the screen first, as the deck shows them.
-    let cards: [SourceDocument]
     /// The card forward; nil while the cards are in the deck. The view stays in place either way, so its parts
     /// fade and slide as they come and go.
     let focused: SourceDocument?
     let namespace: Namespace.ID
-    /// Brings another card forward.
-    let onSelect: (SourceDocument) -> Void
     /// Puts the cards back in the deck; then runs the action, if any.
     let onClose: (_ then: (() -> Void)?) -> Void
     /// Opens the document's page, after the cards are back.
@@ -27,14 +22,9 @@ struct WalletFocusView: View {
     @State private var pull: CGFloat = 0
 
     private static let barHeight: CGFloat = 52
-    /// How much of each card in the bottom stack shows.
-    private static let restPeek: CGFloat = 12
-    /// How much of the first card in the bottom stack shows.
-    private static let restVisible: CGFloat = 60
     /// Pull the card down this far to put it back.
     private static let pullToClose: CGFloat = 110
 
-    private var others: [SourceDocument] { cards.filter { $0 != focused } }
 
     var body: some View {
         GeometryReader { geometry in
@@ -52,7 +42,6 @@ struct WalletFocusView: View {
     @ViewBuilder private func content(_ focused: SourceDocument, size: CGSize) -> some View {
         let width = size.width - 32
         let cardTop = Self.barHeight + 8
-        let restTop = self.restTop(height: size.height)
         Color(.systemGroupedBackground)
             .ignoresSafeArea()
             .transition(.opacity)
@@ -62,27 +51,17 @@ struct WalletFocusView: View {
             .transition(.opacity)
 
         details(focused)
-            .frame(width: size.width, height: max(restTop - cardTop - WalletStack.cardHeight - 20, 120))
+            .frame(width: size.width, height: max(size.height - cardTop - WalletStack.cardHeight - 16, 120))
             .offset(y: cardTop + WalletStack.cardHeight + 16)
             .opacity(1 - min(pull / Self.pullToClose, 1) * 0.6)
-            .transition(.opacity.combined(with: .offset(y: 40)))
+            .transition(.asymmetric(
+                // The fields follow the card in, once it's nearly there; they go at once when it goes back.
+                insertion: .opacity.combined(with: .offset(y: 30)).animation(.easeOut(duration: 0.3).delay(0.15)),
+                removal: .opacity.animation(.easeIn(duration: 0.15))
+            ))
 
-        // The cards, each placed with `position` (a layout change), so matchedGeometryEffect sees where
-        // it is. Bottom stack first, so the focused card is drawn over it.
-        ForEach(Array(others.enumerated()), id: \.element.persistentModelID) { position, card in
-            WalletCard(document: card, isFront: false)
-                .frame(width: width, height: WalletStack.cardHeight)
-                .matchedGeometryEffect(id: card.contentHash, in: namespace)
-                .transition(.identity)
-                .position(x: size.width / 2, y: restTop + CGFloat(position) * Self.restPeek + WalletStack.cardHeight / 2)
-                .zIndex(Double(position))
-                .onTapGesture { onSelect(card) }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("key document \(card.libraryName ?? card.title)")
-                .accessibilityHint("Brings this card forward.")
-        }
-
+        // The card, placed with `position` (a layout change), so matchedGeometryEffect sees where it is.
+        // Only this card shows: the others stay in the deck, faded, until you put it back.
         WalletCard(document: focused, isFront: true)
             .frame(width: width, height: WalletStack.cardHeight)
             .matchedGeometryEffect(id: focused.contentHash, in: namespace)
@@ -96,13 +75,6 @@ struct WalletFocusView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("focused card")
             .accessibilityHint("Puts the cards back.")
-    }
-
-    /// The top of the small stack at the bottom: the first card shows its top edge, each one after it a
-    /// little less.
-    private func restTop(height: CGFloat) -> CGFloat {
-        guard !others.isEmpty else { return height }
-        return height - Self.restVisible - CGFloat(others.count - 1) * Self.restPeek
     }
 
     private var pullDown: some Gesture {
