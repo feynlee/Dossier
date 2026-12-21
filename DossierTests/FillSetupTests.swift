@@ -76,6 +76,137 @@ struct SafariFillStatusTests {
     }
 }
 
+/// The guide's trips to Settings and Safari, with a made-up iOS.
+@MainActor
+struct FillSetupTests {
+    private final class Phone {
+        var isExtensionOn: Bool? = false
+        var isAutoFillOn = false
+        var saysYesToApple = true
+        var asked = 0
+        var opensPages = true
+        var lastSeen: Date?
+        var hasAllSites: Bool?
+    }
+
+    private let phone = Phone()
+
+    private func setup() -> FillSetup {
+        let phone = phone
+        func open() throws { if !phone.opensPages { throw CancellationError() } }
+        return FillSetup(system: FillSystem(
+            isExtensionOn: { phone.isExtensionOn },
+            extensionReport: { (phone.lastSeen, phone.hasAllSites) },
+            openExtensionPage: { try open() },
+            isAutoFillOn: { phone.isAutoFillOn },
+            requestAutoFill: {
+                phone.asked += 1
+                if phone.saysYesToApple { phone.isAutoFillOn = true }
+                return phone.isAutoFillOn
+            },
+            openAutoFillPage: { try open() },
+            openPracticeForm: { phone.opensPages }
+        ))
+    }
+
+    @Test func readsTheSwitches() async {
+        let setup = setup()
+        #expect(!setup.isLoaded)
+        await setup.refresh()
+        #expect(setup.isLoaded)
+        #expect(setup.safari.state == .off)
+        #expect(setup.otherApps == .off)
+        #expect(setup.returns == 0)
+        #expect(!setup.isAllOn)
+    }
+
+    @Test func saysWhatIsStillOffOnlyWhenYouComeBack() async {
+        let setup = setup()
+        setup.open(.safari)
+        await setup.refresh()
+        await setup.openSafariPage()
+        #expect(setup.returns == 0)
+        await setup.refresh()
+        #expect(setup.returns == 1)
+        #expect(setup.safari.missingSwitch == .allowExtension)
+
+        phone.isExtensionOn = true
+        await setup.openSafariPage()
+        await setup.refresh()
+        #expect(setup.returns == 2)
+        #expect(setup.safari.state == .on)
+        #expect(setup.safari.missingSwitch == nil)
+        // Opened again later, the guide starts clean.
+        setup.open(.safari)
+        #expect(setup.returns == 0)
+    }
+
+    /// The page behind Settings must not change while Settings opens over it.
+    @Test func nothingChangesUntilYouAreBack() async {
+        phone.isExtensionOn = true
+        phone.lastSeen = .now.addingTimeInterval(-60)
+        phone.hasAllSites = false
+        let setup = setup()
+        await setup.refresh()
+        #expect(setup.safari.missingSwitch == .allWebsites)
+        await setup.openSafariPage()
+        #expect(setup.safari.missingSwitch == .allWebsites)
+        await setup.refresh()
+        #expect(setup.safari.missingSwitch == nil)
+        // The practice form loads, and the extension doesn't run on it.
+        await setup.openPracticeForm()
+        #expect(setup.safari.missingSwitch == nil)
+        await setup.refresh()
+        #expect(setup.safari.missingSwitch == .allWebsites)
+    }
+
+    @Test func practiceFormWithTheExtensionEndsTheSafariPart() async {
+        phone.isExtensionOn = true
+        phone.isAutoFillOn = true
+        let setup = setup()
+        await setup.refresh()
+        await setup.openPracticeForm()
+        phone.lastSeen = .now
+        phone.hasAllSites = true
+        await setup.refresh()
+        #expect(setup.safari.state == .onEverywhere)
+        #expect(setup.isAllOn)
+    }
+
+    @Test func oneTapTurnsOnOtherApps() async {
+        let setup = setup()
+        await setup.refresh()
+        await setup.turnOnOtherApps()
+        #expect(setup.otherApps == .on)
+        #expect(!setup.needsAutoFillPage)
+    }
+
+    @Test func aNoToAppleShowsSettingsAndIsNotAskedAgainAtOnce() async {
+        phone.saysYesToApple = false
+        let setup = setup()
+        await setup.refresh()
+        await setup.turnOnOtherApps()
+        #expect(setup.needsAutoFillPage)
+        setup.open(.otherApps)
+        #expect(!setup.needsAutoFillPage)
+        await setup.turnOnOtherApps()
+        #expect(setup.needsAutoFillPage)
+        #expect(phone.asked == 1)
+    }
+
+    @Test func saysWhereThePageIsWhenItDoesNotOpen() async {
+        phone.opensPages = false
+        let setup = setup()
+        await setup.openSafariPage()
+        #expect(setup.problem?.contains("Settings › Apps › Safari › Extensions › Dossier") == true)
+        // You never left, so there is nothing to come back from.
+        await setup.refresh()
+        #expect(setup.returns == 0)
+        await setup.openPracticeForm()
+        #expect(setup.problem?.contains("Safari") == true)
+    }
+}
+
 /// When Dossier brings up filling by itself.
 struct FillSetupRulesTests {
     @Test func formsOffersWhatIsOffUntilYouDismissIt() {
@@ -151,31 +282,35 @@ struct GuideLoopTests {
         #expect(SafariStep.done.moment(after: 500).round == 0)
     }
 
-    @Test func theCaptionsGoInOrder() {
-        #expect(SafariStep.bothSwitches.steps.map(\.caption.rawValue).isSorted)
-        #expect(InsertStep.allCases.map(\.caption).isSorted)
-        #expect(Set(InsertStep.allCases.map(\.caption)) == [1, 2, 3])
-        #expect(SafariStep.allWebsites.steps.first == .extensionOn)
-        #expect(SafariStep.allWebsites.steps.dropFirst().allSatisfy { $0.caption == .allWebsites })
+    @Test func theCaptionsLightUpOneAfterAnother() {
+        for step in SafariStep.allCases {
+            let progress = [SafariSwitch.allowExtension, .allWebsites].map(step.progress)
+            #expect([[.now, .waiting], [.done, .waiting], [.done, .now], [.done, .done]].contains(progress), "\(step)")
+        }
+        #expect(SafariStep.page.progress(of: .allowExtension) == .now)
+        #expect(SafariStep.allowed.progress(of: .allWebsites) == .done)
+        // Only All Websites is left: Allow Extension is checked from the first picture.
+        #expect(SafariStep.allWebsites.steps.allSatisfy { $0.progress(of: .allowExtension) == .done })
+        #expect(SafariStep.allWebsites.steps.last == .allowed)
+
+        let lit = InsertStep.allCases.map { step in (1...3).firstIndex { step.progress(of: $0) == .now } }
+        #expect(lit.compactMap(\.self) == lit.compactMap(\.self).sorted())
+        #expect(InsertStep.inserted.progress(of: 3) == .done)
     }
 
-    /// With Reduce Motion each still stays long enough to read, and none has a finger on its way.
-    @Test func reduceMotionShowsTheEndOfEachStep() {
+    /// With Reduce Motion each still stays long enough to read, and shows where to tap or what comes of it.
+    @Test func reduceMotionShowsOnlyTheStills() {
         let stills = SafariStep.bothSwitches.stills
-        #expect(stills.steps == [.extensionOn, .choices, .allowed])
+        #expect(stills.steps == [.extensionOn, .pressAllow, .allowed])
         #expect(stills.duration == 7.5)
-        #expect(SafariStep.allWebsites.stills.steps == [.extensionOn, .choices, .allowed])
-        #expect(GuideLoop(InsertStep.allCases).stills.steps == [.menu, .apps, .values, .inserted])
-        #expect(!GuideLoop(FormStep.allCases).stills.steps.isEmpty)
-        #expect(!GuideLoop(AutoFillStep.allCases).stills.steps.isEmpty)
+        #expect(SafariStep.allWebsites.stills.steps == stills.steps)
+        #expect(GuideLoop(FormStep.allCases).stills.steps.last == .filled)
+        #expect(GuideLoop(AutoFillStep.allCases).stills.steps.last == .on)
+        #expect(GuideLoop(InsertStep.allCases).stills.steps.last == .inserted)
     }
 
     /// A clock set back, or an update before the start, still shows the first step.
     @Test func aDateBeforeTheStartShowsTheFirstStep() {
         #expect(SafariStep.bothSwitches.moment(after: -3).step == .page)
     }
-}
-
-private extension Array where Element: Comparable {
-    var isSorted: Bool { zip(self, dropFirst()).allSatisfy(<=) }
 }

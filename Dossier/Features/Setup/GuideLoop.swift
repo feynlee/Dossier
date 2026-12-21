@@ -4,8 +4,18 @@ import Foundation
 nonisolated protocol GuideStep: Equatable, Sendable {
     /// Seconds before the next picture.
     var duration: TimeInterval { get }
-    /// With Reduce Motion the drawing shows only these, as still pictures one after another.
+    /// With Reduce Motion the drawing shows only these, as still pictures one after another: where to tap,
+    /// and what it looks like after.
     var isStill: Bool { get }
+}
+
+/// A numbered caption below a drawing.
+nonisolated enum CaptionProgress: Equatable, Sendable {
+    /// Its turn comes later.
+    case waiting
+    /// The drawing is showing it.
+    case now
+    case done
 }
 
 /// Steps that play in order, again and again. The drawing and the captions below it both read the step that
@@ -96,7 +106,7 @@ nonisolated enum FormStep: CaseIterable, GuideStep {
         }
     }
 
-    var isStill: Bool { [.empty, .faceID, .filled].contains(self) }
+    var isStill: Bool { [.pressFill, .faceID, .filled].contains(self) }
 }
 
 /// Dossier's page in Settings › Apps › Safari › Extensions: Allow Extension, then All Websites.
@@ -116,15 +126,20 @@ nonisolated enum SafariStep: Int, CaseIterable, GuideStep {
         }
     }
 
-    /// The end of each thing you do.
-    var isStill: Bool { [.extensionOn, .choices, .allowed].contains(self) }
+    var isStill: Bool { [.extensionOn, .pressAllow, .allowed].contains(self) }
 
-    /// The caption that is lit while this step shows.
-    var caption: SafariSwitch { rawValue <= Self.extensionOn.rawValue ? .allowExtension : .allWebsites }
+    var isExtensionOn: Bool { rawValue >= Self.extensionOn.rawValue }
+
+    func progress(of item: SafariSwitch) -> CaptionProgress {
+        switch item {
+        case .allowExtension: isExtensionOn ? .done : .now
+        case .allWebsites: self == .allowed ? .done : rawValue > Self.extensionOn.rawValue ? .now : .waiting
+        }
+    }
 
     static let bothSwitches = GuideLoop(allCases)
     /// Allow Extension is on already: only what is left to do.
-    static let allWebsites = GuideLoop(allCases.filter { $0.rawValue >= extensionOn.rawValue })
+    static let allWebsites = GuideLoop(allCases.filter(\.isExtensionOn))
     /// Nothing left to do.
     static let done = GuideLoop([allowed])
 }
@@ -142,7 +157,7 @@ nonisolated enum AutoFillStep: CaseIterable, GuideStep {
         }
     }
 
-    var isStill: Bool { [.page, .on].contains(self) }
+    var isStill: Bool { [.pressDossier, .on].contains(self) }
 }
 
 /// Filling one field in any app: touch and hold it, AutoFill, Dossier, then the value.
@@ -164,14 +179,16 @@ nonisolated enum InsertStep: Int, CaseIterable, GuideStep {
         }
     }
 
-    var isStill: Bool { [.menu, .apps, .values, .inserted].contains(self) }
+    var isStill: Bool { [.holdField, .pressAutoFill, .pressDossier, .pressValue, .inserted].contains(self) }
 
-    /// The number of the caption that is lit while this step shows.
-    var caption: Int {
-        switch self {
+    /// The captions: 1 touch and hold the field, 2 AutoFill, then Dossier, 3 pick the value.
+    func progress(of caption: Int) -> CaptionProgress {
+        let current = switch self {
         case .field, .reachField, .holdField, .menu: 1
         case .reachAutoFill, .pressAutoFill, .apps, .reachDossier, .pressDossier: 2
-        case .values, .pressValue, .inserted: 3
+        case .values, .pressValue: 3
+        case .inserted: 4
         }
+        return caption < current ? .done : caption == current ? .now : .waiting
     }
 }
