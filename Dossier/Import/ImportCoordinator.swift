@@ -224,6 +224,9 @@ final class ImportCoordinator {
                     document.relatedHash = other.contentHash
                     document.kindRaw = other.kindRaw
                     document.title = other.title
+                    // Kept for "Use New File", so a later change to this file is noticed.
+                    document.fileSize = info?.size ?? 0
+                    document.fileModifiedAt = info?.modified
                     try? context.save()
                     continue
                 }
@@ -309,7 +312,7 @@ final class ImportCoordinator {
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
-                sealedHint: sensitive ? try sealer.seal(String(item.value.suffix(4)), sensitive: false) : nil,
+                sealedHint: sensitive ? try sealer.seal(Verifier.hint(item.value), sensitive: false) : nil,
                 status: item.status,
                 check: item.check,
                 page: item.page
@@ -360,7 +363,7 @@ final class ImportCoordinator {
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
-                sealedHint: sensitive ? try sealer.seal(String(item.value.suffix(4)), sensitive: false) : nil,
+                sealedHint: sensitive ? try sealer.seal(Verifier.hint(item.value), sensitive: false) : nil,
                 status: item.status,
                 check: item.check,
                 page: item.page
@@ -456,7 +459,7 @@ final class ImportCoordinator {
             let fact = Fact(
                 key: item.key,
                 sealedValue: try sealer.seal(item.value, sensitive: item.key.isSensitive),
-                sealedHint: item.key.isSensitive ? try sealer.seal(String(item.value.suffix(4)), sensitive: false) : nil,
+                sealedHint: item.key.isSensitive ? try sealer.seal(Verifier.hint(item.value), sensitive: false) : nil,
                 status: item.status,
                 check: item.check,
                 page: item.page
@@ -556,7 +559,8 @@ final class ImportCoordinator {
                 other.fileName = name
                 other.fileSize = size
                 other.fileModifiedAt = modified
-                Self.rehash(other, to: hash, context: context)
+                // An exact copy has no hash of its own ("pending-…"): the content is the same, so keep the hash.
+                if !hash.hasPrefix(SourceDocument.pendingPrefix) { Self.rehash(other, to: hash, context: context) }
                 other.sourceMissing = false
             } else {
                 finishDecision(document)

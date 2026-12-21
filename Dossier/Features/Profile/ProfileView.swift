@@ -609,6 +609,8 @@ struct ProfileEditSheet: View {
                 Section {
                     if entry.key.isDate {
                         DatePicker(entry.key.label, selection: $date, displayedComponents: .date)
+                            // Dates are stored as calendar days at midnight UTC.
+                            .environment(\.timeZone, .gmt)
                     } else {
                         TextField(entry.key.label, text: $text, axis: .vertical)
                             .font(entry.key.isSensitive ? .dsFieldValue : .body)

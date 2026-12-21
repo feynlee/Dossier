@@ -341,12 +341,16 @@ struct AddDocumentsModifier: ViewModifier {
     /// further down the list. Files that weren't added are listed in the Vault.
     private func announce(added: Int, of urls: [URL]) {
         guard !urls.isEmpty else { return }
-        withAnimation { incoming.notice = Self.notice(added: added, of: urls) }
+        withAnimation { incoming.notice = Self.notice(added: added, of: urls, duplicates: importer.duplicates.count) }
         if added > 0 { onAdded() }
     }
 
-    static func notice(added: Int, of urls: [URL]) -> String {
+    static func notice(added: Int, of urls: [URL], duplicates: Int? = nil) -> String {
         if added == 0 {
+            // Files Dossier can't read (or can't keep a link to) aren't in Dossier: don't say they are.
+            if let duplicates, duplicates < urls.count {
+                return urls.count == 1 ? "Couldn’t add \(urls[0].lastPathComponent)" : "Couldn’t add these files"
+            }
             return urls.count == 1 ? "\(urls[0].lastPathComponent) is already in Dossier" : "These files are already in Dossier"
         }
         if added == 1, urls.count == 1 { return "Added \(urls[0].lastPathComponent). Reading it now." }

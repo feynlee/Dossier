@@ -114,6 +114,18 @@ struct ReconcilerTests {
         #expect(entry.status == .agreed(count: 2))
     }
 
+    @Test func countriesWithACommonFirstWordDiffer() {
+        let key = ProfileKey.nationality
+        let entry = Reconciler.reconcile(key, candidates: [
+            candidate("United States", from: "Passport", key: key),
+            candidate("United Kingdom", from: "Visa", priority: 1, key: key),
+        ])
+        #expect(entry.status == .conflict)
+        #expect(Reconciler.equivalent("SWEDEN", "SWEDISH", key: key))
+        #expect(Reconciler.equivalent("CHINA", "CHINESE", key: key))
+        #expect(!Reconciler.equivalent(Reconciler.normalize("South Korea", for: key), Reconciler.normalize("South Africa", for: key), key: key))
+    }
+
     @Test func leavesDoubtfulReadingsOutOfTheCompiledValue() {
         let key = ProfileKey.surname
         let entry = Reconciler.reconcile(key, candidates: [
@@ -254,6 +266,25 @@ struct RemovingTests {
         #expect(update.state == .ready)
         #expect(update.relatedHash == nil)
         #expect(other.state == .ready)
+    }
+
+    @Test func usingTheNewCopyKeepsTheHash() throws {
+        let context = try context()
+        let kept = document("abc", in: context)
+        let copy = document("\(SourceDocument.pendingPrefix)1", state: .awaitingDecision, in: context)
+        copy.decisionRaw = "duplicate"
+        copy.relatedHash = "abc"
+        copy.fileName = "Copy.pdf"
+        copy.fileSize = 42
+        try context.save()
+
+        ImportCoordinator().resolve(copy, with: .useNewFile, context: context)
+
+        let left = try context.fetch(FetchDescriptor<SourceDocument>())
+        #expect(left.count == 1)
+        #expect(kept.contentHash == "abc")
+        #expect(kept.fileName == "Copy.pdf")
+        #expect(kept.fileSize == 42)
     }
 
     @Test func removingEverythingAlsoRemovesEdits() throws {
@@ -525,6 +556,21 @@ struct ProfileDetailsTests {
         #expect(!details.you[0].differs)
         #expect(details.family.map(\.relation) == [.father, .mother])
         #expect(details.family[0].details.map(\.label) == ["Name", "Date of birth"])
+    }
+
+    @Test func aFamilyMembersDocumentIsNotYourDetails() throws {
+        let yours = document("Passport"), licence2 = document("Licence 2"), theirs = document("Spouse licence")
+        yours.placement = LibraryPlacement(person: "Li", category: "Identity", folder: "Passports", name: "Li · Passport")
+        licence2.placement = LibraryPlacement(person: "Li", category: "Identity", folder: "Licences", name: "Li · Licence")
+        theirs.placement = LibraryPlacement(person: "Mei", category: "Identity", folder: "Licences", name: "Mei · Licence")
+        try detail("Height", "170 cm", on: yours)
+        try detail("Height", "160 cm", on: theirs)
+        try detail("Eye colour", "Green", on: theirs)
+        try context.save()
+
+        let details = ProfileDetails.build(documents: [yours, licence2, theirs])
+        #expect(details.you.map(\.label) == ["Height"])
+        #expect(!details.you[0].differs)
     }
 
     @Test func aDeletedFieldIsRememberedByItsID() throws {

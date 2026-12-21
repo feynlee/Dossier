@@ -155,7 +155,9 @@ struct DocumentDetailView: View {
     private var uncertain: [Fact] { facts.filter { $0.status == .needsReview } }
 
     private var highlight: (page: Int, rect: CGRect)? {
-        guard let selected, let rect = selected.cropRect, let page = selected.cropPage else { return nil }
+        // Reading the document again deletes its facts: a deleted one has no context and is not read.
+        guard let selected, selected.modelContext != nil, !selected.isDeleted,
+              let rect = selected.cropRect, let page = selected.cropPage else { return nil }
         return (page, rect)
     }
 
@@ -202,6 +204,10 @@ struct DocumentDetailView: View {
         // Opening a document asks for Face ID once, which shows the file and every number together. They stay
         // shown until you leave the page or Dossier locks; editing or scanning from here isn't leaving.
         .task { unlockAutomatically() }
+        // Reading again replaces the facts, so the selected one is gone.
+        .onChange(of: document.stateRaw) { _, _ in
+            if let fact = selected, fact.modelContext == nil || fact.isDeleted { selected = nil }
+        }
         .onChange(of: appLock.isLocked) { _, locked in
             if locked {
                 reveal.hide()
@@ -843,7 +849,7 @@ enum FactEditor {
         if let value, !value.isEmpty {
             let normalized = Verifier.normalizedValue(value, for: fact.key)
             if let sealed = try? Sealer.shared.seal(normalized, sensitive: fact.isSensitive) { fact.sealedValue = sealed }
-            if fact.isSensitive { fact.sealedHint = try? Sealer.shared.seal(String(normalized.suffix(4)), sensitive: false) }
+            if fact.isSensitive { fact.sealedHint = try? Sealer.shared.seal(Verifier.hint(normalized), sensitive: false) }
             if let profileKey = ProfileKey.allCases.first(where: { $0.factKey == fact.key }), profileKey.isSensitive {
                 fact.fingerprint = try? Sealer.shared.fingerprint(Reconciler.normalize(normalized, for: profileKey))
             }

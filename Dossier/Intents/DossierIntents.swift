@@ -86,8 +86,10 @@ struct DocumentNumberIntent: AppIntent {
         }
         let hint = fact.sealedHint.flatMap { try? Sealer.shared.open($0) } ?? ""
         let expiry = source.fact(.expiryDate).flatMap { VaultReader.value(of: $0) }.flatMap(SimpleDate.init(iso:))
-        let spoken = "Your \(document.title.lowercased()) number ends in \(hint.map(String.init).joined(separator: " "))"
-            + (expiry.map { " and it expires \($0.spoken)." } ?? ".")
+        let number = hint.isEmpty
+            ? "Your \(document.title.lowercased()) number is in Dossier"
+            : "Your \(document.title.lowercased()) number ends in \(hint.map(String.init).joined(separator: " "))"
+        let spoken = number + (expiry.map { " and it expires \($0.spoken)." } ?? ".")
         return .result(dialog: "\(spoken)") {
             IntentSnippet(symbol: document.symbol, title: document.title, value: VaultReader.masked(fact), detail: expiry.map { "Expires \($0.display) · open Dossier to reveal" } ?? "Open Dossier to reveal")
         }

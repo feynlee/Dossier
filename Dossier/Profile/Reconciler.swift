@@ -168,8 +168,11 @@ nonisolated enum Reconciler {
         case .surname, .givenNames:
             return namesCompatible(lhs, rhs)
         case .placeOfBirth, .nationality:
-            // "UTOPIA" and "UTOPIAN", "SWEDEN" and "SWEDISH" name the same country.
-            return lhs.count >= 4 && rhs.count >= 4 && lhs.prefix(4) == rhs.prefix(4)
+            // "UTOPIA" and "UTOPIAN", "SWEDEN" and "SWEDISH" name the same country: a shared stem of 4 or more
+            // letters, with at most 2 letters of the shorter name left over. "UNITED STATES" and "UNITED
+            // KINGDOM" share only "UNITED", so they differ.
+            let shared = zip(lhs, rhs).prefix { $0 == $1 }.count
+            return shared >= 4 && min(lhs.count, rhs.count) - shared <= 2
         default:
             return false
         }
