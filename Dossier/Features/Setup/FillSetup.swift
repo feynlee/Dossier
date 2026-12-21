@@ -37,14 +37,21 @@ final class FillSetup {
     private(set) var otherApps = OtherAppsFillState.unknown
     /// False until iOS has answered once, so nothing reads "Off" before Dossier knows.
     private(set) var isLoaded = false
-    /// How often you've come back to the guide from Settings or Safari. It says what's still off only then.
+    /// How often you've come back to the guide from Settings or Safari.
     private(set) var returns = 0
+    /// The pages of the guide you've come back to. Each says what is still off only then.
+    private(set) var returnedTo: Set<Page> = []
+    /// Apple's alert is up.
+    private(set) var isAsking = false
     /// Apple's alert didn't turn on AutoFill, so the guide shows the switch in Settings.
     private(set) var needsAutoFillPage = false
     /// Set when a page didn't open: where it is.
     private(set) var problem: String?
     /// The page the guide is open on. Nil while it's closed.
     var openPage: Page?
+
+    /// Whether you closed the offer on the Forms tab. After that the guide opens only from Settings.
+    nonisolated static let offerClosedKey = "fillSetupOfferClosed"
 
     @ObservationIgnored private let system: FillSystem
     @ObservationIgnored private var trip: Trip?
@@ -56,9 +63,16 @@ final class FillSetup {
         case settings(Date)
         case practice(Date)
         case autoFill
+
+        var page: Page {
+            switch self {
+            case .settings, .practice: .safari
+            case .autoFill: .otherApps
+            }
+        }
     }
 
-    var isAllOn: Bool { safari.state.isOn && safari.missingSwitch == nil && otherApps.isOn }
+    var isAllOn: Bool { safari.missingSwitch == nil && otherApps.isOn }
 
     init(system: FillSystem) {
         self.system = system
@@ -67,6 +81,7 @@ final class FillSetup {
     /// Opens the guide.
     func open(_ page: Page) {
         returns = 0
+        returnedTo = []
         needsAutoFillPage = false
         problem = nil
         openPage = page
@@ -74,6 +89,9 @@ final class FillSetup {
 
     /// Reads every switch again. Called each time Dossier is back in front and unlocked.
     func refresh() async {
+        // Dossier is back in front as Apple's alert closes, a moment before iOS turns on AutoFill. The alert's
+        // answer counts then, not the switch.
+        let isAsking = isAsking
         let isAutoFillOn = await system.isAutoFillOn()
         let isExtensionOn = await system.isExtensionOn()
         let report = system.extensionReport()
@@ -88,8 +106,11 @@ final class FillSetup {
         // Only what changed, so nothing redraws each time Dossier opens.
         if status != safari { safari = status }
         let apps: OtherAppsFillState = isAutoFillOn ? .on : .off
-        if apps != otherApps { otherApps = apps }
-        if trip != nil { returns += 1 }
+        if apps != otherApps, !isAsking { otherApps = apps }
+        if let trip {
+            returns += 1
+            returnedTo.insert(trip.page)
+        }
         trip = nil
         if !isLoaded { isLoaded = true }
     }
@@ -120,7 +141,10 @@ final class FillSetup {
             return
         }
         lastAsked = .now
-        if await system.requestAutoFill() {
+        isAsking = true
+        let isOn = await system.requestAutoFill()
+        isAsking = false
+        if isOn {
             otherApps = .on
         } else {
             needsAutoFillPage = true

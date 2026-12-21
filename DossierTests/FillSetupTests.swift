@@ -81,9 +81,13 @@ struct SafariFillStatusTests {
 struct FillSetupTests {
     private final class Phone {
         var isExtensionOn: Bool? = false
+        /// What happens before iOS answers about the Safari extension.
+        var beforeExtension: () async -> Void = {}
         var isAutoFillOn = false
         var saysYesToApple = true
         var asked = 0
+        /// What happens while Apple's alert is up.
+        var whileAsking: () async -> Void = {}
         var opensPages = true
         var lastSeen: Date?
         var hasAllSites: Bool?
@@ -95,12 +99,16 @@ struct FillSetupTests {
         let phone = phone
         func open() throws { if !phone.opensPages { throw CancellationError() } }
         return FillSetup(system: FillSystem(
-            isExtensionOn: { phone.isExtensionOn },
+            isExtensionOn: {
+                await phone.beforeExtension()
+                return phone.isExtensionOn
+            },
             extensionReport: { (phone.lastSeen, phone.hasAllSites) },
             openExtensionPage: { try open() },
             isAutoFillOn: { phone.isAutoFillOn },
             requestAutoFill: {
                 phone.asked += 1
+                await phone.whileAsking()
                 if phone.saysYesToApple { phone.isAutoFillOn = true }
                 return phone.isAutoFillOn
             },
@@ -136,9 +144,15 @@ struct FillSetupTests {
         #expect(setup.returns == 2)
         #expect(setup.safari.state == .on)
         #expect(setup.safari.missingSwitch == nil)
+        // It was the Safari page that sent you, so the other page has nothing to say yet.
+        #expect(setup.returnedTo == [.safari])
+        await setup.openAutoFillPage()
+        await setup.refresh()
+        #expect(setup.returnedTo == [.safari, .otherApps])
         // Opened again later, the guide starts clean.
         setup.open(.safari)
         #expect(setup.returns == 0)
+        #expect(setup.returnedTo.isEmpty)
     }
 
     /// The page behind Settings must not change while Settings opens over it.
@@ -181,6 +195,27 @@ struct FillSetupTests {
         #expect(!setup.needsAutoFillPage)
     }
 
+    /// As Apple's alert closes, Dossier is active again and looks at the switch before iOS has turned it on.
+    @Test func aLookWhileTheAlertClosesDoesNotUndoItsAnswer() async {
+        let setup = setup()
+        await setup.refresh()
+        // The look has read AutoFill's switch, off, and still waits for Safari when the alert answers.
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        phone.beforeExtension = { for await _ in answered {} }
+        var look: Task<Void, Never>?
+        phone.whileAsking = {
+            #expect(setup.isAsking)
+            look = Task { await setup.refresh() }
+            await Task.yield()
+        }
+        await setup.turnOnOtherApps()
+        #expect(setup.otherApps == .on)
+        answer.finish()
+        await look?.value
+        #expect(!setup.isAsking)
+        #expect(setup.otherApps == .on)
+    }
+
     @Test func aNoToAppleShowsSettingsAndIsNotAskedAgainAtOnce() async {
         phone.saysYesToApple = false
         let setup = setup()
@@ -209,20 +244,28 @@ struct FillSetupTests {
 
 /// When Dossier brings up filling by itself.
 struct FillSetupRulesTests {
-    @Test func formsOffersWhatIsOffUntilYouDismissIt() {
-        func status(_ safari: SafariFillState, _ otherApps: OtherAppsFillState, dismissed: Bool = false) -> FillSetupRules.FormsStatus {
-            FillSetupRules.formsStatus(isLoaded: true, isDismissed: dismissed, safari: safari, otherApps: otherApps)
+    @Test func formsOffersWhatIsOffUntilYouCloseTheOffer() {
+        func status(_ safari: SafariFillState, _ otherApps: OtherAppsFillState, closed: Bool = false) -> FillSetupRules.FormsStatus {
+            FillSetupRules.formsStatus(isLoaded: true, isOfferClosed: closed, safari: safari, otherApps: otherApps)
         }
         #expect(status(.off, .off) == .offerSafari)
         #expect(status(.unknown, .on) == .offerSafari)
         #expect(status(.on, .off) == .offerOtherApps)
         #expect(status(.onEverywhere, .on) == .ready)
-        #expect(status(.off, .off, dismissed: true) == .hidden)
-        #expect(status(.on, .off, dismissed: true) == .ready)
+        #expect(status(.off, .off, closed: true) == .closed)
+        #expect(status(.on, .off, closed: true) == .ready)
     }
 
-    @Test func formsShowsNothingBeforeDossierKnows() {
-        #expect(FillSetupRules.formsStatus(isLoaded: false, isDismissed: false, safari: .unknown, otherApps: .unknown) == .hidden)
+    @Test func formsSaysHowToFillInSafariOnlyWhenItIsOn() {
+        #expect(FillSetupRules.FormsStatus.ready.hint?.contains("Fill button") == true)
+        #expect(FillSetupRules.FormsStatus.closed.hint?.contains("Settings tab") == true)
+        #expect(FillSetupRules.FormsStatus.offerSafari.hint == nil)
+    }
+
+    @Test func formsSaysNothingBeforeDossierKnows() {
+        let status = FillSetupRules.formsStatus(isLoaded: false, isOfferClosed: false, safari: .unknown, otherApps: .unknown)
+        #expect(status == .loading)
+        #expect(status.hint == nil)
     }
 
     @Test func opensTheGuideOnceAfterTheFirstDocuments() {

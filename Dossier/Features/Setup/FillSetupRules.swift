@@ -94,23 +94,35 @@ nonisolated struct SafariFillStatus: Equatable, Sendable {
 
 /// When Dossier brings up filling by itself, and when it leaves you alone.
 nonisolated enum FillSetupRules {
-    /// What the top of the Forms tab shows.
+    /// What the Forms tab says about filling outside Dossier.
     enum FormsStatus: Equatable, Sendable {
-        case hidden
+        /// iOS hasn't answered yet.
+        case loading
         case offerSafari
         case offerOtherApps
-        /// Safari fills forms.
+        /// Dossier fills forms in Safari.
         case ready
+        /// Off, and you closed the offer.
+        case closed
+
+        /// The line at the end of the tab.
+        var hint: String? {
+            switch self {
+            case .loading, .offerSafari: nil
+            case .offerOtherApps, .ready: "In Safari you don’t need this page. Open a form there and tap Dossier’s Fill button."
+            case .closed: "Dossier can fill forms in Safari too. Turn it on in the Settings tab, under AutoFill."
+            }
+        }
     }
 
-    /// The offer goes away for good when you dismiss it; Settings still opens the guide.
-    static func formsStatus(isLoaded: Bool, isDismissed: Bool, safari: SafariFillState, otherApps: OtherAppsFillState) -> FormsStatus {
-        guard isLoaded else { return .hidden }
-        if !isDismissed {
+    /// An offer you close doesn't come back. Settings still opens the guide.
+    static func formsStatus(isLoaded: Bool, isOfferClosed: Bool, safari: SafariFillState, otherApps: OtherAppsFillState) -> FormsStatus {
+        guard isLoaded else { return .loading }
+        if !isOfferClosed {
             if !safari.isOn { return .offerSafari }
             if !otherApps.isOn { return .offerOtherApps }
         }
-        return safari.isOn ? .ready : .hidden
+        return safari.isOn ? .ready : .closed
     }
 
     /// Whether to open the guide by itself, which happens at most once.
