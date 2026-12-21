@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rental application (made up)</title>
+<!-- A US apartment application: you, where you live, where you lived, and many people who aren't you. Labels sit in
+     a div before the input and aren't tied to it. data-want is the value Dossier should enter. -->
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; background: #f6f4ef; color: #23211c; }
+  main { max-width: 640px; margin: auto; padding: 16px; } section { background: #fff; border-radius: 10px; padding: 14px; margin: 14px 0; }
+  h2 { font-size: 17px; margin: 0 0 8px; } .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .label { font-size: 12px; color: #6b675e; margin-bottom: 3px; } input, select, textarea { font: inherit; font-size: 16px; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #cfcabd; border-radius: 6px; }
+  .bar { position: sticky; bottom: 0; background: #23211c; color: #fff; padding: 14px 16px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+<h1>Rental Application</h1>
+<form onsubmit="return false">
+  <section><h2>Applicant</h2><div class="grid">
+    <div><div class="label">First Name *</div><div class="control"><input name="applicant[first]" required data-want="ANNA"></div></div>
+    <div><div class="label">M.I.</div><div class="control"><input name="applicant[mi]" maxlength="1" data-want="M"></div></div>
+    <div><div class="label">Last Name *</div><div class="control"><input name="applicant[last]" required data-want="ERIKSSON"></div></div>
+    <div><div class="label">Date of Birth *</div><div class="control"><input name="applicant[dob]" placeholder="MM/DD/YYYY" required data-want="08/12/1990"></div></div>
+    <div><div class="label">Social Security # *</div><div class="control"><input name="applicant[ssn]" inputmode="numeric" data-want="000-12-3456"></div></div>
+    <div><div class="label">Driver's License #</div><div class="control"><input name="applicant[dl]" data-want="ERIKSAM90812"></div></div>
+    <div><div class="label">Email *</div><div class="control"><input type="email" name="applicant[email]" data-want="anna@example.com"></div></div>
+    <div><div class="label">Cell Phone *</div><div class="control"><input type="tel" name="applicant[cell]" data-want="(503) 555-0134"></div></div>
+    <div><div class="label">Desired Move-in Date</div><div class="control"><input type="date" name="movein"></div></div>
+    <div><div class="label">Number of Occupants</div><div class="control"><input type="number" name="occupants"></div></div>
+  </div></section>
+
+  <section><h2>Current Residence</h2><div class="grid">
+    <div><div class="label">Address</div><div class="control"><input name="current[address]" data-want="88 Pine Ave"></div></div>
+    <div><div class="label">Unit #</div><div class="control"><input name="current[unit]" data-want="12"></div></div>
+    <div><div class="label">City</div><div class="control"><input name="current[city]" data-want="Portland"></div></div>
+    <div><div class="label">State</div><div class="control"><select name="current[state]" class="states" data-want="Oregon"><option value="">Select</option></select></div></div>
+    <div><div class="label">Zip</div><div class="control"><input name="current[zip]" data-want="97205"></div></div>
+    <div><div class="label">Move-in Date</div><div class="control"><input name="current[movein]" placeholder="MM/DD/YYYY" data-want="06/01/2023"></div></div>
+    <div><div class="label">Monthly Rent</div><div class="control"><input name="current[rent]"></div></div>
+    <div><div class="label">Landlord Name</div><div class="control"><input name="current[landlord]"></div></div>
+    <div><div class="label">Landlord Phone</div><div class="control"><input type="tel" name="current[landlord_phone]"></div></div>
+    <div><div class="label">Reason for Leaving</div><div class="control"><textarea name="current[reason]"></textarea></div></div>
+  </div></section>
+
+  <section><h2>Previous Residence</h2><div class="grid">
+    <div><div class="label">Address</div><div class="control"><input name="previous[address]" data-want="412 Alder St"></div></div>
+    <div><div class="label">City</div><div class="control"><input name="previous[city]" data-want="Seattle"></div></div>
+    <div><div class="label">State</div><div class="control"><select name="previous[state]" class="states" data-want="Washington"><option value="">Select</option></select></div></div>
+    <div><div class="label">Zip</div><div class="control"><input name="previous[zip]" data-want="98101"></div></div>
+    <div><div class="label">From</div><div class="control"><input name="previous[from]" placeholder="MM/DD/YYYY" data-want="08/01/2020"></div></div>
+    <div><div class="label">To</div><div class="control"><input name="previous[to]" placeholder="MM/DD/YYYY" data-want="07/31/2022"></div></div>
+    <div><div class="label">Landlord Name</div><div class="control"><input name="previous[landlord]"></div></div>
+  </div></section>
+
+  <section><h2>Employment</h2><div class="grid">
+    <div><div class="label">Current Employer</div><div class="control"><input name="job[employer]" data-want="Northwind Traders"></div></div>
+    <div><div class="label">Position / Title</div><div class="control"><input name="job[title]"></div></div>
+    <div><div class="label">Employer Address</div><div class="control"><input name="job[address]"></div></div>
+    <div><div class="label">City</div><div class="control"><input name="job[city]"></div></div>
+    <div><div class="label">Supervisor Name</div><div class="control"><input name="job[supervisor]"></div></div>
+    <div><div class="label">Supervisor Phone</div><div class="control"><input type="tel" name="job[phone]"></div></div>
+    <div><div class="label">Monthly Income</div><div class="control"><input name="job[income]"></div></div>
+  </div></section>
+
+  <section><h2>Emergency Contact</h2><div class="grid">
+    <div><div class="label">Name</div><div class="control"><input name="emergency[name]"></div></div>
+    <div><div class="label">Phone</div><div class="control"><input type="tel" name="emergency[phone]"></div></div>
+    <div><div class="label">Address</div><div class="control"><input name="emergency[address]"></div></div>
+    <div><div class="label">Relationship</div><div class="control"><input name="emergency[relationship]"></div></div>
+  </div></section>
+
+  <section><h2>Vehicles and Pets</h2><div class="grid">
+    <div><div class="label">Make / Model</div><div class="control"><input name="car[make]"></div></div>
+    <div><div class="label">License Plate</div><div class="control"><input name="car[plate]"></div></div>
+    <div><div class="label">State</div><div class="control"><input name="car[state]"></div></div>
+    <div><div class="label">Pet Name</div><div class="control"><input name="pet[name]"></div></div>
+  </div></section>
+
+  <section><h2>Bank Reference</h2><div class="grid">
+    <div><div class="label">Bank Name</div><div class="control"><input name="bank[name]"></div></div>
+    <div><div class="label">Account Number</div><div class="control"><input name="bank[account]"></div></div>
+  </div></section>
+</form>
+</main>
+<div class="bar">Save and continue</div>
+<script>
+  const states = [['1', 'Alabama'], ['5', 'California'], ['36', 'Oregon'], ['46', 'Washington'], ['47', 'West Virginia'], ['49', 'Wyoming']];
+  document.querySelectorAll('.states').forEach((s) => states.forEach(([v, t]) => s.add(new Option(t, v))));
+</script>
+</body>
+</html>

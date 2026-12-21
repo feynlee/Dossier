@@ -1,0 +1,367 @@
+// Tests the Safari extension end to end in Chromium: the button on the page, Face ID, filling, undo, the list under
+// a field, frames and the popup. The Swift side is the real one, built for Linux with stand-ins for Apple's frameworks.
+//   sh Tools/safari/build.sh /tmp/dossier-safari
+//   node Tools/safari/check.mjs /tmp/dossier-safari/native [--shots <folder>] [part of a test's name]
+import { mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { drawn, openBrowser, prepareExtension, root, startNative, startSite } from './harness.mjs';
+
+const args = process.argv.slice(2);
+const take = (flag) => { const i = args.indexOf(flag); return i < 0 ? null : args.splice(i, 2)[1]; };
+const shots = take('--shots');
+const [command, only = ''] = args;
+if (!command) { console.log('Usage: node check.mjs <native program> [--shots <folder>] [part of a test’s name]'); process.exit(1); }
+
+const native = startNative(command);
+const site = await startSite(native);
+const folder = await prepareExtension(site.port);
+const { context, worker, id: extension } = await openBrowser(folder);
+if (shots) await mkdir(shots, { recursive: true });
+
+// MARK: What tests are written with
+
+let failures = [];
+const same = (found, wanted, what) => { if (JSON.stringify(found) !== JSON.stringify(wanted)) failures.push(`${what}: ${JSON.stringify(found)}, not ${JSON.stringify(wanted)}`); };
+const ok = (isTrue, what) => { if (!isTrue) failures.push(what); };
+const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+// The answer once it's there, or the last one after a while.
+const until = async (look, ms = 5000) => {
+    for (const end = Date.now() + ms; ; await pause(50)) {
+        const found = await look();
+        if (found || Date.now() > end) return found;
+    }
+};
+const layer = async (page, kind, frame) => (await drawn(page, frame)).find((d) => d.kind === kind);
+const textOf = (shown, name) => shown?.nodes.find((n) => n.class.split(' ').includes(name))?.text;
+const barText = async (page, frame) => textOf(await layer(page, 'bar', frame), 'bar') ?? '';
+const waitForBar = (page, pattern, frame, ms) => until(async () => { const text = await barText(page, frame); return pattern.test(text) && text; }, ms);
+const tap = async (page, kind, name, frame) => {
+    const node = await until(async () => (await layer(page, kind, frame))?.nodes.find((n) => n.class.split(' ').includes(name) || n.text === name));
+    if (!node) { failures.push(`Nothing to tap: ${name}`); return; }
+    await page.touchscreen.tap(node.box.x + node.box.width / 2, node.box.y + node.box.height / 2);
+};
+const valuesOf = (frame) => frame.evaluate(() => Array.from(document.querySelectorAll('input, select, textarea')).map((el) => [el.id || el.name, /checkbox|radio/.test(el.type) ? el.checked : el.value]));
+// Fields that hold something else than their `data-want`.
+const wrong = (frame) => frame.evaluate(() => Array.from(document.querySelectorAll('input:not([type=hidden], [type=file], [type=checkbox]), select, textarea')).flatMap((el) => {
+    const want = el.dataset.want ?? '', got = el.type === 'radio' ? (el.checked ? 'yes' : '') : el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '') : el.value;
+    return got === want || (want && el.value === want && el.type !== 'radio') ? [] : [`${el.id || el.name}: ${got}, not ${want}`];
+}));
+const shoot = async (page, name) => { if (shots) { await pause(350); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
+const SECRETS = /ERIKSSON|ANNA|MARIA|1990|Pine Ave|97205|555-0134|C01234567|12-3456|LINDQVIST|anna@|gated:|sealed:/;
+
+const tests = [];
+const test = (name, run) => tests.push({ name, run });
+const forms = ['Visa application', 'Rental application', 'Job application', 'Delivery address', 'Clinic registration'];
+
+// MARK: The button
+
+for (const form of forms) test(`${form}: one tap fills it, and Undo takes it back`, async ({ page, open }) => {
+    await open(form + '.html');
+    const before = await valuesOf(page);
+    ok(await waitForBar(page, /^Fill \d+ fields/), 'The button shows');
+    await shoot(page, `${form} 1 button`);
+    same(native.sent('match').length, 1, 'Questions to Dossier');
+    ok(!SECRETS.test(JSON.stringify(native.log)), 'No values before Face ID');
+    same([native.sent('reveal').length, await valuesOf(page)], [0, before], 'Nothing is asked for or written before the tap');
+    await tap(page, 'bar', 'main');
+    const done = await waitForBar(page, /^Filled \d+ fields/, undefined, 8000);
+    ok(done && /Undo$/.test(done), `Says what it did: ${await barText(page)}`);
+    same((await native.prompts()).length, 1, 'Face ID prompts');
+    same(await wrong(page), [], 'Every field');
+    await shoot(page, `${form} 2 filled`);
+    await tap(page, 'bar', 'undo');
+    ok(await waitForBar(page, /^Undone/), 'Says so');
+    same(await valuesOf(page), before, 'Undo puts everything back');
+    ok(await waitForBar(page, /^Fill \d+ fields/), 'Offers it again');
+});
+
+test('Leaves alone what you typed, before and after', async ({ page, open }) => {
+    await open('Clinic registration.html');
+    await page.fill('#input_1_3', 'Ann');
+    await page.locator('#input_1_3').blur();
+    await waitForBar(page, /^Fill/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled/);
+    same(await page.inputValue('#input_1_3'), 'Ann', 'Your own text');
+    await page.evaluate(() => { document.getElementById('input_1_6').value = 'Berg'; });
+    await tap(page, 'bar', 'undo');
+    await waitForBar(page, /^Undone/);
+    same([await page.inputValue('#input_1_3'), await page.inputValue('#input_1_6'), await page.inputValue('#p1')], ['Ann', 'Berg', ''], 'Undo keeps what you changed since');
+});
+
+test('Goes away after a few seconds, and by the cross until the next visit', async ({ page, open }) => {
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled/);
+    ok(await until(async () => !(await layer(page, 'bar')), 9500), 'The result goes by itself');
+    await page.reload();
+    await waitForBar(page, /^Fill/);
+    await tap(page, 'bar', 'close');
+    ok(await until(async () => !(await layer(page, 'bar'))), 'The cross hides the button');
+    await page.reload();
+    await pause(900);
+    ok(!(await layer(page, 'bar')), 'Also after a reload');
+    const other = await context.newPage();
+    await other.goto(page.url());
+    ok(await waitForBar(other, /^Fill/), 'It’s back at the next visit');
+    await other.close();
+});
+
+test('Hides while you’re in a field, where the list is', async ({ page, open }) => {
+    await open('Clinic registration.html');
+    await waitForBar(page, /^Fill/);
+    await page.tap('#input_1_3');
+    const list = await until(() => layer(page, 'panel'));
+    ok(await until(async () => !(await layer(page, 'bar'))), 'The button hides');
+    same([textOf(list, 'row')], ['First nameYou'], 'What the list offers first');
+    await shoot(page, 'List 1');
+    await page.locator('#input_1_3').blur();
+    ok(await waitForBar(page, /^Fill/), 'The button comes back');
+    ok(!(await layer(page, 'panel')), 'The list goes');
+});
+
+for (const name of ['login', 'search', 'article']) test(`Stays away from pages without a form about you: ${name}`, async ({ page, open }) => {
+    await open(name + '.html');
+    await pause(1200);
+    same([await drawn(page), native.log.length], [[], 0], 'Nothing on the page, and Dossier isn’t asked');
+});
+
+test('Offers the next step of a form on one page, with the same Face ID', async ({ page, open }) => {
+    await open('steps.html');
+    await waitForBar(page, /^Fill 4 fields/);
+    await shoot(page, 'Steps 1');
+    const [button, footer] = [(await layer(page, 'bar')).nodes.find((n) => n.class.startsWith('bar')).box, await page.locator('footer').boundingBox()];
+    ok(button.y + button.height <= footer.y, 'The button is above the site’s own bar');
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 4 fields/);
+    same(await valuesOf(page), [['a', 'ANNA'], ['b', 'ERIKSSON'], ['c', '08/12/1990'], ['d', 'anna@example.com']], 'The first step');
+    await page.tap('#next');
+    ok(await waitForBar(page, /^Fill 4 fieldsIncludes your Social Security number/, undefined, 12000), 'The second step is offered');
+    await shoot(page, 'Steps 2');
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 4 fields/);
+    same(await valuesOf(page), [['e', '88 Pine Ave Apt 12'], ['f', 'Portland'], ['g', '97205'], ['h', '000-12-3456']], 'The second step');
+    same((await native.prompts()).length, 1, 'Face ID prompts');
+    await page.tap('#next');
+    ok(await until(async () => !(await layer(page, 'bar')), 10000), 'No button without a form');
+});
+
+test('Fills a page and its frames together', async ({ page, open }) => {
+    await open('frames.html');
+    ok(await waitForBar(page, /^Fill 7 fields/), `One button for all: ${await barText(page)}`);
+    const own = page.frame({ url: /frame-own/ }), far = page.frame({ url: /frame-far/ });
+    same([native.sent('match').length, (await drawn(page, far)).length], [2, 0], 'The page asks once, the frame from elsewhere once, and only the page shows a button');
+    await shoot(page, 'Frames 1');
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 7 fields/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    same(await valuesOf(own), [['street', '88 Pine Ave Apt 12'], ['city', 'Portland'], ['zip', '97205']], 'The frame of the same site');
+    same(await valuesOf(far), [['first', 'ANNA'], ['last', 'ERIKSSON'], ['email', 'anna@example.com'], ['phone', '(503) 555-0134'], ['why', '']], 'The frame from elsewhere');
+    same((await native.prompts()).length, 1, 'Face ID prompts');
+    await shoot(page, 'Frames 2');
+    await tap(page, 'bar', 'undo');
+    await waitForBar(page, /^Undone/);
+    same((await valuesOf(own)).concat(await valuesOf(far)).filter(([, value]) => value), [], 'Undo in both');
+});
+
+test('A tall frame has a button of its own where Dossier may see only that', async ({ page }) => {
+    await page.goto(site.url('tall.html', 'closed'));
+    const far = page.frame({ url: /frame-far/ });
+    ok(await waitForBar(page, /^Fill 4 fields/, far), 'The button is in the frame');
+    const place = async () => { const { box } = (await layer(page, 'bar', far)).nodes.find((n) => n.class.startsWith('bar')); return Math.round((await page.locator('iframe').boundingBox()).y + box.y + box.height); };
+    ok(await until(async () => Math.abs(await place() - 746) < 20), `At the bottom of the screen: ${await place()}`);
+    await shoot(page, 'Tall frame');
+    await page.evaluate(() => scrollTo(0, 500));
+    ok(await until(async () => Math.abs(await place() - 746) < 20), `Also after scrolling: ${await place()}`);
+});
+
+test('Says when it can’t', async ({ page, open }) => {
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    await native.test({ faceID: 'cancel' });
+    await tap(page, 'bar', 'main');
+    ok(await until(async () => (await native.prompts()).length === 1) && await waitForBar(page, /^Fill \d/), 'Cancelled: the button is back');
+    await native.test({ faceID: 'fail' });
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Face ID didn’t work/), 'Face ID failed');
+    await shoot(page, 'Problem');
+    native.down = true;
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Dossier didn’t answer/), 'No answer');
+    same((await valuesOf(page)).filter(([, value]) => value && value !== 'on').length, (await (async () => { await page.reload(); return valuesOf(page); })()).filter(([, value]) => value && value !== 'on').length, 'Nothing was written');
+});
+
+test('A tap from the page itself, or on a button you can’t see, does nothing', async ({ page, open }) => {
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    const { box } = (await layer(page, 'bar')).nodes.find((n) => n.class === 'main');
+    const opacity = await page.evaluate(({ x, y }) => {
+        const host = document.elementFromPoint(x, y);
+        for (const type of ['pointerdown', 'mousedown', 'click']) host.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: y }));
+        host.click();
+        host.style.setProperty('opacity', '0', 'important');
+        return [host.shadowRoot, getComputedStyle(host).opacity];
+    }, { x: box.x + 40, y: box.y + 20 });
+    same(opacity, [null, '1'], 'The page can’t look inside or fade it');
+    await page.evaluate(() => { const cover = document.createElement('dialog'); cover.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;opacity:.01;pointer-events:none'; document.body.append(cover); cover.showModal(); });
+    await page.touchscreen.tap(box.x + 40, box.y + 20);
+    await pause(400);
+    same(native.sent('reveal').length, 0, 'Values asked for');
+});
+
+// MARK: The list under a field
+
+test('A field the site puts you in at the start doesn’t hide the button', async ({ page, open }) => {
+    await open('focus.html');
+    same(await page.evaluate(() => document.activeElement.id), 'a', 'The site’s field');
+    ok(await waitForBar(page, /^Fill 4 fields/), 'The button shows');
+});
+
+test('The list fills one value, all three boxes of a date, or the whole form', async ({ page, open }) => {
+    await open('Clinic registration.html');
+    await waitForBar(page, /^Fill/);
+    await page.tap('#dob-month');
+    await until(() => layer(page, 'panel'));
+    await tap(page, 'panel', 'row');
+    ok(await until(async () => await page.inputValue('#dob-year') === '1990'), 'The date goes in');
+    same([await page.inputValue('#dob-day'), await page.inputValue('#dob-month'), await page.inputValue('#input_1_3')], ['12', '08', ''], 'All of it, and nothing else');
+    await page.tap('#p1');
+    const list = await until(async () => { const shown = await layer(page, 'panel'); return shown?.nodes.some((n) => /^••••/.test(n.text)) && shown; });
+    ok(/^•••• 4567Passport number · Passport/.test(textOf(list, 'row')), `A number shows its last digits: ${textOf(list, 'row')}`);
+    await shoot(page, 'List 2');
+    await tap(page, 'panel', 'all');
+    ok(await waitForBar(page, /^Filled/, undefined, 8000), 'The rest of the form');
+    same(await wrong(page), [], 'Every field');
+    same((await native.prompts()).length, 1, 'Face ID prompts');
+});
+
+test('The list offers other values', async ({ page, open }) => {
+    await open('Clinic registration.html');
+    await waitForBar(page, /^Fill/);
+    await page.tap('#input_1_3');
+    await until(() => layer(page, 'panel'));
+    await tap(page, 'panel', 'more');
+    const rows = (await layer(page, 'panel')).nodes.filter((n) => n.class === 'row').map((n) => n.text);
+    ok(rows.some((text) => /^Spouse’s given names/.test(text)), `Your spouse is one of them: ${rows}`);
+    await shoot(page, 'List 3');
+    await tap(page, 'panel', rows.find((text) => /^Spouse’s given names/.test(text)));
+    ok(await until(async () => await page.inputValue('#input_1_3') === 'JON'), 'The other value goes in');
+});
+
+// MARK: The popup
+
+const openPopup = async (page) => {
+    const tab = await worker.evaluate(async (url) => (await chrome.tabs.query({})).find((t) => t.url === url)?.id, page.url());
+    const popup = await context.newPage();
+    await popup.setViewportSize({ width: 393, height: 620 });
+    await popup.goto(`chrome-extension://${extension}/popup.html?tab=${tab}`);
+    return popup;
+};
+
+test('The popup shows every value first, and fills what you leave on', async ({ page, open }) => {
+    await open('frames.html');
+    await waitForBar(page, /^Fill 7/);
+    const popup = await openPopup(page);
+    ok(await until(() => popup.evaluate(() => document.body.innerText.includes('ERIKSSON'))), 'Values after Face ID');
+    const rows = await popup.evaluate(() => Array.from(document.querySelectorAll('li .value'), (v) => v.textContent));
+    same(rows, ['88 Pine Ave Apt 12', 'Portland', '97205', 'ANNA', 'ERIKSSON', 'anna@example.com', '(503) 555-0134'], 'Its rows');
+    await shoot(popup, 'Popup 1');
+    await popup.locator('li', { hasText: 'Portland' }).locator('label').click();
+    same(await popup.textContent('#fill'), 'Fill 6 fields', 'The button counts');
+    await popup.click('#fill').catch(() => {});
+    ok(await until(() => popup.isClosed()), 'It closes');
+    await page.bringToFront();
+    ok(await waitForBar(page, /^Filled 6 fields/), `The page says so: ${await barText(page)}`);
+    same(await valuesOf(page.frame({ url: /frame-own/ })), [['street', '88 Pine Ave Apt 12'], ['city', ''], ['zip', '97205']], 'What you left out stays empty');
+    same((await native.prompts()).length, 1, 'Face ID prompts');
+    await tap(page, 'bar', 'undo');
+    await waitForBar(page, /^Undone/);
+    same((await valuesOf(page.frame({ url: /frame-far/ }))).filter(([, value]) => value), [], 'Undo works for it too');
+});
+
+test('The popup keeps numbers closed without Face ID, and shows a split date as one', async ({ page, open }) => {
+    await open('Clinic registration.html');
+    await waitForBar(page, /^Fill/);
+    await native.test({ faceID: 'cancel' });
+    const popup = await openPopup(page);
+    await popup.waitForSelector('li');
+    await until(async () => (await native.prompts()).length === 1);
+    same(await popup.evaluate(() => [document.body.innerText.match(/ERIKSSON|1990|C0123/), document.getElementById('unlock').hidden]), [null, false], 'Nothing to see, and a button for Face ID');
+    await shoot(popup, 'Popup 2');
+    await native.test({ faceID: 'pass' });
+    await popup.click('#unlock');
+    ok(await until(() => popup.evaluate(() => document.body.innerText.includes('12 08 1990'))), 'The date in one row');
+    await popup.close();
+});
+
+// MARK: How it looks elsewhere
+
+test('Dark, still, and on a page made for a wide screen', async ({ page, open }) => {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await open('Rental application.html');
+    await waitForBar(page, /^Fill/);
+    await shoot(page, 'Dark 1 button');
+    const start = Date.now();
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled/);
+    ok(Date.now() - start < 3000, 'Without waiting between fields');
+    same(await wrong(page), [], 'Every field');
+    await shoot(page, 'Dark 2 filled');
+    await page.locator('input[type=email]').first().tap();
+    await until(() => layer(page, 'panel'));
+    await shoot(page, 'Dark 3 list');
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    await open('wide.html');
+    await waitForBar(page, /^Fill 6 fields/);
+    await shoot(page, 'Wide 1');
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 6 fields/), 'It works there too');
+    await shoot(page, 'Wide 2');
+});
+
+// MARK: Reading fields
+
+// Small pages with the markup of form builders and common sites. `data-slot` says which value a field should get.
+test('Reads the markup of real sites', async ({ page }) => {
+    const snippets = (await readFile(path.join(root, 'Tools/safari/snippets.html'), 'utf8')).split('<!-- @ ').slice(1).map((part) => ({ name: part.slice(0, part.indexOf('-->')).trim(), html: part.slice(part.indexOf('-->') + 3) }));
+    let html = '', count = 0;
+    await page.route('**/snippet*', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }));
+    for (const [i, { name, html: body }] of snippets.entries()) {
+        html = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>x</title></head><body>${body}</body></html>`;
+        await page.goto(site.url('snippet' + i));
+        const url = page.url(), scan = () => worker.evaluate(async (url) => chrome.tabs.sendMessage((await chrome.tabs.query({})).find((t) => t.url === url).id, { to: 'page', type: 'scan' }, { frameId: 0 }).catch(() => null), url);
+        const { fields, matches } = (await until(scan)).parts[0];
+        const wanted = await page.evaluate(() => { const seen = new Set(); return Array.from(document.querySelectorAll('input:not([type=checkbox]), select, textarea')).filter((el) => el.type !== 'radio' || (!seen.has(el.name) && seen.add(el.name))).map((el) => el.dataset.slot ?? ''); });
+        same(fields.map((f) => `${f.label}: ${matches.find((m) => m.token === f.token)?.entry.replace(/#.*/, '') ?? ''}`), fields.map((f, k) => `${f.label}: ${wanted[k]}`), name);
+        count += fields.length;
+        // The button shows when Dossier has two values or more, and not for a place alone, or the name and email of a comment.
+        const isForm = fields.length > 2 && wanted.filter(Boolean).length > 1 && wanted.some((slot) => slot && !/^address\.(city|state|postalCode|country)$|fullName$|email$/.test(slot));
+        same(Boolean(await waitForBar(page, /^Fill/, undefined, isForm ? 2500 : 700)), isForm, `${name}: has the button`);
+    }
+    return `${count} fields on ${snippets.length} pages`;
+});
+
+// MARK: Running them
+
+let failed = 0;
+const chosen = tests.filter((t) => t.name.toLowerCase().includes(only.toLowerCase()));
+for (const [i, { name, run }] of chosen.entries()) {
+    failures = [];
+    await native.reset();
+    const page = await context.newPage();
+    page.on('pageerror', (error) => failures.push('Error on the page: ' + error.message));
+    let note = '';
+    try {
+        note = await run({ page, open: async (file) => { await page.goto(site.url(file, `t${i}`)); } }) ?? '';
+    } catch (error) {
+        failures.push(String(error.stack ?? error));
+    }
+    await page.close();
+    failed += failures.length ? 1 : 0;
+    console.log(`${failures.length ? '✗' : '✓'} ${name}${note && ` (${note})`}${failures.map((f) => '\n    ' + f).join('')}`);
+}
+console.log(`${chosen.length - failed} of ${chosen.length} tests passed`);
+await context.close();
+native.stop();
+site.stop();
+process.exitCode = failed ? 1 : 0;

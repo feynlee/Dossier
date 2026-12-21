@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job application (made up)</title>
+<!-- Controlled inputs, as React makes them: the field keeps only what the page's own state got from an input event.
+     A combobox that empties itself, a file upload, a phone field that formats what you type. -->
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 560px; padding: 20px; color: #15151a; }
+  .f { margin: 14px 0; } label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 4px; } .req { color: #c02; }
+  input, select, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #c8c8d0; border-radius: 8px; background: #fff; }
+</style>
+</head>
+<body>
+<h1>Data Engineer</h1>
+<p>Northwind · Portland, OR</p>
+<form onsubmit="return false">
+  <div class="f"><label for="first_name">First Name <span class="req">*</span></label><input id="first_name" type="text" aria-required="true" autocomplete="given-name" class="c" data-want="ANNA"></div>
+  <div class="f"><label for="last_name">Last Name <span class="req">*</span></label><input id="last_name" type="text" aria-required="true" autocomplete="family-name" class="c" data-want="ERIKSSON"></div>
+  <div class="f"><label for="preferred">Preferred First Name</label><input id="preferred" type="text" class="c"></div>
+  <div class="f"><label for="email">Email <span class="req">*</span></label><input id="email" type="text" autocomplete="email" class="c" data-want="anna@example.com"></div>
+  <div class="f"><label for="phone">Phone</label><input id="phone" type="tel" autocomplete="tel" class="c phone" data-want="(503) 555-0134"></div>
+  <div class="f"><label for="loc">Location (City)</label><input id="loc" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" class="combo"></div>
+  <div class="f"><label for="resume">Resume/CV</label><input id="resume" type="file" accept=".pdf,.doc,.docx"></div>
+  <div class="f"><label for="q1">LinkedIn Profile</label><input id="q1" type="text" class="c"></div>
+  <div class="f"><label for="q2">Website</label><input id="q2" type="text" class="c"></div>
+  <div class="f"><label for="q3">How did you hear about this job?</label><input id="q3" type="text" class="c"></div>
+  <div class="f"><label for="q4">Are you legally authorized to work in the United States?</label><select id="q4"><option value="">Select...</option><option value="1">Yes</option><option value="0">No</option></select></div>
+  <div class="f"><label for="q5">Name of the employee who referred you</label><input id="q5" type="text" class="c"></div>
+  <h2>Education</h2>
+  <div class="f"><label for="school">School</label><input id="school" type="text" class="c"></div>
+  <div class="f"><label for="ey">Start date year</label><input id="ey" type="number" class="c"></div>
+  <h2>Voluntary Self-Identification</h2>
+  <div class="f"><label for="gender">Gender</label><select id="gender"><option value="">Please select</option><option value="1">Male</option><option value="2">Female</option><option value="3">Decline To Self Identify</option></select></div>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // What React does for a controlled <input>: it watches writes to .value, ignores an input event whose value it
+  // already knows, and puts its own state back after every event.
+  const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  const digits = (v) => v.replace(/\D/g, '');
+  const mask = (v) => { const d = digits(v).slice(-10); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : v; };
+  document.querySelectorAll('.c').forEach((el) => {
+    let known = '', state = '';
+    Object.defineProperty(el, 'value', { configurable: true, get() { return proto.get.call(el); }, set(v) { known = String(v); proto.set.call(el, v); } });
+    const render = () => { if (proto.get.call(el) !== state) { known = state; proto.set.call(el, state); } };
+    el.addEventListener('input', () => {
+      const now = proto.get.call(el);
+      if (now !== known) { known = now; state = el.classList.contains('phone') ? mask(now) : now; }
+      Promise.resolve().then(render);
+    });
+    el.addEventListener('blur', () => setTimeout(render));
+  });
+  // A combobox: text that isn't picked from its list is dropped when you leave it.
+  document.querySelectorAll('.combo').forEach((el) => el.addEventListener('blur', () => { el.value = ''; }));
+</script>
+</body>
+</html>

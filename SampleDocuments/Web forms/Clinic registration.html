@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinic registration (made up)</title>
+<!-- What form builders and older sites make: labels after the box or in the row above, titles that aren't headings,
+     sections inside sections, and boxes you can't see. data-want is the value Dossier should enter. -->
+<style>
+  body { font: 16px/1.45 system-ui, sans-serif; margin: 0; color: #1d2a2a; background: #eef4f3; }
+  header { background: #0c5c56; color: #fff; padding: 12px 16px; } header h1 { font-size: 18px; margin: 0; } header input { margin-top: 8px; }
+  main { max-width: 560px; margin: auto; padding: 14px; } form > section, .card { background: #fff; border-radius: 10px; padding: 14px; margin: 14px 0; }
+  h2 { font-size: 18px; margin: 0 0 6px; } h3 { font-size: 15px; margin: 12px 0 4px; } .card-header { font-size: 18px; font-weight: 700; }
+  fieldset { border: 0; padding: 0; margin: 10px 0; } legend { font-weight: 600; padding: 0; } .pair { display: flex; gap: 10px; } .pair > * { flex: 1; min-width: 0; }
+  input, select { font: inherit; width: 100%; box-sizing: border-box; padding: 7px; border: 1px solid #a9bdbb; border-radius: 5px; background: #fff; }
+  input[type=radio] { width: auto; } .sub { font-size: 13px; color: #567; display: block; } .hint { font-size: 13px; color: #567; }
+  table { width: 100%; border-collapse: collapse; } td { padding: 3px; } .line input { width: 60%; }
+  .away { position: absolute; left: -9999px; } .clear { opacity: 0; } .shut { height: 0; overflow: hidden; }
+</style>
+</head>
+<body>
+<header><h1>Lakeside Property Trust Clinic</h1><input type="search" name="q" placeholder="Search doctors" aria-label="Search"></header>
+<main>
+<h2>New patient registration form</h2>
+<p>All your answers stay with us. Fields with * are required.</p>
+<form onsubmit="return false">
+  <section>
+    <h2>About you</h2>
+    <!-- One question in two boxes, each with a word under it. -->
+    <fieldset><legend>Name *</legend><div class="pair">
+      <span><input id="input_1_3" name="input_1.3" data-want="ANNA"><label class="sub" for="input_1_3">First</label></span>
+      <span><input id="input_1_6" name="input_1.6" data-want="ERIKSSON"><label class="sub" for="input_1_6">Last</label></span></div></fieldset>
+    <!-- Three boxes and one hint, the day first. -->
+    <fieldset><legend>Date of birth</legend><div class="hint">For example, 27 3 1985</div><div class="pair">
+      <span><label class="sub" for="dob-day">Day</label><input id="dob-day" name="dob-day" inputmode="numeric" data-want="12"></span>
+      <span><label class="sub" for="dob-month">Month</label><input id="dob-month" name="dob-month" inputmode="numeric" data-want="08"></span>
+      <span><label class="sub" for="dob-year">Year</label><input id="dob-year" name="dob-year" inputmode="numeric" data-want="1990"></span></div></fieldset>
+    <p>Gender</p>
+    <div class="pair"><label><input type="radio" name="field_7" value="1"> Male</label><label><input type="radio" name="field_7" value="2" data-want="yes"> Female</label></div>
+    <!-- A label that sits in the box until you type, and isn't tied to it. -->
+    <div class="floating"><input name="field_8" type="email" data-want="anna@example.com"><span class="sub">Your e-mail</span></div>
+    <div class="floating"><input name="field_9" type="tel" data-want="(503) 555-0134"><span class="sub">Mobile number</span></div>
+    <div class="line"><b>Middle</b> name: <input name="field_10" data-want="MARIA"></div>
+    <!-- Boxes nobody sees. Filling them would mark you as a robot, or give more than you meant to. -->
+    <div class="away"><label for="hp1">Phone</label><input id="hp1" name="phone_2" tabindex="-1" autocomplete="off"></div>
+    <div class="clear"><label for="hp2">Passport number</label><input id="hp2" name="passport"></div>
+    <div class="shut"><label for="hp3">Social Security number</label><input id="hp3" name="ssn"></div>
+  </section>
+
+  <section>
+    <h2>Where you live</h2>
+    <!-- The labels are in the row above. -->
+    <table><tr><td>Street address</td><td>City</td></tr>
+      <tr><td><input name="a1" data-want="88 Pine Ave"></td><td><input name="a2" data-want="Portland"></td></tr>
+      <tr><td>Apt</td><td>ZIP</td></tr>
+      <tr><td><input name="a3" data-want="12"></td><td><input name="a4" data-want="97205"></td></tr></table>
+  </section>
+
+  <section>
+    <h2>Your spouse</h2>
+    <h3>Name</h3>
+    <div class="pair"><input name="s1" placeholder="First name" data-want="JON"><input name="s2" placeholder="Last name" data-want="LINDQVIST"></div>
+    <h3>Date of birth</h3>
+    <input name="s3" placeholder="MM/DD/YYYY">
+  </section>
+
+  <div class="card"><div class="card-header">Emergency contact</div>
+    <label for="f1">Full name</label> <input id="f1" name="f1">
+    <label for="f2">Phone</label> <input id="f2" name="f2" type="tel">
+  </div>
+  <section>
+    <p><strong>Insurance company</strong></p>
+    <div>Name <input name="i1"></div>
+    <div>Address <input name="i2"></div>
+  </section>
+
+  <section>
+    <h2>Travel</h2>
+    <label for="p1">Passport number</label><input id="p1" name="p1" data-want="C01234567">
+    <label for="p2">Expiry date</label><input id="p2" name="p2" aria-describedby="p2h" data-want="14/03/2029"><span class="hint" id="p2h">Write it as DD/MM/YYYY</span>
+  </section>
+</form>
+</main>
+</body>
+</html>
