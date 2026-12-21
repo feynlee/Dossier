@@ -1,7 +1,8 @@
 import Foundation
 
 /// What the Safari extension may fill, by kind of fact. You choose in Dossier › Settings › AutoFill › Safari.
-/// Kept in the app group, so the extension reads the same choice. Holds no values.
+/// Kept in the app group, so the extension reads the same choice, and the app reads what the extension last
+/// said about itself. Holds no values.
 nonisolated enum SafariSharing {
     enum Kind: String, CaseIterable, Identifiable, Sendable {
         case names, address, numbers, travel, family, other
@@ -56,9 +57,7 @@ nonisolated enum SafariSharing {
             let rest = parts.dropFirst().joined(separator: ".")
             if rest == "alienNumber" { return .numbers }
             if rest.hasPrefix("detail.") {
-                let detail = rest.dropFirst("detail.".count)
-                if ["email", "phone", "telephone", "mobile", "email-address", "phone-number"].contains(where: { detail.hasPrefix($0) }) { return .address }
-                return .other
+                return isContact(rest.dropFirst("detail.".count)) ? .address : .other
             }
             return .names
         default:
@@ -66,10 +65,21 @@ nonisolated enum SafariSharing {
         }
     }
 
+    /// "email", "home-phone", "mobile-number": how to reach you, whichever words the document used. Not
+    /// "emergency-contact-phone", which is someone else's.
+    private static func isContact(_ detail: Substring) -> Bool {
+        let words = detail.split(separator: "-").map(String.init), means = ["email", "phone", "telephone", "mobile", "cell"]
+        if let first = words.first, means.contains(first) { return true }
+        return words.contains(where: means.contains) && words.allSatisfy { (means + ["number", "address", "home", "personal", "primary"]).contains($0) }
+    }
+
     // MARK: Storage
 
     private static let kindsKey = "safari.sharedKinds"
     static let suggestionsKey = "safari.showSuggestions"
+    static let fillButtonKey = "safari.showFillButton"
+    static let lastSeenKey = "safari.lastSeen"
+    static let allSitesKey = "safari.hasAllSites"
 
     static var defaults: UserDefaults { UserDefaults(suiteName: "group.liziyue.Dossier") ?? .standard }
 
@@ -87,7 +97,36 @@ nonisolated enum SafariSharing {
         set { defaults.set(newValue, forKey: suggestionsKey) }
     }
 
+    /// Whether a page with a form shows the "Fill 12 fields" button at the bottom. On by default.
+    static var showsFillButton: Bool {
+        get { defaults.object(forKey: fillButtonKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: fillButtonKey) }
+    }
+
     static func allows(_ entry: FormEntry, in kinds: Set<Kind> = shared) -> Bool {
         kinds.contains(kind(ofSlot: entry.slot))
+    }
+
+    // MARK: What the extension says about itself
+
+    /// When the extension last sent a message. Nil until it runs in Safari for the first time, so the setup
+    /// guide knows that it's turned on. Up to a minute behind.
+    static var lastSeen: Date? {
+        get { defaults.object(forKey: lastSeenKey) as? Date }
+        set { defaults.set(newValue, forKey: lastSeenKey) }
+    }
+
+    /// Whether Safari lets the extension work on every website, as of its last message. Nil until it has said so.
+    static var hasAllSites: Bool? {
+        get { defaults.object(forKey: allSitesKey) as? Bool }
+        set { defaults.set(newValue, forKey: allSitesKey) }
+    }
+
+    /// Records a message from the extension. The date is written at most once a minute, because every form
+    /// sends messages; a change of access is written at once.
+    static func recordMessage(hasAllSites access: Bool?, at now: Date = .now) {
+        if let access, access != hasAllSites { hasAllSites = access }
+        if let lastSeen, abs(now.timeIntervalSince(lastSeen)) < 60 { return }
+        lastSeen = now
     }
 }
