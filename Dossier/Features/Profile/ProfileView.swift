@@ -533,7 +533,7 @@ final class UnlockState {
         Task {
             do {
                 let context = try await Authenticator.authenticate(reason: "Show your document numbers")
-                VaultSession.shared.begin(context)
+                await VaultSession.shared.start(context)
                 action(context)
             } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
                 // You chose not to look: numbers stay masked.

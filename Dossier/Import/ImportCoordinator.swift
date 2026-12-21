@@ -621,6 +621,7 @@ final class ImportCoordinator {
         cancel()
         Self.deleteAllRecords(context: context)
         VaultKeys.shared.destroyAll()
+        VaultReader.forgetAll()
         AutoFillStore.clear()
         Task { await LibraryPublisher.remove() }
         FolderAccess.forgetLegacyFolders()

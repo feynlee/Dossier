@@ -40,18 +40,31 @@ struct RootView: View {
             updateCover()
             updateMemory()
         }
-        .onChange(of: lock.isLocked) { updateCover() }
+        .onChange(of: lock.isLocked) {
+            updateCover()
+            updateMemory()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             // The iPhone is locking.
             VaultKeys.shared.forgetCachedKeys()
+            VaultReader.stopKeepingValues()
             if isSetUp { lock.deviceDidLock() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            VaultReader.memoryWarning()
         }
     }
 
-    /// The standard key stays in memory while Dossier is on screen.
+    /// What stays open in memory: the standard key while Dossier is on screen, and ordinary values while it's
+    /// also unlocked. Numbers stay as long as the Face ID check that opened them (see `VaultSession`).
     private func updateMemory() {
         if scenePhase == .active { VaultKeys.shared.keepCachedKeys() }
         if scenePhase == .background { VaultKeys.shared.forgetCachedKeys() }
+        if scenePhase == .background || lock.isLocked {
+            VaultReader.stopKeepingValues()
+        } else if scenePhase == .active {
+            VaultReader.startKeepingValues()
+        }
     }
 
     /// The lock screen, or in the app switcher a plain cover, in a window above everything including sheets.

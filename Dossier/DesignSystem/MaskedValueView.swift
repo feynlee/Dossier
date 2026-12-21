@@ -47,31 +47,45 @@ final class RevealState {
     /// Face ID is being asked for.
     private(set) var isAuthenticating = false
     var error: String?
+    /// Counts the times the screen hid its numbers, so that numbers still opening then don't show after it.
+    @ObservationIgnored private var hides = 0
+
+    /// A number on the screen, still sealed.
+    private struct Sealed {
+        var id: PersistentIdentifier
+        var value: Data
+        var alternate: Data?
+    }
 
     /// Opens every number on the screen. The check that unlocked Dossier is tried first without showing
     /// anything (and `reusing`, if given); Face ID is asked for only if none works, and that check is then
     /// kept for every other number until the app locks.
+    ///
+    /// Numbers that are open already show at once. Others open away from the main actor, because each one
+    /// takes 10 to 30 ms and the screen is often still moving into place.
     func reveal(_ facts: [Fact], reason: String, reusing recent: LAContext? = nil, then: @escaping () -> Void = {}) {
+        let sealed = facts.filter(\.isSensitive).map { Sealed(id: $0.persistentModelID, value: $0.sealedValue, alternate: $0.sealedAlternate) }
+        if let numbers = VaultReader.numbersInMemory(sealed.flatMap { [$0.value] + ($0.alternate.map { [$0] } ?? []) }) {
+            show(sealed, numbers)
+            then()
+            return
+        }
         Task {
-            for context in [VaultSession.shared.context, recent].compactMap({ $0 }) {
-                context.interactionNotAllowed = true
-                if open(facts, with: context) {
-                    isUnlocked = true
-                    then()
+            var checks: [LAContext] = []
+            for case let check? in [VaultSession.shared.context, recent] where !checks.contains(where: { $0 === check }) { checks.append(check) }
+            for check in checks {
+                check.interactionNotAllowed = true
+                if let isShown = try? await open(sealed, with: check) {
+                    if isShown { then() }
                     return
                 }
             }
             isAuthenticating = true
             defer { isAuthenticating = false }
             do {
-                let context = try await Authenticator.authenticate(reason: reason)
-                VaultSession.shared.begin(context)
-                for fact in facts where fact.isSensitive {
-                    values[fact.persistentModelID] = try VaultReader.reveal(fact, context: context)
-                    alternates[fact.persistentModelID] = VaultReader.alternate(of: fact, context: context)
-                }
-                isUnlocked = true
-                then()
+                let check = try await Authenticator.authenticate(reason: reason)
+                await VaultSession.shared.start(check)
+                if try await open(sealed, with: check) { then() }
             } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
                 // You chose not to unlock: the screen stays locked, with its Unlock button.
             } catch {
@@ -80,18 +94,27 @@ final class RevealState {
         }
     }
 
-    /// Opens the numbers with a check that already passed. False if the check can't open them.
-    private func open(_ facts: [Fact], with context: LAContext) -> Bool {
-        var opened: [PersistentIdentifier: String] = [:]
-        for fact in facts where fact.isSensitive {
-            guard let value = try? VaultReader.reveal(fact, context: context) else { return false }
-            opened[fact.persistentModelID] = value
+    /// Opens the numbers with a check that already passed. Throws if the check can't open them. False if the
+    /// screen hid its numbers meanwhile: then none show.
+    private func open(_ sealed: [Sealed], with check: LAContext) async throws -> Bool {
+        let hides = hides
+        var numbers = try await VaultReader.openNumbers(sealed.map(\.value), context: check)
+        for alternate in sealed.compactMap(\.alternate) where numbers[alternate] == nil {
+            // A second reading that doesn't open is left out, and the number still shows.
+            guard let opened = try? await VaultReader.openNumbers([alternate], context: check) else { continue }
+            numbers.merge(opened) { $1 }
         }
-        values.merge(opened) { $1 }
-        for fact in facts where fact.isSensitive {
-            alternates[fact.persistentModelID] = VaultReader.alternate(of: fact, context: context)
-        }
+        guard hides == self.hides else { return false }
+        show(sealed, numbers)
         return true
+    }
+
+    private func show(_ sealed: [Sealed], _ numbers: [Data: String]) {
+        for number in sealed {
+            values[number.id] = numbers[number.value]
+            alternates[number.id] = number.alternate.flatMap { numbers[$0] }
+        }
+        isUnlocked = true
     }
 
     func value(for fact: Fact) -> String? { values[fact.persistentModelID] }
@@ -99,6 +122,7 @@ final class RevealState {
     func alternate(for fact: Fact) -> String? { alternates[fact.persistentModelID] }
 
     func hide() {
+        hides += 1
         values = [:]
         alternates = [:]
         isUnlocked = false
