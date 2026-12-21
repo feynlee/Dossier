@@ -60,3 +60,19 @@ struct KeyDocumentsTests {
         #expect(KeyDocuments(json: "not json") == KeyDocuments())
     }
 }
+
+/// A document whose file changed keeps its place in the Key documents.
+struct KeyDocumentsRenameTests {
+    @Test func renameKeepsPinOrderAndHidden() {
+        var keys = KeyDocuments()
+        keys.add("a")
+        keys.add("b")
+        keys.hidden = ["c"]
+        keys.rename("a", to: "a2")
+        keys.rename("c", to: "c2")
+        #expect(keys.pinned == ["a2", "b"])
+        #expect(keys.order == ["a2", "b"])
+        #expect(keys.hidden == ["c2"])
+        #expect(keys.mentions("a2") && !keys.mentions("a"))
+    }
+}

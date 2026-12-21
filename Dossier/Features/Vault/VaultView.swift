@@ -20,8 +20,8 @@ struct VaultView: View {
     @FocusState private var isSearchFocused: Bool
     /// The Key document brought forward from the wallet.
     @State private var focusedCard: SourceDocument?
-    /// Where each Key document card is on screen, so a tapped card comes forward from its place.
-    @State private var cardFrames: [String: CGRect] = [:]
+    /// Shared by the deck and the card brought forward, so a card flies between them.
+    @Namespace private var walletSpace
     /// Documents on their way to another shelf, from a drop or Move to….
     @State private var moving: MoveRequest?
     @State private var isPickingFiles = false
@@ -64,22 +64,25 @@ struct VaultView: View {
             // Rows are selectable only in Select mode. A list that can select treats a tap on a row as a
             // selection as well as the link's push, so a folder row (which has no selection tag) opened twice
             // and the stack got out of step with the path: Back then did nothing.
-            List(selection: isSelecting ? $selection : nil) {
+            Group {
                 if showsLibrary {
-                    // Wallet first, then Siri's tip and anything that needs you, then the shelves.
-                    librarySections
+                    // Wallet first, then Siri's tip and anything that needs you, then the shelves. A scroll view,
+                    // not a list: the cards fly out of it when one comes forward, and you can drag them to reorder.
+                    libraryScroll
                 } else {
-                    // Rows above the documents stay put while documents are read, so a tap lands on the row you
-                    // aimed at: reading progress is shown at the end of the list.
-                    summarySections
-                    flatSections
-                }
+                    List(selection: isSelecting ? $selection : nil) {
+                        // Rows above the documents stay put while documents are read, so a tap lands on the row you
+                        // aimed at: reading progress is shown at the end of the list.
+                        summarySections
+                        flatSections
 
-                if !isSelecting {
-                    ImportStatusSection()
+                        if !isSelecting {
+                            ImportStatusSection()
+                        }
+                    }
+                    .environment(\.editMode, $editMode)
                 }
             }
-            .environment(\.editMode, $editMode)
             // Pull to search: dragging the Vault well past its top opens the search field.
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top < -70
@@ -175,11 +178,12 @@ struct VaultView: View {
         }
         // A tapped card comes forward over the whole Vault, its title bar too, like a card in Apple Wallet.
         .overlay {
-            if focusedCard != nil {
-                WalletFocusOverlay(cards: walletCards, stackFrames: cardFrames, focused: $focusedCard) { open in
-                    path.append(.document(open.persistentModelID))
-                }
-            }
+            WalletFocusView(
+                focused: showsLibrary ? focusedCard : nil, namespace: walletSpace,
+                onClose: { then in putCardsBack(then: then) },
+                onOpen: { path.append(.document($0.persistentModelID)) }
+            )
+            .ignoresSafeArea(edges: .bottom)
         }
     }
 
@@ -293,72 +297,124 @@ struct VaultView: View {
         return LibraryGroups.sections(placed, person: nil).flatMap { $0.folders.map(\.name) }.filter { seen.insert($0).inserted }
     }
 
-    /// The Vault laid out like a wallet and shelves, with everyone's documents together: IDs as cards,
-    /// then a shelf per category. A tile with one document opens it; a tile with several
+    /// How a card moves between the deck and the front.
+    private static let cardSpring = Animation.spring(duration: 0.5, bounce: 0.16)
+
+    /// Brings a Key document forward, after Face ID when "Face ID for each screen" is on.
+    private func bringForward(_ card: SourceDocument) {
+        Task {
+            guard await ScreenCheck.pass(reason: "Show \(card.kind.displayName)") else { return }
+            withAnimation(Self.cardSpring) { focusedCard = card }
+        }
+    }
+
+    private func putCardsBack(then action: (() -> Void)? = nil) {
+        withAnimation(Self.cardSpring) {
+            focusedCard = nil
+        } completion: {
+            action?()
+        }
+    }
+
+    /// The Vault laid out like a wallet and shelves, with everyone's documents together: Key documents as a
+    /// deck of cards, then a shelf per category. A tile with one document opens it; a tile with several
     /// opens the folder, and See all opens the whole category.
-    @ViewBuilder private var librarySections: some View {
+    private var libraryScroll: some View {
         // Everyone's documents together: each card and tile says whose it is where that helps.
         let shownPerson: String? = nil
         let statuses = lifecycle
         let cards = walletCards
-        if !cards.isEmpty {
-            Section {
-                WalletStack(
-                    documents: cards,
-                    onSelect: { card in
-                        Task { if await ScreenCheck.pass(reason: "Show \(card.kind.displayName)") { focusedCard = card } }
-                    },
-                    isLifted: focusedCard != nil,
-                    onFrame: { cardFrames[$0] = $1 }
-                )
-            } header: {
-                HStack {
-                    Text("Key documents")
-                    Spacer()
-                    NavigationLink("Edit") { KeyDocumentsSettingsView() }
-                        .font(.subheadline)
-                        .textCase(nil)
-                        .accessibilityIdentifier("edit key documents")
-                }
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-        }
-
-        summarySections
-
-        // Files you just added come first, so you see them arrive and get read; each moves to its shelf
-        // once it's read.
         let unplaced = documents.filter { $0.placement == nil }
-        if !unplaced.isEmpty {
-            Section {
-                ForEach(unplaced) { row($0, status: statuses[$0.contentHash]) }
-            } header: {
-                Text("Not sorted yet")
-            } footer: {
-                Text("Dossier sorts documents onto shelves once it has read them.")
-            }
-        }
-        // Key documents stay on their shelves too, so each category shows everything in it.
-        ForEach(LibraryGroups.sections(placed, person: shownPerson, status: { statuses[$0.contentHash] ?? .current })) { section in
-            Section {
-                CategoryShelf(
-                    section: section, person: shownPerson, statuses: statuses,
-                    onReread: { importer.reread($0, context: modelContext, preferPrivateCloud: usePrivateCloud) },
-                    onRemove: { removing = [$0] },
-                    onMove: { moving = MoveRequest(documents: $0, category: $1) },
-                    onDrop: { hashes, category in
-                        let dropped = documents.filter { hashes.contains($0.contentHash) && $0.placement != nil }
-                        // A drop on the shelf it's already on does nothing.
-                        guard !dropped.isEmpty, dropped.contains(where: { $0.placement?.category != category }) else { return }
-                        moving = MoveRequest(documents: dropped, category: category)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if !cards.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Key documents").font(.title3.bold())
+                            Spacer()
+                            NavigationLink("Edit") { KeyDocumentsSettingsView() }
+                                .font(.subheadline)
+                                .foregroundStyle(Color.dsTint)
+                                .accessibilityIdentifier("edit key documents")
+                        }
+                        .padding(.horizontal, 20)
+                        WalletDeck(
+                            cards: cards, namespace: walletSpace, lifted: focusedCard?.contentHash,
+                            onSelect: bringForward,
+                            onReorder: { hashes in KeyDocuments.update { $0.reorder(hashes) } }
+                        )
+                        .padding(.horizontal, 16)
                     }
-                )
+                }
+
+                // Documents read before count while they're read again, so the tip doesn't come and go.
+                if showsSiriTip, documents.contains(where: \.hasBeenRead) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SiriTipView(intent: AskDossierIntent(), isVisible: $showsSiriTip)
+                        Text("Or ask Siri to “find my blood type in Dossier”.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                AttentionSection(documents: documents)
+
+                // Files you just added come first, so you see them arrive and get read; each moves to its shelf
+                // once it's read.
+                if !unplaced.isEmpty {
+                    VaultGroup {
+                        ForEach(unplaced) { document in
+                            NavigationLink(value: VaultRoute.document(document.persistentModelID)) {
+                                HStack {
+                                    DocumentRow(document: document, status: statuses[document.contentHash])
+                                    Spacer(minLength: 8)
+                                    VaultChevron()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("document \(document.libraryName ?? document.title)")
+                            .contextMenu {
+                                Button("Read again", systemImage: "arrow.clockwise") {
+                                    importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
+                                }
+                                Button("Remove from Vault", systemImage: "trash", role: .destructive) { removing = [document] }
+                            }
+                        }
+                    } header: {
+                        Text("Not sorted yet")
+                    } footer: {
+                        Text("Dossier sorts documents onto shelves once it has read them.")
+                    }
+                }
+
+                // Key documents stay on their shelves too, so each category shows everything in it.
+                ForEach(LibraryGroups.sections(placed, person: shownPerson, status: { statuses[$0.contentHash] ?? .current })) { section in
+                    CategoryShelf(
+                        section: section, person: shownPerson, statuses: statuses,
+                        onReread: { importer.reread($0, context: modelContext, preferPrivateCloud: usePrivateCloud) },
+                        onRemove: { removing = [$0] },
+                        onMove: { moving = MoveRequest(documents: $0, category: $1) },
+                        onDrop: { hashes, category in
+                            let dropped = documents.filter { hashes.contains($0.contentHash) && $0.placement != nil }
+                            // A drop on the shelf it's already on does nothing.
+                            guard !dropped.isEmpty, dropped.contains(where: { $0.placement?.category != category }) else { return }
+                            moving = MoveRequest(documents: dropped, category: category)
+                        }
+                    )
+                }
+
+                ImportStatusSection()
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            .listSectionSpacing(.compact)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+            .environment(\.vaultGroupsInScroll, true)
         }
+        .background(Color(.systemGroupedBackground))
+        // Pulling down opens search with the keyboard up; the end of that same pull mustn't put it away again.
+        .scrollDismissesKeyboard(.never)
+        .accessibilityIdentifier("vault")
     }
 
     /// Key documents in the wallet, back to front.
@@ -568,7 +624,7 @@ private struct ImportStatusSection: View {
 
     var body: some View {
         if importer.waitingForCloud > 0 {
-            Section {
+            VaultGroup {
                 TileRow(
                     symbol: "icloud.slash", badge: nil,
                     title: importer.waitingForCloud == 1 ? "1 file waiting for Private Cloud Compute" : "\(importer.waitingForCloud) files waiting for Private Cloud Compute",
@@ -577,12 +633,13 @@ private struct ImportStatusSection: View {
                 Button("Read on This iPhone Now", systemImage: "iphone") {
                     importer.readWaitingNow(context: modelContext, preferPrivateCloud: usePrivateCloud)
                 }
+                .foregroundStyle(Color.dsTint)
             } footer: {
                 Text("Reading on this iPhone misses more on long files. Dossier reads them again with Private Cloud Compute later, unless you’ve confirmed or edited something.")
             }
         }
         if let current = importer.current {
-            Section {
+            VaultGroup {
                 TileRow(
                     symbol: "cloud", badge: .reading, title: "Reading \(current.name)",
                     subtitle: current.remaining == 0 ? "Last one" : "\(current.remaining) more after this"
@@ -590,7 +647,7 @@ private struct ImportStatusSection: View {
             }
         }
         if !importer.unsupportedFiles.isEmpty || !importer.duplicates.isEmpty {
-            Section {
+            VaultGroup {
                 if !importer.unsupportedFiles.isEmpty {
                     let files = importer.unsupportedFiles
                     VStack(alignment: .leading, spacing: 2) {

@@ -1,113 +1,119 @@
 import SwiftData
 import SwiftUI
 
-/// A Key document brought forward, like a card in Apple Wallet. The cards are drawn on top of the Vault where
-/// the stack has them; then the tapped card rises to the top, the cards above it leave over the top edge, and
-/// the cards below it drop to a small stack at the bottom. Its fields show under it. Done puts every card back.
-struct WalletFocusOverlay: View {
-    /// Every Key document, top of the screen first, as the stack shows them.
-    let cards: [SourceDocument]
-    /// Where each card is in the stack, in global coordinates, by content hash.
-    let stackFrames: [String: CGRect]
-    @Binding var focused: SourceDocument?
-    /// Called after the cards are back in the stack, to open the document's page.
+/// A Key document brought forward, like a pass in Apple Wallet. The tapped card flies from the deck to the
+/// top of the screen (the deck and this view share a `matchedGeometryEffect` namespace) and its fields fade in
+/// under it. Only that card shows: the other cards fade in the deck behind.
+///
+/// Tap the card, pull it down, or tap Done to put it back.
+struct WalletFocusView: View {
+    /// The card forward; nil while the cards are in the deck. The view stays in place either way, so its parts
+    /// fade and slide as they come and go.
+    let focused: SourceDocument?
+    let namespace: Namespace.ID
+    /// Puts the cards back in the deck; then runs the action, if any.
+    let onClose: (_ then: (() -> Void)?) -> Void
+    /// Opens the document's page, after the cards are back.
     let onOpen: (SourceDocument) -> Void
 
-    /// False while the cards sit where the stack has them; true once the tapped card is forward.
-    @State private var isForward = false
     /// The field just copied: it reads "Copied" for a moment.
     @State private var copied: PersistentIdentifier?
+    /// How far you've pulled the card down.
+    @State private var pull: CGFloat = 0
 
     private static let barHeight: CGFloat = 52
-    private static let restPeek: CGFloat = 18
-    private static let restHeight: CGFloat = 64
+    /// Pull the card down this far to put it back.
+    private static let pullToClose: CGFloat = 110
+
 
     var body: some View {
         GeometryReader { geometry in
-            // Local coordinates start under the status bar; the stack's frames are global.
-            let origin = geometry.frame(in: .global).origin
-            let size = geometry.size
-            let top = Self.barHeight
+            // The ZStack stays; its parts come and go, so each one's transition runs.
             ZStack(alignment: .topLeading) {
-                Color(.systemGroupedBackground)
-                    .opacity(isForward ? 1 : 0)
-                    .ignoresSafeArea()
-                    .onTapGesture { close() }
-
                 if let focused {
-                    details(for: focused, top: top + WalletStack.cardHeight + 16, bottom: restTop(size: size) - 12, width: size.width)
-                        .opacity(isForward ? 1 : 0)
+                    content(focused, size: geometry.size)
                 }
-
-                ForEach(Array(cards.enumerated()), id: \.element.persistentModelID) { index, card in
-                    let frame = place(card, index: index, size: size, origin: origin, top: top)
-                    Button { select(card) } label: {
-                        WalletCard(document: card, isFront: isForward ? card == focused : index == cards.count - 1)
-                            .frame(width: frame.width, height: WalletStack.cardHeight)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(card == focused ? "focused card" : "key document \(card.libraryName ?? card.title)")
-                    .offset(x: frame.minX, y: frame.minY)
-                    .zIndex(card == focused ? 1 : 0)
-                }
-
-                topBar(for: focused, width: size.width)
-                    .opacity(isForward ? 1 : 0)
             }
         }
-        .onAppear {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { isForward = true }
-        }
+        .allowsHitTesting(focused != nil)
+        .onChange(of: focused) { copied = nil }
     }
 
-    // MARK: Layout
-
-    /// Where a card goes: in the stack before it comes forward; then the focused card at the top, the ones
-    /// above it over the top edge, and the ones below it in a small stack at the bottom.
-    private func place(_ card: SourceDocument, index: Int, size: CGSize, origin: CGPoint, top: CGFloat) -> CGRect {
-        let rest = stackFrames[card.contentHash].map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
-            ?? CGRect(x: 16, y: top, width: size.width - 32, height: WalletStack.cardHeight)
-        guard isForward, let focused, let focusIndex = cards.firstIndex(of: focused) else { return rest }
+    @ViewBuilder private func content(_ focused: SourceDocument, size: CGSize) -> some View {
         let width = size.width - 32
-        if index == focusIndex { return CGRect(x: 16, y: top, width: width, height: WalletStack.cardHeight) }
-        if index < focusIndex {
-            // Above it: they leave over the top edge, the nearest last.
-            return CGRect(x: 16, y: -origin.y - WalletStack.cardHeight - 40 - CGFloat(focusIndex - index) * 20, width: width, height: WalletStack.cardHeight)
-        }
-        // Below it: a small stack at the bottom, in the same order.
-        let position = index - focusIndex - 1
-        return CGRect(x: 16, y: restTop(size: size) + CGFloat(position) * Self.restPeek, width: width, height: WalletStack.cardHeight)
+        let cardTop = Self.barHeight + 8
+        Color(.systemGroupedBackground)
+            .ignoresSafeArea()
+            .transition(.opacity)
+
+        topBar(focused)
+            .frame(width: size.width, height: Self.barHeight)
+            .transition(.opacity)
+
+        details(focused)
+            .frame(width: size.width, height: max(size.height - cardTop - WalletStack.cardHeight - 16, 120))
+            .offset(y: cardTop + WalletStack.cardHeight + 16)
+            .opacity(1 - min(pull / Self.pullToClose, 1) * 0.6)
+            .transition(.asymmetric(
+                // The fields follow the card in, once it's nearly there; they go at once when it goes back.
+                insertion: .opacity.combined(with: .offset(y: 30)).animation(.easeOut(duration: 0.3).delay(0.15)),
+                removal: .opacity.animation(.easeIn(duration: 0.15))
+            ))
+
+        // The card, placed with `position` (a layout change), so matchedGeometryEffect sees where it is.
+        // Only this card shows: the others stay in the deck, faded, until you put it back.
+        WalletCard(document: focused, isFront: true)
+            .frame(width: width, height: WalletStack.cardHeight)
+            .matchedGeometryEffect(id: focused.contentHash, in: namespace)
+            .transition(.identity)
+            .position(x: size.width / 2, y: cardTop + WalletStack.cardHeight / 2)
+            .offset(y: pull)
+            .zIndex(50)
+            .onTapGesture { onClose(nil) }
+            .gesture(pullDown)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("focused card")
+            .accessibilityHint("Puts the cards back.")
     }
 
-    /// The top of the small stack at the bottom.
-    private func restTop(size: CGSize) -> CGFloat {
-        guard let focused, let focusIndex = cards.firstIndex(of: focused) else { return size.height }
-        let below = cards.count - focusIndex - 1
-        guard below > 0 else { return size.height }
-        return size.height - Self.restHeight - CGFloat(below - 1) * Self.restPeek
+    private var pullDown: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                // Down follows the finger; up gives a little.
+                let y = value.translation.height
+                pull = y > 0 ? y : y / 6
+            }
+            .onEnded { value in
+                if value.translation.height > Self.pullToClose || value.predictedEndTranslation.height > Self.pullToClose * 2 {
+                    onClose(nil)
+                    pull = 0
+                } else {
+                    withAnimation(.spring(duration: 0.3, bounce: 0.3)) { pull = 0 }
+                }
+            }
     }
 
     // MARK: Parts
 
-    private func topBar(for document: SourceDocument?, width: CGFloat) -> some View {
+    private func topBar(_ focused: SourceDocument) -> some View {
         HStack {
-            Text(document.map { $0.kind == .other ? $0.title : $0.kind.displayName } ?? "")
+            Text(focused.kind == .other ? focused.title : focused.kind.displayName)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            Button("Done") { close() }
+            Button("Done") { onClose(nil) }
                 .fontWeight(.semibold)
                 .buttonStyle(.glass)
         }
         .padding(.horizontal, 16)
-        .frame(width: width, height: Self.barHeight)
     }
 
-    private func details(for document: SourceDocument, top: CGFloat, bottom: CGFloat, width: CGFloat) -> some View {
+    private func details(_ focused: SourceDocument) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(spacing: 0) {
-                    let fields = Self.fields(of: document)
+                    let fields = Self.fields(of: focused)
                     if fields.isEmpty {
                         Text("No fields read from this document yet.")
                             .foregroundStyle(.secondary)
@@ -119,16 +125,16 @@ struct WalletFocusOverlay: View {
                         fieldRow(field.fact, value: field.value)
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.dsSurface))
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.dsSurface))
                 Text("Tap a field to copy it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                 Button {
-                    let document = document
-                    close { onOpen(document) }
+                    let document = focused
+                    onClose { onOpen(document) }
                 } label: {
-                    Label("Open document", systemImage: "doc.text")
+                    Label("Open Document", systemImage: "doc.text")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -136,13 +142,20 @@ struct WalletFocusOverlay: View {
                 .buttonBorderShape(.capsule)
                 .tint(Color.dsTint)
                 .accessibilityIdentifier("open document")
+                Button(role: .destructive) {
+                    let document = focused
+                    onClose { KeyDocuments.update { $0.remove(document.contentHash, kind: document.kind) } }
+                } label: {
+                    Label("Remove from Key Documents", systemImage: "rectangle.stack.badge.minus")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("remove key document")
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
         .scrollIndicators(.hidden)
-        .frame(width: width, height: max(bottom - top, 120))
-        .offset(y: top)
     }
 
     /// The fields that have a value, in the document's order.
@@ -184,30 +197,5 @@ struct WalletFocusOverlay: View {
         .buttonStyle(.plain)
         .accessibilityLabel(isCopied ? "\(fact.displayLabel) copied" : "\(fact.displayLabel), \(value)")
         .accessibilityHint("Copies the value.")
-    }
-
-    // MARK: Actions
-
-    /// Tapping the focused card puts the cards back; tapping another brings that one forward.
-    private func select(_ card: SourceDocument) {
-        guard isForward else { return }
-        if card == focused {
-            close()
-        } else {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
-                focused = card
-                copied = nil
-            }
-        }
-    }
-
-    private func close(then action: (() -> Void)? = nil) {
-        guard isForward else { return }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
-            isForward = false
-        } completion: {
-            focused = nil
-            action?()
-        }
     }
 }
