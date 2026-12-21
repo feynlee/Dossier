@@ -17,6 +17,15 @@ nonisolated enum FieldValue: Hashable, Sendable {
             return nil
         }
     }
+
+    /// With an ordinary value as a screen writes it: dates as "14 Mar 2029".
+    @MainActor
+    func displayed(for key: FactKey) -> FieldValue {
+        switch self {
+        case .text(let text): .text(VaultReader.display(text, for: key))
+        case .number: self
+        }
+    }
 }
 
 nonisolated struct SealedNumber: Hashable, Sendable {
