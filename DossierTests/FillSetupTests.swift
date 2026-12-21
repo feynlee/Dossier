@@ -62,6 +62,8 @@ struct SafariFillStatusTests {
         let ran = status(isEnabled: true, seen: 15, allSites: true, settings: 60, practice: 20)
         #expect(ran.state == .onEverywhere)
         #expect(ran.missingSwitch == nil)
+        // The extension writes its date at most once a minute, but a "yes" at once.
+        #expect(status(isEnabled: true, seen: 70, allSites: true, settings: 60, practice: 20).missingSwitch == nil)
         // Back in Settings since: the practice form says nothing about the switch now.
         #expect(status(isEnabled: true, seen: 300, allSites: nil, settings: 10, practice: 20).missingSwitch == nil)
     }

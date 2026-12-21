@@ -65,7 +65,8 @@ nonisolated struct SafariFillStatus: Equatable, Sendable {
         return hasAllSites
     }
 
-    /// You opened the practice form and the extension never ran on it, so Safari probably didn't let it.
+    /// You opened the practice form and the extension never ran on it, so Safari probably didn't let it. Its
+    /// date can be up to a minute behind, so the guide asks about this instead of saying it.
     private var missedPractice: Bool {
         guard let openedPractice, openedPractice > (openedSettings ?? .distantPast) else { return false }
         return (lastSeen ?? .distantPast) < openedPractice
