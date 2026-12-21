@@ -112,14 +112,29 @@ struct DocumentPreview: UIViewRepresentable {
 final class PreviewFile {
     private(set) var pdf: PDFDocument?
     private(set) var errorMessage: String?
-    /// The bookmark that `pdf` was opened with.
-    @ObservationIgnored private var bookmark: Data?
+    /// The file that `pdf` was opened from.
+    @ObservationIgnored private var version: Version?
 
-    func open(_ bookmark: Data?, fileName: String) async {
-        guard pdf == nil || bookmark != self.bookmark else { return }
+    /// A file as it was read: Edit Pages and a scan write new pages into the same file, and reading them gives the
+    /// document another hash.
+    struct Version: Equatable {
+        var bookmark: Data?
+        var hash: String
+
+        /// Whether `other` has the same pages. A file that waited to be read gets its first hash from reading it.
+        func hasPages(of other: Version) -> Bool {
+            bookmark == other.bookmark && (hash == other.hash || other.hash.hasPrefix(SourceDocument.pendingPrefix))
+        }
+    }
+
+    func open(_ version: Version, fileName: String) async {
+        if pdf != nil, let opened = self.version, version.hasPages(of: opened) {
+            self.version = version
+            return
+        }
         do {
-            pdf = try await DocumentPreview.load(bookmark: bookmark, fileName: fileName)
-            self.bookmark = bookmark
+            pdf = try await DocumentPreview.load(bookmark: version.bookmark, fileName: fileName)
+            self.version = version
         } catch {
             errorMessage = "The file can’t be opened. It may have been moved or deleted."
         }
@@ -138,6 +153,7 @@ struct PreviewPane: View {
     let onUnlock: () -> Void
 
     private var isUnlocked: Bool { reveal.isUnlocked }
+    private var version: PreviewFile.Version { PreviewFile.Version(bookmark: document.bookmark, hash: document.contentHash) }
 
     var body: some View {
         ZStack {
@@ -167,7 +183,7 @@ struct PreviewPane: View {
                 ProgressView("Opening the file…").font(.footnote)
             }
         }
-        .task(id: document.bookmark) { await file.open(document.bookmark, fileName: document.fileName) }
+        .task(id: version) { await file.open(version, fileName: document.fileName) }
         .animation(.easeOut(duration: 0.2), value: isUnlocked)
     }
 }

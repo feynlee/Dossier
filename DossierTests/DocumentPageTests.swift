@@ -109,6 +109,15 @@ struct DocumentPageTests {
         #expect(DocumentPage(document).row?.subtitle == "Reading…")
     }
 
+    @Test func thePreviewOpensTheFileAgainAfterItsPagesChanged() {
+        let bookmark = Data("a file".utf8)
+        let waiting = PreviewFile.Version(bookmark: bookmark, hash: "\(SourceDocument.pendingPrefix)1")
+        let read = PreviewFile.Version(bookmark: bookmark, hash: "one")
+        #expect(read.hasPages(of: read) && read.hasPages(of: waiting), "Reading a new file doesn't change it")
+        #expect(!PreviewFile.Version(bookmark: bookmark, hash: "two").hasPages(of: read), "Edit Pages wrote other pages")
+        #expect(!PreviewFile.Version(bookmark: Data("another file".utf8), hash: "one").hasPages(of: read))
+    }
+
     @Test func aFileThatCantBeFoundCountsAsAPDF() async {
         let file = await SourceFile.load(nil)
         #expect(file.isPDF && file.location == nil)
