@@ -7,10 +7,11 @@ import os
 /// finds on a page; this side matches them to your values with the same rules as Fill in the app, and
 /// opens values only after Face ID. It never sees the page itself, only field labels and names.
 ///
-/// Messages, each a dictionary with `type`:
+/// Messages, each a dictionary with `type`, and `allSites`: whether Safari lets the extension work everywhere.
 /// - `match` {site, fields}: what each field would get, as labels and masked numbers. No values.
-/// - `reveal` {site, fields, picks: [{token, entry}], reason}: Face ID, then the values to write.
-/// - `status`: whether Dossier has values, and what you share with Safari.
+/// - `reveal` {site, page, fields, picks: [{token, entry}], reason}: Face ID, then the values to write. `page`
+///   is the site in the address bar when the fields are in a frame from another one.
+/// - `status`: whether Dossier has values, what you share with Safari, and what shows on web pages.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static let logger = Logger(subsystem: "liziyue.Dossier", category: "Safari")
 
@@ -30,6 +31,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     // MARK: Messages
 
     static func handle(_ message: [String: Any]) async -> [String: Any] {
+        // For the setup guide in the app: the extension is on, and what Safari lets it see.
+        SafariSharing.recordMessage(hasAllSites: message["allSites"] as? Bool)
         switch message["type"] as? String {
         case "status": return status()
         case "match": return match(message)
@@ -44,6 +47,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             "hasValues": !entries.isEmpty,
             "shared": SafariSharing.shared.map(\.rawValue).sorted(),
             "showSuggestions": SafariSharing.showsSuggestions,
+            "showFillButton": SafariSharing.showsFillButton,
         ]
     }
 
@@ -58,12 +62,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         guard let catalog = catalog() else { return ["error": "noValues", "fields": [Any]()] }
         let site = message["site"] as? String ?? ""
         let fields = descriptors(message["fields"])
-        let slots = Set(catalog.entries.map(\.slot))
-        let memory = FormMemory.matches(for: site)
-        var matches: [String: FieldMatch] = [:]
-        for field in fields where field.inputType != "file" {
-            if let match = FormMatcher.match(field, slots: slots, memory: memory) { matches[field.id] = match }
-        }
+        let matches = FormMatcher.matches(fields, slots: Set(catalog.entries.map(\.slot)), memory: FormMemory.matches(for: site))
         let assignment = FormMatcher.assign(fields, matches: matches, catalog: catalog)
         var result: [[String: Any]] = []
         for field in fields {
@@ -79,6 +78,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             "fields": result,
             "remaining": assignment.remaining,
             "showSuggestions": SafariSharing.showsSuggestions,
+            "showFillButton": SafariSharing.showsFillButton,
         ]
     }
 
@@ -110,7 +110,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     /// Face ID, then the values for the picked fields, in the form each field takes.
     private static func reveal(_ message: [String: Any]) async -> [String: Any] {
         guard let catalog = catalog() else { return ["error": "noValues"] }
-        let fields = Dictionary(descriptors(message["fields"]).map { ($0.id, $0) }) { first, _ in first }
+        let site = message["site"] as? String ?? ""
+        let fields = descriptors(message["fields"])
         let picks = (message["picks"] as? [[String: Any]] ?? []).compactMap { pick -> (String, FormEntry)? in
             guard let token = pick["token"] as? String, let id = pick["entry"] as? String, let entry = catalog.entry(id) else { return nil }
             return (token, entry)
@@ -120,7 +121,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         let reason = message["reason"] as? String ?? "Fill this page with your values"
         let context: LAContext
         do {
-            context = try await Authenticator.authenticate(reason: reason)
+            context = try await authenticate(for: message["page"] as? String ?? site, reason: reason, toOpen: picks.map(\.1))
         } catch {
             let code = (error as? LAError)?.code
             logger.error("Face ID in Safari failed: \(String(describing: error), privacy: .public)")
@@ -131,16 +132,17 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             ]
         }
 
-        let site = message["site"] as? String ?? ""
-        let memory = FormMemory.matches(for: site)
-        let slots = Set(catalog.entries.map(\.slot))
+        let matches = FormMatcher.matches(fields, slots: Set(catalog.entries.map(\.slot)), memory: FormMemory.matches(for: site))
+        let byToken = Dictionary(fields.map { ($0.id, $0) }) { first, _ in first }
         var values: [[String: Any]] = []
         for (token, entry) in picks {
             guard let value = catalog.value(of: entry, context: context) else { continue }
-            let field = fields[token] ?? FieldDescriptor(id: token, memoryKey: token, label: entry.label)
-            let part = FormMatcher.match(field, slots: slots, memory: memory).flatMap { $0.slot == entry.slot ? $0.part : nil }
-                ?? FormMatcher.datePart(field)
+            let field = byToken[token] ?? FieldDescriptor(id: token, memoryKey: token, label: entry.label)
+            // Another value you picked for a split field is split the same way. Only a full address has a street line.
+            var part = matches[token]?.part ?? FormMatcher.datePart(field)
+            if part == .streetLine, !entry.slot.hasSuffix(".full") { part = nil }
             let candidates = FormMatcher.candidates(for: value, kind: entry.kind, part: part, field: field)
+            guard !candidates.isEmpty else { continue }
             values.append([
                 "token": token,
                 "entry": entry.id,
@@ -151,27 +153,32 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         return ["values": values]
     }
 
+    // MARK: Face ID
+
+    /// The last check that passed, and the site it was for.
+    private static var recent: (context: LAContext, site: String, until: Date)?
+
+    /// Face ID, once for a form with several pages or frames: a check is used again on the same site for two
+    /// minutes. It's kept only in memory, so it lasts no longer than iOS keeps the extension running, which can
+    /// be less.
+    private static func authenticate(for site: String, reason: String, toOpen entries: [FormEntry]) async throws -> LAContext {
+        if let recent, recent.site == site, recent.until > .now {
+            // Never show a prompt from here: a check that can't open the numbers any more is dropped.
+            recent.context.interactionNotAllowed = true
+            let number = entries.first(where: \.isSensitive)
+            if number.map({ (try? Sealer.shared.openSensitive($0.sealed, context: recent.context)) != nil }) ?? true { return recent.context }
+        }
+        recent?.context.invalidate()
+        recent = nil
+        let context = try await Authenticator.authenticate(reason: reason)
+        recent = (context, site, .now + 120)
+        return context
+    }
+
     // MARK: Fields
 
-    /// The page's fields, as the page script describes them, in the form the matcher takes. Same mapping as
-    /// `WebFillSession.scan` in the app.
+    /// The page's fields, as the page script describes them, in the form the matcher takes.
     private static func descriptors(_ raw: Any?) -> [FieldDescriptor] {
-        (raw as? [[String: Any]] ?? []).compactMap { item in
-            guard let token = item["token"] as? String else { return nil }
-            let name = item["name"] as? String ?? "", id = item["idAttr"] as? String ?? "", label = item["label"] as? String ?? ""
-            return FieldDescriptor(
-                id: token,
-                memoryKey: name.isEmpty ? (id.isEmpty ? "label:\(label.lowercased())" : "id:\(id)") : "name:\(name)",
-                label: label.isEmpty ? FormFieldMatcher.words(name.isEmpty ? id : name) : label,
-                context: item["section"] as? String ?? "",
-                name: [name, id].filter { !$0.isEmpty }.joined(separator: " "),
-                autocomplete: (item["autocomplete"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                inputType: item["type"] as? String ?? "text",
-                options: item["options"] as? [String] ?? [],
-                placeholder: (item["placeholder"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                maxLength: (item["maxLength"] as? NSNumber).map(\.intValue).flatMap { $0 > 0 ? $0 : nil },
-                currentValue: item["value"] as? String ?? ""
-            )
-        }
+        (raw as? [[String: Any]] ?? []).compactMap(FieldDescriptor.init(webField:))
     }
 }
