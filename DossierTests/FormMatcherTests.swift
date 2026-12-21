@@ -37,6 +37,7 @@ struct FormMatcherTests {
             (field("Last name (family name)"), "you.familyName"), (field("Surname"), "you.familyName"), (field("M.I."), "you.middleName"), (field("MI"), "you.middleName"), (field("Middle Initial"), "you.middleName"),
             (field("Name"), "you.fullName"), (field("Your name", hint: "Jane Doe"), "you.fullName"), (field("Full legal name"), "you.fullName"), (field("First and last name"), "you.fullName"),
             (field("Name (as shown on passport)"), "you.fullName"), (field("Name", hint: "First name"), "you.givenName"), (field("", name: "fname"), "you.givenName"), (field("", name: "lastName"), "you.familyName"),
+            (field("First / middle name"), "you.givenNames"), (field("(a) First name and middle initial"), "you.givenNames"), (field("Patient name"), "you.fullName"), (field("Guest 1 name"), "you.fullName"),
             // Two fields under one label, or the last name first: yours to do.
             (field("First Name Last Name"), nil), (field("Name (Last, First, Middle)"), nil),
         ])
@@ -71,13 +72,28 @@ struct FormMatcherTests {
         ])
     }
 
+    /// "Name — Spouse information — Visa application": the nearest title that says whose details these are counts.
+    @Test func readsTheTitlesNearestFirst() {
+        expect([
+            (field("First name", in: "Name — Spouse information — Visa application"), "family.spouse.givenName"), (field("Phone", in: "Contact — Emergency contact — Your details"), nil),
+            (field("Phone", in: "Your details — Employment"), "you.detail.phone"), (field("City", in: "Current address — Address history"), "address.city"), (field("City", in: "Address 2 — Previous addresses — Your details"), "previousAddress.city"),
+            // Two boxes for one name, as form builders make them.
+            (field("First", in: "Name"), "you.givenName"), (field("Last *", in: "Full Name *"), "you.familyName"), (field("", in: "Name", hint: "Middle"), "you.middleName"), (field("First", in: "Name — Emergency contact"), nil), (field("First", in: "Flights"), nil),
+            // What a form is for isn't whose details it asks.
+            (field("Name", in: "Pet adoption application"), "you.fullName"), (field("First name", in: "Spouse visa application"), "you.givenName"), (field("First name", in: "Child enrollment form"), nil),
+            (field("Phone", in: "Springfield Clinic"), "you.detail.phone"), (field("City", in: "High school"), nil), (field("Phone", in: "Insurance information"), nil),
+            (field("Last name", in: "Other names used"), nil), (field("Address", in: "Inviting person"), nil), (field("City", in: "New address"), nil), (field("ZIP code", in: "Moving from"), nil), (field("City", in: "Ship to a different address?"), nil),
+            (field("Your email", in: "Refer a friend"), "you.detail.email"), (field("Friend's email", in: "Refer a friend"), nil), (field("Email", in: "Refer a friend"), nil), (field("Recipient email"), nil),
+        ])
+    }
+
     @Test func readsAddresses() {
         expect([
             (field("Street Address (Line 1)"), "address.street"), (field("Street Address (Line 2) *Optional"), "address.unit"), (field("Street Number and Name"), "address.street"), (field("Apt/Suite"), "address.unit"), (field("Unit #"), "address.unit"),
             (field("Apartment", name: "street_address_2"), "address.unit"), (field("City/Town"), "address.city"), (field("State", name: "address_state_id"), "address.state"), (field("ZIP Code"), "address.postalCode"), (field("Postal Zone/ZIP Code"), "address.postalCode"),
             (field("Country/Region", name: "countryCode"), "address.country"), (field("Address, City, State, ZIP"), "address.full"),
             // Not a place you live, or not a place.
-            (field("City, State, ZIP"), nil), (field("Phone number in the United States"), "you.detail.phone"), (field("State ID"), nil), (field("Please state your reason"), nil), (field("Country code", options: ["+1", "+46"]), nil),
+            (field("City, State, ZIP"), "address.full"), (field("Phone number in the United States"), "you.detail.phone"), (field("State ID"), nil), (field("Please state your reason"), nil), (field("Country code", options: ["+1", "+46"]), nil),
             (field("Country", options: ["Sweden (+46)", "United States (+1)"]), nil), (field("Countries visited"), nil), (field("Country of origin"), nil), (field("Arrival city"), nil), (field("Number of units"), nil),
             (field("Is your mailing address the same as your home address?", options: Self.yesNo), nil), (field("Reason for leaving this address", type: "textarea"), nil), (field("Email address"), "you.detail.email"),
         ])
@@ -107,7 +123,7 @@ struct FormMatcherTests {
         let birth = "Date and Place of Birth"
         expect([
             (field("City", in: birth, name: "tbxAPP_POB_CITY"), "you.cityOfBirth"), (field("State/Province", in: birth), nil), (field("Country/Region", in: birth), "you.countryOfBirth"), (field("Date", in: birth, name: "ddlDOBDay", max: 2), "you.dateOfBirth"),
-            (field("Day", in: "What is your date of birth?"), "you.dateOfBirth"), (field("City, State and Country of birth"), "you.placeOfBirth"), (field("Country of citizenship"), "you.nationality"), (field("Citizenship status", options: ["", "Citizen", "Resident"]), nil),
+            (field("Day", in: "What is your date of birth?"), "you.dateOfBirth"), (field("City, State and Country of birth"), "you.placeOfBirth"), (field("Nationality at birth, if different"), nil), (field("Country of citizenship"), "you.nationality"), (field("Citizenship status", options: ["", "Citizen", "Resident"]), nil),
             (field("Date of last arrival in the U.S."), "usArrival.date"), (field("Arrival date", in: "Hotel booking"), nil), (field("Intended date of arrival"), nil), (field("Date of arrival", in: "I-94 information"), "usArrival.date"),
         ])
     }
@@ -115,6 +131,7 @@ struct FormMatcherTests {
     @Test func readsContactAndDetails() {
         expect([
             (field("Cell Phone *", type: "tel"), "you.detail.phone"), (field("Work Phone Number"), nil), (field("Secondary Phone Number"), nil), (field("Phone type", options: ["", "Home", "Mobile"]), nil), (field("Confirm email", type: "email"), "you.detail.email"), (field("Work email"), nil),
+            (field("Work email", type: "email"), nil), (field("Phone extension"), nil), (field("Pharmacy phone"), nil), (field("Contact number"), "you.detail.phone"), (field("Current company"), "you.detail.employer"),
             (field("", type: "email", hint: "you@example.com"), "you.detail.email"), (field("Current Employer"), "you.detail.employer"), (field("Employer", in: "Employment"), "you.detail.employer"), (field("Employer Address", in: "Employment"), nil), (field("Supervisor Phone"), nil),
             (field("What is your occupation?"), "you.detail.occupation"), (field("Colour of eyes"), "you.detail.eye-color"), (field("Height (feet)", options: ["", "5", "6"]), nil), (field("Marital Status", options: ["", "MARRIED", "SINGLE"]), "you.detail.marital-status"),
         ])
@@ -196,6 +213,32 @@ struct FormMatcherTests {
         #expect(write("12", nil, field("Street Address (Line 2)")) == ["Apt 12"] && write("12", nil, field("Unit #")) == ["12"] && write("12", nil, field("", hint: "Apartment, suite, etc. (optional)")) == ["Apt 12"])
     }
 
+    /// "City, state, ZIP" is the second line of an address, and "Address" beside it the first.
+    @Test func writesAnAddressInTwoLines() {
+        let street = field("Address"), rest = field("City or town, state, and ZIP code")
+        #expect(matches([street, rest]) == [FieldMatch(slot: "address.full", part: .streetLine, source: .rule), FieldMatch(slot: "address.full", part: .cityLine, source: .rule)])
+        func write(_ value: String) -> [String] { FormMatcher.candidates(for: value, kind: .text, part: .cityLine, field: rest) }
+        #expect(write("88 Pine Ave, Apt 12, Portland, OR 97205") == ["Portland, OR 97205"] && write("412 Alder St, Seattle, WA 98101") == ["Seattle, WA 98101"] && write("88 Pine Ave").isEmpty)
+    }
+
+    /// A date or a country after a document's number is that document's.
+    @Test func readsADocumentsFieldsInARow() {
+        func slots(_ labels: [String], in section: String = "Travel") -> [String?] { matches(labels.map { field($0, in: section) }).map { $0?.slot } }
+        #expect(slots(["Passport number", "Issue date", "Expiry date", "Issuing authority"]) == ["passport.number", "passport.issueDate", "passport.expiryDate", "passport.issuingCountry"])
+        #expect(slots(["Driver's license number", "Expiration date", "Visa number", "Expires", "Card number", "Valid until"]) == ["licence.number", "licence.expiryDate", nil, nil, nil, nil])
+        // A travel document is your passport, unless the form asks for that too.
+        #expect(slots(["Number of travel document", "Date of issue", "Valid until", "Issued by"], in: "Travel document") == ["passport.number", "passport.issueDate", "passport.expiryDate", "passport.issuingCountry"])
+        #expect(slots(["Passport number", "Country of issue", "Travel document number"], in: "Travel documents") == ["passport.number", "passport.issuingCountry", nil])
+        #expect(slots(["Passport number", "Number", "Date"], in: "") == ["passport.number", nil, nil])
+    }
+
+    /// The site's name is above every field, so it says nothing about one of them.
+    @Test func leavesOutThePagesOwnTitles() {
+        let page = "Happy Pet Insurance"
+        #expect(matches([field("First name", in: "About you — \(page)"), field("Phone", in: "Contact — \(page)"), field("Sex", in: "More — \(page)")]).map { $0?.slot } == ["you.givenName", "you.detail.phone", "you.sex"])
+        #expect(matches([field("First name", in: "Details — Spouse"), field("Phone", in: "Contact — Spouse")]).map { $0?.slot } == ["family.spouse.givenName", nil], "Unless it says whose details they are")
+    }
+
     @Test func readsAPassportsCountryOnlyWithoutAnAddress() {
         let passport = "Passport details"
         #expect(matches([field("Country", in: passport), field("Number", in: passport)]).map { $0?.slot } == ["passport.issuingCountry", "passport.number"])
@@ -261,6 +304,7 @@ struct FormMatcherTests {
         #expect(choose("Türkiye", ["", "Turkey"], kind: .country) == "Turkey")
         #expect(choose("F", ["", "Male", "Female"], kind: .sex) == "Female")
         #expect(choose("Married", ["", "MARRIED", "COMMON LAW MARRIAGE"]) == "MARRIED")
+        #expect(choose("12", ["", "Unit 12", "12 (rear)"]) == "12 (rear)")
     }
 
     @Test func fitsAValueToItsBox() {
@@ -270,6 +314,7 @@ struct FormMatcherTests {
         #expect(write("(503) 555-0134", field("Phone", type: "number")) == "5035550134")
         #expect(write("(503) 555-0134", field("Phone")) == "(503) 555-0134")
         #expect(write("000-12-3456", field("SSN", max: 9)) == "000123456")
+        #expect(write("ANNA MARIA", field("First name and middle initial")) == "ANNA M" && write("ANNA", field("First name and middle initial")) == "ANNA" && write("ANNA MARIA", field("First and middle names")) == "ANNA MARIA")
         #expect(write("MARIA", field("Middle initial")) == "M" && write("MARIA", field("M.I.", max: 1)) == "M" && write("MARIA", field("Middle name")) == "MARIA")
         #expect(write("Oregon", field("State", max: 2)) == "OR" && write("OR", field("State")) == "OR")
         #expect(write("CHN", kind: .country, field("Nationality")) == "China" && write("CHINESE", kind: .country, field("Nationality")) == "CHINESE")

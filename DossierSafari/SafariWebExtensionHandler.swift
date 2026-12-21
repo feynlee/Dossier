@@ -9,8 +9,9 @@ import os
 ///
 /// Messages, each a dictionary with `type`, and `allSites`: whether Safari lets the extension work everywhere.
 /// - `match` {site, fields}: what each field would get, as labels and masked numbers. No values.
-/// - `reveal` {site, page, fields, picks: [{token, entry}], reason}: Face ID, then the values to write. `page`
-///   is the site in the address bar when the fields are in a frame from another one.
+/// - `reveal` {site, page, fields, picks: [{token, entry}], reason, quiet}: Face ID, then the values to write.
+///   `page` is the site in the address bar when the fields are in a frame from another one. `quiet` never shows
+///   Face ID: it works only right after a check that passed.
 /// - `status`: whether Dossier has values, what you share with Safari, and what shows on web pages.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static let logger = Logger(subsystem: "liziyue.Dossier", category: "Safari")
@@ -71,6 +72,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             item["token"] = field.id
             item["field"] = field.label
             item["filled"] = !field.currentValue.isEmpty
+            // One of several boxes for the same value, such as the day of a date.
+            if let part = matches[field.id]?.part, !part.isLine { item["part"] = part.rawValue }
             item["alternatives"] = alternatives(to: entry, in: catalog).map { describe($0) }
             result.append(item)
         }
@@ -121,12 +124,12 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         let reason = message["reason"] as? String ?? "Fill this page with your values"
         let context: LAContext
         do {
-            context = try await authenticate(for: message["page"] as? String ?? site, reason: reason, toOpen: picks.map(\.1))
+            context = try await authenticate(for: message["page"] as? String ?? site, reason: reason, toOpen: picks.map(\.1), isQuiet: message["quiet"] as? Bool ?? false)
         } catch {
             let code = (error as? LAError)?.code
             logger.error("Face ID in Safari failed: \(String(describing: error), privacy: .public)")
             return [
-                "error": code == .userCancel || code == .appCancel || code == .systemCancel ? "cancelled" : "faceID",
+                "error": code == .userCancel || code == .appCancel || code == .systemCancel || code == .notInteractive ? "cancelled" : "faceID",
                 "detail": error.localizedDescription,
                 "code": code?.rawValue ?? -1,
             ]
@@ -138,9 +141,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         for (token, entry) in picks {
             guard let value = catalog.value(of: entry, context: context) else { continue }
             let field = byToken[token] ?? FieldDescriptor(id: token, memoryKey: token, label: entry.label)
-            // Another value you picked for a split field is split the same way. Only a full address has a street line.
+            // Another value you picked for a split field is split the same way. Only a full address has lines.
             var part = matches[token]?.part ?? FormMatcher.datePart(field)
-            if part == .streetLine, !entry.slot.hasSuffix(".full") { part = nil }
+            if part?.isLine == true, !entry.slot.hasSuffix(".full") { part = nil }
             let candidates = FormMatcher.candidates(for: value, kind: entry.kind, part: part, field: field)
             guard !candidates.isEmpty else { continue }
             values.append([
@@ -161,13 +164,14 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     /// Face ID, once for a form with several pages or frames: a check is used again on the same site for two
     /// minutes. It's kept only in memory, so it lasts no longer than iOS keeps the extension running, which can
     /// be less.
-    private static func authenticate(for site: String, reason: String, toOpen entries: [FormEntry]) async throws -> LAContext {
+    private static func authenticate(for site: String, reason: String, toOpen entries: [FormEntry], isQuiet: Bool) async throws -> LAContext {
         if let recent, recent.site == site, recent.until > .now {
             // Never show a prompt from here: a check that can't open the numbers any more is dropped.
             recent.context.interactionNotAllowed = true
             let number = entries.first(where: \.isSensitive)
             if number.map({ (try? Sealer.shared.openSensitive($0.sealed, context: recent.context)) != nil }) ?? true { return recent.context }
         }
+        if isQuiet { throw LAError(.notInteractive) }
         recent?.context.invalidate()
         recent = nil
         let context = try await Authenticator.authenticate(reason: reason)

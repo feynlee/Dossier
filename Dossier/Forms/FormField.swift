@@ -88,11 +88,12 @@ nonisolated struct AddressParts: Equatable, Sendable {
         city = parts.last
     }
 
-    /// "88 Pine Ave, Apt 12, Portland, OR 97205" → "88 Pine Ave Apt 12".
-    static func streetLine(_ address: String) -> String {
+    /// "88 Pine Ave, Apt 12, Portland, OR 97205" as you'd write it in two lines: "88 Pine Ave Apt 12" and
+    /// "Portland, OR 97205".
+    static func lines(_ address: String) -> (street: String, city: String) {
         let parts = address.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard parts.count > 1, isUnit(parts[1]) else { return parts.first ?? address }
-        return parts[0] + " " + parts[1]
+        let count = parts.count > 1 && isUnit(parts[1]) ? 2 : 1
+        return (parts.prefix(count).joined(separator: " "), parts.dropFirst(count).joined(separator: ", "))
     }
 
     private static func isUnit(_ part: String) -> Bool {
