@@ -117,9 +117,11 @@ final class RevealState {
         isUnlocked = true
     }
 
-    func value(for fact: Fact) -> String? { values[fact.persistentModelID] }
+    func value(for fact: Fact) -> String? { value(for: fact.persistentModelID) }
 
-    func alternate(for fact: Fact) -> String? { alternates[fact.persistentModelID] }
+    func value(for id: PersistentIdentifier) -> String? { values[id] }
+
+    func alternate(for id: PersistentIdentifier) -> String? { alternates[id] }
 
     func hide() {
         hides += 1

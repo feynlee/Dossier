@@ -4,11 +4,24 @@ import SwiftUI
 /// One document: the file itself above the facts read from it. Tap a fact to see where on the page it was
 /// read. Facts Dossier wasn't sure about are marked, counted at the top, and can be confirmed or corrected right
 /// in their row; confirming a name or birth date here confirms the same reading on your other documents.
+///
+/// This view reads the facts, once each time the document changes. What you do on the page changes the state of
+/// `DocumentScreen`, which draws plain values.
 struct DocumentDetailView: View {
     let document: SourceDocument
     /// A field to show when the document opens (from Personal information): it's scrolled to and selected, so
     /// its row is highlighted and the page shows where it was read.
     var focus: PersistentIdentifier? = nil
+
+    var body: some View {
+        DocumentScreen(document: document, page: DocumentPage(document), focus: focus)
+    }
+}
+
+private struct DocumentScreen: View {
+    let document: SourceDocument
+    let page: DocumentPage
+    let focus: PersistentIdentifier?
 
     @Environment(\.modelContext) private var modelContext
     @Environment(ImportCoordinator.self) private var importer
@@ -16,12 +29,16 @@ struct DocumentDetailView: View {
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
     @State private var reveal = RevealState()
     @State private var copied = false
-    @State private var selected: Fact?
+    /// The field you tapped, shown on the file. Reading the document again replaces its fields, and then no
+    /// field is the selected one.
+    @State private var selected: PersistentIdentifier?
     @State private var onlyUncertain = false
     /// How much of the screen the file takes: you choose with the handle, and it's remembered.
     @AppStorage("documentPreviewSize") private var previewSize = PreviewSize.medium
-    /// How far the handle is being dragged, while it is.
-    @State private var dragTranslation: CGFloat?
+    /// The file, opened for the preview.
+    @State private var preview = PreviewFile()
+    /// What the page says about the file: where it is, and whether it's a PDF. Nil until Dossier looked.
+    @State private var file: SourceFile?
     /// The fact being edited and its current value.
     @State private var editing: (fact: Fact, value: String)?
     /// "Also confirmed on …", shown for a moment after a confirmation reaches other documents.
@@ -43,158 +60,61 @@ struct DocumentDetailView: View {
     /// Why Private Cloud Compute can't be used now; nil when it can.
     @State private var cloudStatus: String?
 
-    private var facts: [Fact] {
-        document.facts.filter { $0.status != .superseded }.sorted { $0.key.sortOrder < $1.key.sortOrder }
+    private func shown(_ fields: [DocumentField]) -> [DocumentField] {
+        onlyUncertain ? fields.filter(\.needsReview) : fields
     }
 
-    /// The document's own fields, then other details about its holder, then each family member's.
-    private var mainFacts: [Fact] { facts.filter { $0.key != .detail } }
-    private var holderDetails: [Fact] {
-        unaskedFacts.filter { $0.key == .detail && $0.section == nil && $0.relation == nil }.sorted { ($0.label ?? "") < ($1.label ?? "") }
-    }
-
-    /// The fields you asked for, in your order, each with what was read for it, or nothing when it wasn't found.
-    private struct AskedRow: Identifiable {
-        let field: AskedField
-        let fact: Fact?
-        var id: String { field.id }
-    }
-
-    private var askedRows: [AskedRow] {
-        guard let asked = document.askedFields?.fields, !asked.isEmpty else { return [] }
-        let details = facts.filter { $0.key == .detail }
-        return asked.map { field in
-            let matching = details.filter { ($0.label ?? "").caseInsensitiveCompare(field.name) == .orderedSame }
-            return AskedRow(field: field, fact: matching.first { $0.section == nil && $0.relation == nil } ?? matching.first)
-        }
-    }
-
-    /// Everything not shown under the fields you asked for.
-    private var unaskedFacts: [Fact] {
-        let asked = Set(askedRows.compactMap { $0.fact?.persistentModelID })
-        return facts.filter { !asked.contains($0.persistentModelID) }
-    }
-
-    /// "Your fields", or the rule they came from.
-    private var askedTitle: String {
-        if let raw = document.fieldSourceRaw, raw.hasPrefix("rule:") { return "\(raw.dropFirst(5)) rule" }
-        return "Your fields"
-    }
-
-    /// What the document records, under its own section headings, in the document's order.
-    private var contentGroups: [(section: String, facts: [Fact])] {
-        let entries = unaskedFacts.filter { $0.section != nil }.sorted { $0.position < $1.position }
-        var order: [String] = []
-        var grouped: [String: [Fact]] = [:]
-        for fact in entries {
-            let section = fact.section ?? "Other"
-            if grouped[section] == nil { order.append(section) }
-            grouped[section, default: []].append(fact)
-        }
-        return order.map { ($0, grouped[$0] ?? []) }
-    }
-
-    private struct FamilyGroup {
-        var id: String
-        var title: String
-        var facts: [Fact]
-    }
-
-    private var familyGroups: [FamilyGroup] {
-        let details = unaskedFacts.filter { $0.key == .detail && $0.section == nil && $0.relation != nil }
-        let grouped = Dictionary(grouping: details) { "\($0.relationRaw ?? "")|\(($0.personName ?? "").uppercased())" }
-        return grouped.map { id, facts in
-            let first = facts[0]
-            let name = first.personName.flatMap { $0.isEmpty ? nil : $0 }
-            let title = [first.relation?.label, name].compactMap { $0 }.joined(separator: " · ")
-            // Name first, then the rest alphabetically.
-            let sorted = facts.sorted { a, b in
-                let an = a.label?.lowercased() == "name", bn = b.label?.lowercased() == "name"
-                return an != bn ? an : (a.label ?? "") < (b.label ?? "")
-            }
-            return FamilyGroup(id: id, title: title, facts: sorted)
-        }
-        .sorted { ($0.facts[0].relation?.order ?? 0, $0.title) < ($1.facts[0].relation?.order ?? 0, $1.title) }
-    }
-
-    private func shown(_ facts: [Fact]) -> [Fact] {
-        onlyUncertain ? facts.filter { $0.status == .needsReview } : facts
-    }
-
-    private func factRow(_ fact: Fact) -> some View {
+    private func row(_ field: DocumentField) -> some View {
         FactRow(
-            fact: fact, reveal: reveal, isSelected: selected == fact,
-            onReveal: { reveal.reveal(facts, reason: "Unlock \(document.title)") },
-            onConfirm: { confirm(fact, value: $0) },
-            onEdit: { edit(fact) },
-            onCopy: { copy(fact) }
+            field: field, reveal: reveal, isSelected: selected == field.id,
+            onReveal: { showNumbers() },
+            onConfirm: { confirm(field, value: $0) },
+            onEdit: { edit(field) },
+            onCopy: { copy(field) }
         )
         .contentShape(Rectangle())
         .onTapGesture {
             withAnimation(.snappy) {
-                selected = fact
+                selected = field.id
                 // Show where it was read: open the preview if you'd collapsed it.
-                if previewSize == .collapsed, fact.cropRect != nil { previewSize = .medium }
+                if previewSize == .collapsed, field.spot != nil { previewSize = .medium }
             }
         }
         .accessibilityAddTraits(.isButton)
-        .listRowBackground(selected == fact ? Color.dsTintSoft : nil)
+        .listRowBackground(selected == field.id ? Color.dsTintSoft : nil)
         .swipeActions(edge: .leading) {
-            if fact.status == .needsReview, fact.check != .conflict {
-                Button("Looks Right", systemImage: "checkmark") { confirm(fact, value: nil) }
+            if field.needsReview, !field.isConflict {
+                Button("Looks Right", systemImage: "checkmark") { confirm(field, value: nil) }
                     .tint(Color.dsTintFill)
             }
         }
         .swipeActions(edge: .trailing) {
-            Button("Delete", systemImage: "trash", role: .destructive) { deleteField(fact) }
-            Button("Edit", systemImage: "pencil") { edit(fact) }
+            Button("Delete", systemImage: "trash", role: .destructive) { delete(field) }
+            Button("Edit", systemImage: "pencil") { edit(field) }
         }
-        .contextMenu { menu(for: fact) }
-    }
-
-    private var uncertain: [Fact] { facts.filter { $0.status == .needsReview } }
-
-    private var highlight: (page: Int, rect: CGRect)? {
-        // Reading the document again deletes its facts: a deleted one has no context and is not read.
-        guard let selected, selected.modelContext != nil, !selected.isDeleted,
-              let rect = selected.cropRect, let page = selected.cropPage else { return nil }
-        return (page, rect)
+        .contextMenu { menu(for: field) }
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let height = previewHeight(in: geometry.size.height)
-            VStack(spacing: 0) {
-                if document.bookmark != nil {
-                    Group {
-                        if height < PreviewSize.barHeight + 30 {
-                            CollapsedPreviewBar(document: document, isLocked: needsFaceID && !reveal.isUnlocked) {
-                                withAnimation(.snappy) { previewSize = .medium }
-                            }
-                        } else {
-                            PreviewPane(document: document, highlight: highlight, reveal: reveal) {
-                                reveal.reveal(facts, reason: "Unlock \(document.title)")
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                Button("Hide Document", systemImage: "eye.slash") {
-                                    withAnimation(.snappy) { previewSize = .collapsed }
-                                }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.circle)
-                                .padding(8)
-                            }
-                        }
-                    }
-                    .frame(height: height)
-                    .clipped()
-                    // Drag the handle to resize the document; all the way up folds it into one line, and down
-                    // opens it again.
-                    PreviewHandle(size: $previewSize)
-                        .gesture(resizeGesture(total: geometry.size.height))
-                }
-                factList
+        PreviewSplit(size: $previewSize, hasFile: document.bookmark != nil) {
+            PreviewPane(document: document, file: preview, highlight: selected.flatMap(page.field)?.spot, needsFaceID: page.needsFaceID, reveal: reveal) {
+                showNumbers()
             }
+            .overlay(alignment: .topTrailing) {
+                Button("Hide Document", systemImage: "eye.slash") {
+                    withAnimation(.snappy) { previewSize = .collapsed }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .padding(8)
+            }
+        } folded: {
+            CollapsedPreviewBar(document: document, isLocked: page.needsFaceID && !reveal.isUnlocked) {
+                withAnimation(.snappy) { previewSize = .medium }
+            }
+        } fields: {
+            factList
         }
         .navigationTitle(document.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -204,10 +124,6 @@ struct DocumentDetailView: View {
         // Opening a document asks for Face ID once, which shows the file and every number together. They stay
         // shown until you leave the page or Dossier locks; editing or scanning from here isn't leaving.
         .task { unlockAutomatically() }
-        // Reading again replaces the facts, so the selected one is gone.
-        .onChange(of: document.stateRaw) { _, _ in
-            if let fact = selected, fact.modelContext == nil || fact.isDeleted { selected = nil }
-        }
         .onChange(of: appLock.isLocked) { _, locked in
             if locked {
                 reveal.hide()
@@ -277,7 +193,11 @@ struct DocumentDetailView: View {
         .removeDocuments($removing, leavingScreen: true)
         .fullScreenCover(isPresented: $isEditingPages) { PageEditor(document: document) }
         .fullScreenCover(isPresented: $isScanningReplacement) {
-            DocumentScanner(onPages: { replacementScan = $0 }, finishTitle: "Use")
+            DocumentScanner(onPages: { pages in
+                // A photo is never written over. The page knows what the file is long before you finish a scan.
+                if file == nil { file = SourceFile(document.bookmark) }
+                replacementScan = pages
+            }, finishTitle: "Use")
         }
         .fileImporter(isPresented: $isChoosingReplacement, allowedContentTypes: FileAccess.readableTypes) { result in
             do {
@@ -324,29 +244,33 @@ struct DocumentDetailView: View {
         .sheet(isPresented: $showingDecision) { DocumentDecisionSheet(document: document) }
         .sheet(isPresented: $isPlacing) { LibraryPlacementSheet(document: document) }
         .readAgainSheet($readingAgain)
-        .task(id: document.engineRaw) { cloudStatus = DocumentExtractor.privateCloudStatus() }
+        .task(id: document.bookmark) { file = await SourceFile.load(document.bookmark) }
+        // Only the note on a document that was read on this iPhone needs it.
+        .task(id: document.engine) {
+            if document.engine == .onDevice { cloudStatus = await DocumentExtractor.checkPrivateCloud() }
+        }
     }
 
     private var factList: some View {
         ScrollViewReader { proxy in
             factListContent
                 .task(id: focus) {
-                    guard let focus, let fact = facts.first(where: { $0.persistentModelID == focus }) else { return }
+                    guard let focus, let field = page.field(focus) else { return }
                     onlyUncertain = false
-                    selected = fact
-                    if previewSize == .collapsed, fact.cropRect != nil { previewSize = .medium }
+                    selected = field.id
+                    if previewSize == .collapsed, field.spot != nil { previewSize = .medium }
                     // Let the list lay out its rows before scrolling to one.
                     try? await Task.sleep(for: .milliseconds(350))
-                    withAnimation(.snappy) { proxy.scrollTo(fact.persistentModelID, anchor: .center) }
+                    withAnimation(.snappy) { proxy.scrollTo(field.id, anchor: .center) }
                 }
         }
     }
 
     private var factListContent: some View {
         List {
-            if document.state != .ready || document.sourceMissing {
+            if let row = page.row {
                 Section {
-                    DocumentRow(row: VaultItem(document).row())
+                    DocumentRow(row: row)
                     if document.state == .failed {
                         Button("Try again", systemImage: "arrow.clockwise") {
                             importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
@@ -381,25 +305,25 @@ struct DocumentDetailView: View {
             }
 
             Section {
-                ForEach(shown(mainFacts)) { factRow($0) }
+                ForEach(shown(page.main)) { row($0) }
             } header: {
-                StatusLine(document: document, uncertainCount: uncertain.count, onlyUncertain: $onlyUncertain)
+                StatusLine(isReady: document.isReady, check: page.strongestCheck, uncertainCount: page.uncertainCount, onlyUncertain: $onlyUncertain)
                     .textCase(nil)
             } footer: {
-                if !facts.isEmpty {
+                if !page.isEmpty {
                     Text("Tap a field to see where it was read. Confirming a name, birth date or place of birth also confirms it on your other documents.")
                 }
             }
 
-            let asked = askedRows.filter { !onlyUncertain || $0.fact?.status == .needsReview }
+            let asked = page.asked.filter { !onlyUncertain || $0.field?.needsReview == true }
             if !asked.isEmpty {
                 Section {
-                    ForEach(asked) { row in
-                        if let fact = row.fact {
-                            factRow(fact)
+                    ForEach(asked) { asked in
+                        if let field = asked.field {
+                            row(field)
                         } else {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(row.field.name).font(.footnote).foregroundStyle(.secondary)
+                                Text(asked.name).font(.footnote).foregroundStyle(.secondary)
                                 Text("Not found in this document").foregroundStyle(.secondary)
                             }
                             .padding(.vertical, 2)
@@ -407,33 +331,21 @@ struct DocumentDetailView: View {
                         }
                     }
                 } header: {
-                    Text(askedTitle)
+                    Text(page.askedTitle)
                 } footer: {
                     Text("Every field you asked for gets a row, in your order. Dossier never guesses a value that isn’t printed.")
                 }
             }
 
-            ForEach(contentGroups, id: \.section) { group in
-                if !shown(group.facts).isEmpty {
-                    Section(group.section) {
-                        ForEach(shown(group.facts)) { factRow($0) }
-                    }
-                }
-            }
+            groups(page.sections)
 
-            if !shown(holderDetails).isEmpty {
+            if !shown(page.details).isEmpty {
                 Section("More details") {
-                    ForEach(shown(holderDetails)) { factRow($0) }
+                    ForEach(shown(page.details)) { row($0) }
                 }
             }
 
-            ForEach(familyGroups, id: \.id) { group in
-                if !shown(group.facts).isEmpty {
-                    Section(group.title) {
-                        ForEach(shown(group.facts)) { factRow($0) }
-                    }
-                }
-            }
+            groups(page.family)
 
             if let placement = document.placement {
                 Section {
@@ -451,14 +363,14 @@ struct DocumentDetailView: View {
 
             Section {
                 LabeledContent("File", value: document.fileName)
-                LabeledContent("Location", value: document.sourceMissing ? "Removed" : (document.locationDescription ?? "Unknown"))
+                LabeledContent("Location", value: document.sourceMissing ? "Removed" : (file.map { $0.location ?? "Unknown" } ?? ""))
                 LabeledContent("Pages read", value: "\(document.pageCount)")
                 Button {
                     readingAgain = [document]
                 } label: {
                     LabeledContent("Fields") {
                         HStack(spacing: 6) {
-                            FieldTag(document.fieldSource, short: true)
+                            FieldTag(page.fieldSource, short: true)
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                     }
@@ -492,56 +404,55 @@ struct DocumentDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func menu(for fact: Fact) -> some View {
-        if fact.status == .needsReview, fact.check != .conflict {
-            Button("Looks Right", systemImage: "checkmark") { confirm(fact, value: nil) }
+    private func groups(_ groups: [DocumentPage.Group]) -> some View {
+        ForEach(groups) { group in
+            if !shown(group.fields).isEmpty {
+                Section(group.title) {
+                    ForEach(shown(group.fields)) { row($0) }
+                }
+            }
         }
-        Button("Edit", systemImage: "pencil") { edit(fact) }
-        if !fact.isSensitive || reveal.value(for: fact) != nil {
-            Button("Copy for 60 Seconds", systemImage: "doc.on.doc") { copy(fact) }
+    }
+
+    @ViewBuilder
+    private func menu(for field: DocumentField) -> some View {
+        if field.needsReview, !field.isConflict {
+            Button("Looks Right", systemImage: "checkmark") { confirm(field, value: nil) }
+        }
+        Button("Edit", systemImage: "pencil") { edit(field) }
+        if !field.isNumber || reveal.value(for: field.id) != nil {
+            Button("Copy for 60 Seconds", systemImage: "doc.on.doc") { copy(field) }
         }
         Divider()
-        Button("Delete Field", systemImage: "trash", role: .destructive) { deleteField(fact) }
+        Button("Delete Field", systemImage: "trash", role: .destructive) { delete(field) }
+    }
+
+    // MARK: Facts
+
+    /// The facts in use. For what you do on the page, never for drawing it.
+    private var facts: [Fact] { document.facts.filter { $0.status != .superseded } }
+
+    /// The fact behind a field, or nil if the document was read again meanwhile.
+    private func fact(_ field: DocumentField) -> Fact? {
+        document.facts.first { $0.persistentModelID == field.id }
+    }
+
+    /// Shows the file and every number, after Face ID if it's needed.
+    private func showNumbers(then: @escaping () -> Void = {}) {
+        reveal.reveal(facts, reason: "Unlock \(document.title)", then: then)
     }
 
     /// Deletes a field and remembers it, so reading the document again doesn't bring it back.
-    private func deleteField(_ fact: Fact) {
-        if selected == fact { selected = nil }
+    private func delete(_ field: DocumentField) {
+        guard let fact = fact(field) else { return }
+        if selected == field.id { selected = nil }
         let id = fact.fieldID
         if !document.dismissedFields.contains(id) { document.dismissedFields.append(id) }
         withAnimation { modelContext.delete(fact) }
         try? modelContext.save()
     }
 
-    // MARK: Preview size
-
-    private func previewHeight(in total: CGFloat) -> CGFloat {
-        let base = previewSize.height(in: total)
-        guard let dragTranslation else { return base }
-        return min(max(base + dragTranslation, PreviewSize.barHeight), total * PreviewSize.maxFraction)
-    }
-
-    /// Drag the handle: the preview follows your finger and settles on the nearest size, taking the
-    /// flick's speed into account.
-    private func resizeGesture(total: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .global)
-            .onChanged { dragTranslation = $0.translation.height }
-            .onEnded { value in
-                let projected = previewSize.height(in: total) + value.predictedEndTranslation.height
-                let nearest = PreviewSize.resizable.min { abs($0.height(in: total) - projected) < abs($1.height(in: total) - projected) } ?? .medium
-                withAnimation(.snappy) {
-                    previewSize = nearest
-                    dragTranslation = nil
-                }
-            }
-    }
-
     // MARK: Actions
-
-    private var needsFaceID: Bool {
-        document.facts.contains { $0.isSensitive || $0.cropRevealsNumber }
-    }
 
     /// Something from this page is covering it (an editor, the scanner, a sheet), so it hasn't been left.
     private var isPresentingOnTop: Bool {
@@ -550,7 +461,7 @@ struct DocumentDetailView: View {
     }
 
     private func unlockAutomatically() {
-        guard needsFaceID, !reveal.isUnlocked, !askedToUnlock, !appLock.isLocked else { return }
+        guard page.needsFaceID, !reveal.isUnlocked, !askedToUnlock, !appLock.isLocked else { return }
         #if DEBUG
         // UI tests run on simulators without Face ID, where the prompt is a passcode sheet over the app.
         if SampleVault.isRequested { return }
@@ -564,9 +475,7 @@ struct DocumentDetailView: View {
         document.bookmark != nil && !document.sourceMissing && [.ready, .failed].contains(document.state)
     }
 
-    private var sourceIsPDF: Bool {
-        document.bookmark.flatMap(FileAccess.resolve).map { FileAccess.isPDF($0.url) } ?? true
-    }
+    private var sourceIsPDF: Bool { file?.isPDF ?? true }
 
     private var replaceMenu: some View {
         Menu {
@@ -579,11 +488,10 @@ struct DocumentDetailView: View {
 
     /// The pages of a file that shows a number appear only after Face ID, like its preview.
     private func withUnlock(_ action: @escaping () -> Void) {
-        let needsFaceID = document.facts.contains { $0.isSensitive || $0.cropRevealsNumber }
-        if !needsFaceID || reveal.isUnlocked {
+        if !page.needsFaceID || reveal.isUnlocked {
             action()
         } else {
-            reveal.reveal(facts, reason: "Unlock \(document.title)", then: action)
+            showNumbers(then: action)
         }
     }
 
@@ -604,6 +512,10 @@ struct DocumentDetailView: View {
         }
     }
 
+    private func confirm(_ field: DocumentField, value: String?) {
+        if let fact = fact(field) { confirm(fact, value: value) }
+    }
+
     private func confirm(_ fact: Fact, value: String?) {
         let others = FactEditor.confirm(fact, value: value, context: modelContext)
         guard !others.isEmpty else { return }
@@ -613,28 +525,30 @@ struct DocumentDetailView: View {
     }
 
     /// Numbers are revealed with Face ID before they can be edited.
-    private func edit(_ fact: Fact) {
-        if !fact.isSensitive {
-            editing = (fact, VaultReader.value(of: fact) ?? "")
-        } else if let value = reveal.value(for: fact) {
+    private func edit(_ field: DocumentField) {
+        guard let fact = fact(field) else { return }
+        if !field.isNumber {
+            editing = (fact, field.value ?? "")
+        } else if let value = reveal.value(for: field.id) {
             editing = (fact, value)
         } else {
-            reveal.reveal(facts, reason: "Unlock \(document.title)") {
-                if let value = reveal.value(for: fact) { editing = (fact, value) }
+            showNumbers {
+                if let value = reveal.value(for: field.id) { editing = (fact, value) }
             }
         }
     }
 
-    private func copy(_ fact: Fact) {
-        guard let value = fact.isSensitive ? reveal.value(for: fact) : VaultReader.value(of: fact) else { return }
-        VaultReader.copy(value, sensitive: fact.isSensitive)
+    private func copy(_ field: DocumentField) {
+        guard let value = field.isNumber ? reveal.value(for: field.id) : field.value else { return }
+        VaultReader.copy(value, sensitive: field.isNumber)
         copied = true
     }
 }
 
 /// "Verified · checked against the MRZ", or how many fields need a look with a filter.
 private struct StatusLine: View {
-    let document: SourceDocument
+    let isReady: Bool
+    let check: FactCheck
     let uncertainCount: Int
     @Binding var onlyUncertain: Bool
 
@@ -646,18 +560,12 @@ private struct StatusLine: View {
                 Spacer()
                 Button(onlyUncertain ? "Show all" : "Show only these") { withAnimation { onlyUncertain.toggle() } }
                     .font(.footnote.weight(.semibold))
-            } else if document.isReady {
+            } else if isReady {
                 Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.dsTint)
-                Text("Verified · \(strongestCheck.summary)")
+                Text("Verified · \(check.summary)")
             }
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-    }
-
-    private var strongestCheck: FactCheck {
-        let checks = Set(document.facts.map(\.check))
-        for check in [FactCheck.mrz, .barcode, .userConfirmed, .pageText, .model] where checks.contains(check) { return check }
-        return .model
     }
 }

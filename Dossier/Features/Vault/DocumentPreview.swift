@@ -5,14 +5,33 @@ import UIKit
 /// The original file, zoomable and pannable, with the selected fact outlined where it was read.
 struct DocumentPreview: UIViewRepresentable {
     let pdf: PDFDocument
-    /// 1-based page and the normalized (top-left origin) box of the selected fact.
-    var highlight: (page: Int, rect: CGRect)?
-
-    private static let highlightName = "dossier-highlight"
+    /// Where the selected fact was read.
+    var highlight: PageSpot?
 
     final class Coordinator {
+        /// What the view shows. An update that brings nothing new changes nothing.
+        fileprivate var shown: Shown?
+        /// The outline on the page now.
+        private var outline: (page: PDFPage, annotation: PDFAnnotation)?
         /// The highlight last zoomed to, so re-renders don't undo your own zooming.
-        var lastHighlight: String?
+        fileprivate var lastHighlight: PageSpot?
+
+        fileprivate func add(_ annotation: PDFAnnotation, to page: PDFPage) {
+            page.addAnnotation(annotation)
+            outline = (page, annotation)
+        }
+
+        fileprivate func removeOutline() {
+            if let outline { outline.page.removeAnnotation(outline.annotation) }
+            outline = nil
+        }
+    }
+
+    fileprivate struct Shown: Equatable {
+        var pdf: ObjectIdentifier
+        var highlight: PageSpot?
+        /// The outline is drawn in the tint for light or dark.
+        var colorScheme: ColorScheme
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -28,13 +47,13 @@ struct DocumentPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        let coordinator = context.coordinator
+        let shown = Shown(pdf: ObjectIdentifier(pdf), highlight: highlight, colorScheme: context.environment.colorScheme)
+        guard coordinator.shown != shown else { return }
+        coordinator.shown = shown
+
         if view.document !== pdf { view.document = pdf }
-        for index in 0..<pdf.pageCount {
-            guard let page = pdf.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.userName == Self.highlightName {
-                page.removeAnnotation(annotation)
-            }
-        }
+        coordinator.removeOutline()
         guard let highlight, let page = pdf.page(at: highlight.page - 1) else { return }
         let bounds = page.bounds(for: .mediaBox)
         let r = highlight.rect
@@ -46,25 +65,28 @@ struct DocumentPreview: UIViewRepresentable {
         ).insetBy(dx: -4, dy: -3)
 
         let annotation = PDFAnnotation(bounds: box, forType: .square, withProperties: nil)
-        annotation.userName = Self.highlightName
         let tint = UIColor(Color.dsTint)
         annotation.color = tint
         annotation.interiorColor = tint.withAlphaComponent(0.15)
         let border = PDFBorder()
         border.lineWidth = 2
         annotation.border = border
-        page.addAnnotation(annotation)
+        coordinator.add(annotation, to: page)
 
         // Zoom in on a newly selected fact so the value is legible next to what was extracted.
-        let key = "\(highlight.page)#\(r.debugDescription)"
-        guard context.coordinator.lastHighlight != key else { return }
-        context.coordinator.lastHighlight = key
+        guard coordinator.lastHighlight != highlight else { return }
+        coordinator.lastHighlight = highlight
         let fit = view.scaleFactorForSizeToFit
         if fit > 0 {
             view.autoScales = false
             view.scaleFactor = min(fit * 2.5, view.maxScaleFactor)
         }
         view.go(to: box.insetBy(dx: -24, dy: -24), on: page)
+    }
+
+    /// The file stays open for the next preview of it (`PreviewFile`), which draws its own outline.
+    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        coordinator.removeOutline()
     }
 
     // MARK: Loading
@@ -84,23 +106,38 @@ struct DocumentPreview: UIViewRepresentable {
     }
 }
 
+/// The file of the document on screen, opened once for the page. It stays open while the preview is folded into one
+/// line, so dragging it back out doesn't read the file again. It goes with the page.
+@Observable
+final class PreviewFile {
+    private(set) var pdf: PDFDocument?
+    private(set) var errorMessage: String?
+    /// The bookmark that `pdf` was opened with.
+    @ObservationIgnored private var bookmark: Data?
+
+    func open(_ bookmark: Data?, fileName: String) async {
+        guard pdf == nil || bookmark != self.bookmark else { return }
+        do {
+            pdf = try await DocumentPreview.load(bookmark: bookmark, fileName: fileName)
+            self.bookmark = bookmark
+        } catch {
+            errorMessage = "The file can’t be opened. It may have been moved or deleted."
+        }
+    }
+}
+
 /// The preview pane on a document's screen. A document with a document number shows its file only after
 /// Face ID, because the file shows the number in full. The screen's Face ID unlock covers the file and the
 /// numbers together.
 struct PreviewPane: View {
     let document: SourceDocument
-    let highlight: (page: Int, rect: CGRect)?
+    let file: PreviewFile
+    let highlight: PageSpot?
+    let needsFaceID: Bool
     let reveal: RevealState
     let onUnlock: () -> Void
 
-    @State private var pdf: PDFDocument?
-    @State private var errorMessage: String?
-
     private var isUnlocked: Bool { reveal.isUnlocked }
-
-    private var needsFaceID: Bool {
-        document.facts.contains { $0.isSensitive || $0.cropRevealsNumber }
-    }
 
     var body: some View {
         ZStack {
@@ -121,22 +158,16 @@ struct PreviewPane: View {
                 .accessibilityLabel("Locked")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Unlocks this document with Face ID.")
-            } else if let pdf {
+            } else if let pdf = file.pdf {
                 DocumentPreview(pdf: pdf, highlight: highlight)
-            } else if let errorMessage {
+            } else if let errorMessage = file.errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(.secondary).padding()
             } else {
                 ProgressView("Opening the file…").font(.footnote)
             }
         }
-        .task(id: document.bookmark) {
-            do {
-                pdf = try await DocumentPreview.load(bookmark: document.bookmark, fileName: document.fileName)
-            } catch {
-                errorMessage = "The file can’t be opened. It may have been moved or deleted."
-            }
-        }
+        .task(id: document.bookmark) { await file.open(document.bookmark, fileName: document.fileName) }
         .animation(.easeOut(duration: 0.2), value: isUnlocked)
     }
 }

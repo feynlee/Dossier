@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One field on the document page.
 struct FactRow: View {
-    let fact: Fact
+    let field: DocumentField
     let reveal: RevealState
     var isSelected = false
     let onReveal: () -> Void
@@ -10,28 +10,27 @@ struct FactRow: View {
     var onEdit: (() -> Void)?
     var onCopy: (() -> Void)?
 
-    private var value: String? { fact.isSensitive ? reveal.value(for: fact) : VaultReader.value(of: fact) }
-    private var alternate: String? { fact.isSensitive ? reveal.alternate(for: fact) : VaultReader.alternate(of: fact, context: nil) }
-    private var isConflict: Bool { fact.status == .needsReview && fact.check == .conflict }
+    private var value: String? { field.isNumber ? reveal.value(for: field.id) : field.value }
+    private var alternate: String? { field.isNumber ? reveal.alternate(for: field.id) : field.alternate }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(fact.displayLabel)
+                    Text(field.label)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
 
-                    if fact.isSensitive {
-                        MaskedValueView(masked: VaultReader.masked(fact), revealed: reveal.value(for: fact), onReveal: onReveal)
-                    } else if !isConflict {
-                        Text(value.map { VaultReader.display($0, for: fact.key) } ?? "—")
-                            .font(fact.key.isMonospaced ? .dsFieldValue : .body)
+                    if let masked = field.masked {
+                        MaskedValueView(masked: masked, revealed: value, onReveal: onReveal)
+                    } else if !field.isConflict {
+                        Text(value.map { VaultReader.display($0, for: field.key) } ?? "—")
+                            .font(field.key.isMonospaced ? .dsFieldValue : .body)
                     }
                     status
                 }
                 Spacer(minLength: 0)
-                if fact.cropRect != nil {
+                if field.spot != nil {
                     Image(systemName: isSelected ? "viewfinder.circle.fill" : "viewfinder")
                         .foregroundStyle(Color.dsTint)
                         .accessibilityLabel("Show where this was read")
@@ -44,15 +43,15 @@ struct FactRow: View {
 
     @ViewBuilder
     private var status: some View {
-        if isConflict {
+        if field.isConflict {
             Label("Two readings differ. Which is right?", systemImage: "questionmark.circle.fill")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Color.dsBadgeNeutral)
-        } else if fact.status == .needsReview {
+        } else if field.needsReview {
             Label("Not sure · compare with the document", systemImage: "questionmark.circle.fill")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Color.dsBadgeNeutral)
-        } else if fact.check == .userConfirmed {
+        } else if field.check == .userConfirmed {
             Label("Confirmed", systemImage: "checkmark.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -62,18 +61,18 @@ struct FactRow: View {
     /// Buttons in the row: always for a field that needs a look, and for the selected field.
     @ViewBuilder
     private var actions: some View {
-        if isConflict, let onConfirm {
+        if field.isConflict, let onConfirm {
             if let value, let alternate {
                 VStack(spacing: 8) {
                     choice(value, source: "Read from the page", onConfirm: onConfirm)
-                    choice(alternate, source: fact.document?.kind == .driversLicense ? "From the licence barcode" : "From the machine-readable zone", onConfirm: onConfirm)
+                    choice(alternate, source: field.alternateSource, onConfirm: onConfirm)
                 }
             } else {
                 Button("Reveal Both Readings", systemImage: "faceid", action: onReveal)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
             }
-        } else if fact.status == .needsReview, let onConfirm, let onEdit {
+        } else if field.needsReview, let onConfirm, let onEdit {
             HStack(spacing: 8) {
                 Button("Edit", systemImage: "pencil", action: onEdit)
                     .buttonStyle(.bordered)
@@ -100,8 +99,8 @@ struct FactRow: View {
             onConfirm(reading)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(VaultReader.display(reading, for: fact.key))
-                    .font(fact.key.isMonospaced ? .dsFieldValue : .body)
+                Text(VaultReader.display(reading, for: field.key))
+                    .font(field.key.isMonospaced ? .dsFieldValue : .body)
                     .foregroundStyle(.primary)
                 Text(source).font(.caption).foregroundStyle(.secondary)
             }
