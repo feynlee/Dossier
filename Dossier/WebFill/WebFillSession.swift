@@ -66,23 +66,7 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The page's fields, described for the matcher.
     func scan() async -> [FieldDescriptor] {
         guard let result = try? await webView.callAsyncJavaScript(WebFillScript.scan, contentWorld: world) as? [[String: Any]] else { return [] }
-        return result.compactMap { item in
-            guard let token = item["token"] as? String else { return nil }
-            let name = item["name"] as? String ?? "", id = item["idAttr"] as? String ?? "", label = item["label"] as? String ?? ""
-            return FieldDescriptor(
-                id: token,
-                memoryKey: name.isEmpty ? (id.isEmpty ? "label:\(label.lowercased())" : "id:\(id)") : "name:\(name)",
-                label: label.isEmpty ? FormFieldMatcher.words(name.isEmpty ? id : name) : label,
-                context: item["section"] as? String ?? "",
-                name: [name, id].filter { !$0.isEmpty }.joined(separator: " "),
-                autocomplete: (item["autocomplete"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                inputType: item["type"] as? String ?? "text",
-                options: item["options"] as? [String] ?? [],
-                placeholder: (item["placeholder"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                maxLength: (item["maxLength"] as? Int).flatMap { $0 > 0 ? $0 : nil },
-                currentValue: item["value"] as? String ?? ""
-            )
-        }
+        return result.compactMap(FieldDescriptor.init(webField:))
     }
 
     /// Writes values into fields: field token → ways to write the value. Returns which were filled.
@@ -101,10 +85,9 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A quick count after each page loads, so the Fill button can say how much it can do.
     func countFillable(catalog: FormCatalog) async {
         let fields = await scan()
-        let slots = Set(catalog.slots.map(\.slot))
-        let memory = FormMemory.matches(for: site)
+        let matches = FormMatcher.matches(fields, slots: Set(catalog.slots.map(\.slot)), memory: FormMemory.matches(for: site))
         // Only empty fields count: once a page is filled, the button says so.
-        fillableCount = fields.filter { $0.inputType != "file" && $0.currentValue.isEmpty && FormMatcher.match($0, slots: slots, memory: memory) != nil }.count
+        fillableCount = fields.filter { $0.currentValue.isEmpty && matches[$0.id] != nil }.count
     }
 
     /// The page as a PDF, such as a confirmation, to keep in the vault.
