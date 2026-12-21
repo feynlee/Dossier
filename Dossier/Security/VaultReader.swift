@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// Reads sealed values back for display. Values that are open already come from memory (see `OpenedValues`).
 enum VaultReader {
     private(set) static var opened = OpenedValues()
+    /// The ordinary values of every document, ready to search. Only while you search.
+    private(set) static var searchText: SearchText?
 
     // MARK: Ordinary values
 
@@ -124,13 +126,30 @@ enum VaultReader {
     static func startKeepingValues() { opened.startKeepingOrdinary() }
 
     /// Dossier locked or left the screen: the ordinary values go. Numbers go when their check ends.
-    static func stopKeepingValues() { opened.stopKeepingOrdinary() }
+    static func stopKeepingValues() {
+        opened.stopKeepingOrdinary()
+        searchText = nil
+    }
 
     /// The iPhone needs memory: the ordinary values go, and open again when a screen needs them.
-    static func memoryWarning() { opened.dropOrdinary() }
+    static func memoryWarning() {
+        opened.dropOrdinary()
+        searchText = nil
+    }
 
     /// "Delete all extracted data": nothing that was open stays.
-    static func forgetAll() { opened.dropAll() }
+    static func forgetAll() {
+        opened.dropAll()
+        searchText = nil
+    }
+
+    /// Keeps the text to search, by the same rule as the ordinary values it's made of.
+    static func keep(_ text: SearchText) {
+        if opened.keepsOrdinary { searchText = text }
+    }
+
+    /// The search ended, or a document changed.
+    static func dropSearchText() { searchText = nil }
 
     fileprivate static func checkStarted(_ numbers: [Data: String]) { opened.startKeepingNumbers(numbers) }
 

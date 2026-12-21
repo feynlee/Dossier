@@ -5,14 +5,15 @@ import SwiftUI
 /// The Vault as one list: when searching, selecting, or before anything is sorted.
 struct VaultList: View {
     let library: VaultLibrary
-    /// What the search found. Nil shows every document.
+    /// What the search found. Nil without a search: every document shows.
     let found: Set<PersistentIdentifier>?
-    let isSearching: Bool
     let isSelecting: Bool
     let actions: VaultActions
     @Binding var selection: Set<PersistentIdentifier>
     @Binding var isPickingFiles: Bool
     @Binding var isScanning: Bool
+
+    private var isSearching: Bool { found != nil }
 
     var body: some View {
         // Rows are selectable only in Select mode. A list that can select treats a tap on a row as a

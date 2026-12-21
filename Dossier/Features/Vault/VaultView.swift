@@ -31,11 +31,7 @@ private struct VaultScreen: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(IncomingFiles.self) private var incoming
     @State private var actions = VaultActions()
-    @State private var searchText = ""
-    /// Set by the search button, or by pulling the Vault down past its top, which opens search.
-    @State private var isSearchPresented = false
-    /// The search field has the keyboard: set with isSearchPresented when you pull down.
-    @FocusState private var isSearchFocused: Bool
+    @State private var search = VaultSearch()
     /// Shared by the deck and the card brought forward, so a card flies between them.
     @Namespace private var walletSpace
     @State private var isPickingFiles = false
@@ -49,18 +45,10 @@ private struct VaultScreen: View {
 
     private var isSelecting: Bool { editMode.isEditing }
 
-    /// What the search finds. Nil when nothing is typed: then every document shows.
-    private var found: Set<PersistentIdentifier>? {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return nil }
-        return Set(documents.filter { $0.matches(query) }.map(\.persistentModelID))
-    }
-
-    /// The Vault as a wallet and shelves: nothing typed, not selecting, and some documents sorted.
-    private var showsLibrary: Bool { searchText.isEmpty && !isSelecting && !library.shelves.isEmpty }
+    /// The Vault as a wallet and shelves: no search, not selecting, and some documents sorted.
+    private var showsLibrary: Bool { search.found == nil && !isSelecting && !library.shelves.isEmpty }
 
     var body: some View {
-        let found = found
         NavigationStack(path: $path) {
             Group {
                 if showsLibrary {
@@ -69,21 +57,13 @@ private struct VaultScreen: View {
                     VaultShelves(library: library, actions: actions, namespace: walletSpace)
                 } else {
                     VaultList(
-                        library: library, found: found, isSearching: !searchText.isEmpty, isSelecting: isSelecting, actions: actions,
+                        library: library, found: search.found, isSelecting: isSelecting, actions: actions,
                         selection: $selection, isPickingFiles: $isPickingFiles, isScanning: $isScanning
                     )
                     .environment(\.editMode, $editMode)
                 }
             }
-            // Pull to search: dragging the Vault well past its top opens the search field.
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top < -70
-            } action: { _, isPulled in
-                if isPulled, !isSelecting, !library.isEmpty, !isSearchPresented {
-                    isSearchPresented = true
-                    isSearchFocused = true
-                }
-            }
+            .modifier(VaultSearchField(search: search, suggestions: library.suggestions, opensWhenPulled: !isSelecting && !library.isEmpty))
             .navigationTitle(isSelecting ? selectionTitle : "Vault")
             .navigationBarTitleDisplayMode(.inline)
             // Every link in the Vault pushes a value, so the stack stays in step: a link that pushes a view
@@ -96,20 +76,10 @@ private struct VaultScreen: View {
                 case .field(let id, let fact): destination(id, focus: fact)
                 }
             }
-            // Hidden above the wallet until you tap Search or pull the Vault down.
-            .searchable(text: $searchText, isPresented: $isSearchPresented, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search documents and facts")
-            .searchFocused($isSearchFocused)
-            .searchSuggestions {
-                if searchText.isEmpty {
-                    ForEach(library.suggestions, id: \.self) { name in
-                        Label(name, systemImage: "folder").searchCompletion(name)
-                    }
-                }
-            }
             .toolbar {
                 if isSelecting {
                     ToolbarItem(placement: .topBarLeading) {
-                        let shown = library.shown(found)
+                        let shown = library.shown(search.found)
                         Button(selection.count == shown.count ? "Deselect All" : "Select All") {
                             selection = selection.count == shown.count ? [] : Set(shown)
                         }
@@ -166,6 +136,7 @@ private struct VaultScreen: View {
         }
         .onChange(of: documents, initial: true) {
             actions.update(documents, importer: importer, context: modelContext)
+            search.update(documents)
         }
     }
 
@@ -273,20 +244,6 @@ private struct RemoveSelectedButton: View {
             .tint(.red)
             .disabled(selected.isEmpty)
             .removeDocuments($removing, onRemove: onRemove)
-    }
-}
-
-extension SourceDocument {
-    /// Whether a search finds this document: its title, file, type, place in the library, or a fact you can
-    /// read without Face ID. Numbers stay hidden, so their last digits don't match.
-    func matches(_ query: String) -> Bool {
-        let fields = [title, fileName, kind.displayName, libraryCategory, libraryFolder, libraryPerson].compactMap { $0 }
-        if fields.contains(where: { $0.localizedCaseInsensitiveContains(query) }) { return true }
-        return facts.contains { fact in
-            guard fact.status != .superseded, !fact.isSensitive else { return false }
-            if fact.displayLabel.localizedCaseInsensitiveContains(query) { return true }
-            return VaultReader.value(of: fact)?.localizedCaseInsensitiveContains(query) ?? false
-        }
     }
 }
 
