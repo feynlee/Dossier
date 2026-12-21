@@ -51,18 +51,15 @@ struct SafariSharingTests {
         #expect(SafariSharing.lastSeen == start + 61 && SafariSharing.hasAllSites == true)
     }
 
-    /// The Safari page script copies the app's scan and fill code. Every line of the app's code must still be
+    /// The Safari page script copies the app's scan, fill and undo code. Every line of the app's code must still be
     /// in it, so the two never drift apart.
-    @Test func safariPageScriptHasTheAppsScanAndFillCode() throws {
+    @Test func safariPageScriptHasTheAppsCode() throws {
         let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "DossierSafari/content.js")
-        let script = try String(contentsOf: url, encoding: .utf8)
-        // The helpers end in "};" with no newline, so the next line joins them. Split there too.
-        let lines = (WebFillScript.scan + "\n" + WebFillScript.fill)
-            .replacingOccurrences(of: "};", with: "};\n")
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && $0 != "return fields;" && $0 != "return results;" }
-        let missing = lines.filter { !script.contains($0) }
-        #expect(missing.isEmpty, "Copy WebFillScript changes into DossierSafari/content.js: \(missing.prefix(3))")
+        func lines(_ script: String) -> [String] { script.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+        let script = Set(lines(try String(contentsOf: url, encoding: .utf8)))
+        for code in [WebFillScript.scan, WebFillScript.fill, WebFillScript.undo] {
+            let missing = lines(code).filter { !script.contains($0) }
+            #expect(missing.isEmpty, "Copy WebFillScript changes into DossierSafari/content.js: \(missing.prefix(3))")
+        }
     }
 }

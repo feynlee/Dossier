@@ -100,10 +100,12 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
     /// An entry as the web half shows it: label and source, and the masked form of a number. Never the value.
     private static func describe(_ entry: FormEntry) -> [String: Any] {
+        // "Spouse · JON LINDQVIST" says a value too. Before Face ID it's "Spouse", and "Child 2" when there are more.
+        let isRelative = entry.slot.hasPrefix("family."), number = entry.row.map { " \($0 + 1)" } ?? ""
         var item: [String: Any] = [
             "entry": entry.id,
             "label": entry.label,
-            "group": entry.group,
+            "group": isRelative ? entry.group.components(separatedBy: " · ")[0] + number : entry.group,
             "sensitive": entry.isSensitive,
         ]
         if let masked = entry.masked { item["masked"] = masked }

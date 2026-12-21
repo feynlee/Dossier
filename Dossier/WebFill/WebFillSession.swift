@@ -69,11 +69,17 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         return result.compactMap(FieldDescriptor.init(webField:))
     }
 
-    /// Writes values into fields: field token → ways to write the value. Returns which were filled.
-    func fill(_ values: [String: [String]]) async -> [String: Bool] {
+    /// Writes values into fields: field token → ways to write the value. Returns which were filled. `more` adds to
+    /// the last fill, so `undo` takes back both.
+    func fill(_ values: [String: [String]], more: Bool = false) async -> [String: Bool] {
         let items = values.map { ["token": $0.key, "candidates": $0.value] }
-        let result = try? await webView.callAsyncJavaScript(WebFillScript.fill, arguments: ["items": items], contentWorld: world)
+        let result = try? await webView.callAsyncJavaScript(WebFillScript.fill, arguments: ["items": items, "more": more], contentWorld: world)
         return (result as? [String: Bool]) ?? [:]
+    }
+
+    /// Puts back what the fields held before the last fill. Returns how many it put back.
+    func undo() async -> Int {
+        (try? await webView.callAsyncJavaScript(WebFillScript.undo, contentWorld: world) as? Int) ?? 0
     }
 
     /// Attaches a file from the vault to an upload field.

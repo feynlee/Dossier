@@ -1,175 +1,363 @@
 import Foundation
 
 /// The scripts Dossier runs on a web page, in their own content world, so the site's scripts can neither
-/// see nor change them. They read the page's fields and write values into them; nothing else.
+/// see nor change them. They read the page's fields and write values into them; nothing else. Safari's
+/// extension runs the same code (`DossierSafari/content.js`), and a test keeps the two alike.
 nonisolated enum WebFillScript {
     /// Shared helpers, defined before each script runs.
     private static let helpers = #"""
-        const textOf = (el) => ((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim();
-        const norm = (s) => (s || '').toString().toLowerCase().replace(/[^a-z0-9]/g, '');
-        const frames = () => {
-            const docs = [document];
-            document.querySelectorAll('iframe, frame').forEach((f) => { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} });
+        // Boxes you write or choose in, and every other kind of field with them.
+        const BOXES = 'input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image], [type=checkbox], [type=radio]), select, textarea';
+        const FIELDS = 'input:not([type=hidden]), select, textarea';
+        // What an element says on the screen, without the choices of the lists in it.
+        const textOf = (el) => {
+            if (!el) return '';
+            const inner = 'select, textarea, datalist, script, style, noscript';
+            const text = el.nodeType === 3 ? el.nodeValue
+                : el.nodeType !== 1 || el.matches(inner) ? ''
+                : el.querySelector(inner) ? Array.from(el.childNodes).map(textOf).join(' ') : el.innerText || el.textContent;
+            return (text || '').replace(/\s+/g, ' ').trim();
+        };
+        const norm = (s) => (s || '').toString().normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        // This document, and the frames in it from the same site.
+        const frames = (doc = document) => {
+            const docs = [doc];
+            doc.querySelectorAll('iframe, frame').forEach((f) => { try { if (f.contentDocument) docs.push(...frames(f.contentDocument)); } catch (e) {} });
             return docs;
         };
+        // The fields read so far. They're kept here and not marked on the page, so the site sees nothing, and a row
+        // it copies for "Add another" counts as new.
+        const known = window.__dossierFields = window.__dossierFields || { tokens: new WeakMap(), fields: new Map(), count: 0 };
+        const keep = (token, els) => {
+            const { id, name, type } = els[0];
+            known.fields.set(token, { id, name, type, els: els.map((el) => new WeakRef(el)) });
+            els.forEach((el) => { if (!known.tokens.has(el)) known.tokens.set(el, token); });
+            return els;
+        };
+        // A field's element, or all the choices of a radio group. Some sites draw a field again while you fill the
+        // form: then it's the one with the same id or name.
         const find = (token) => {
+            const field = known.fields.get(token);
+            if (!field) return [];
+            const here = field.els.map((ref) => ref.deref()).filter((el) => el && el.isConnected);
+            if (here.length || !(field.id || field.name)) return here;
             for (const doc of frames()) {
-                const found = doc.querySelectorAll('[data-dossier-id="' + token + '"]');
-                if (found.length) return Array.from(found);
+                const again = Array.from(field.type !== 'radio' && field.id ? doc.querySelectorAll('#' + CSS.escape(field.id)) : doc.getElementsByName(field.name)).filter((el) => el.type === field.type);
+                if (again.length && (again.length === 1 || field.type === 'radio')) return keep(token, again);
             }
             return [];
         };
+        // Writes the way typing does, so sites built with React, Angular or Vue notice. The field isn't focused: that
+        // would open the site's calendars and lists.
+        const tell = (el, ...names) => names.forEach((name) => el.dispatchEvent(/blur|focus/.test(name) ? new FocusEvent(name, { bubbles: name !== 'blur' }) : new Event(name, { bubbles: true })));
+        const write = (el, value) => {
+            const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+            tell(el, 'input', 'change', 'blur', 'focusout');
+        };
+        const choose = (el, index) => { el.selectedIndex = index; tell(el, 'input', 'change', 'blur', 'focusout'); };
+        // What a field holds: its text, or the number of the choice in a list or radio group (-1 for none).
+        const held = (els) => els[0].type === 'radio' ? els.findIndex((r) => r.checked) : els[0].tagName === 'SELECT' ? els[0].selectedIndex : els[0].value;
+
         """#
 
-    /// Reads every visible field: what it's called, which section it's in, and its choices. Each field
-    /// gets a `data-dossier-id` so it can be filled later.
+    /// Reads every visible field: what it's called, the titles above it (nearest first), and its choices. Each
+    /// gets a token to fill it by, which stays the same while the page is open.
     static let scan = helpers + #"""
-        let counter = window.__dossierCounter || 0;
-        const labelFor = (el) => {
-            let t = '';
-            if (el.labels && el.labels.length) t = Array.from(el.labels).map(textOf).join(' ');
-            const by = el.getAttribute('aria-labelledby');
-            if (!t && by) t = by.split(/\s+/).map((id) => textOf(el.ownerDocument.getElementById(id))).join(' ');
-            if (!t) t = el.getAttribute('aria-label') || el.getAttribute('title') || '';
-            if (!t) {
-                const cell = el.closest('td');
-                if (cell && cell.previousElementSibling) t = textOf(cell.previousElementSibling);
-            }
-            let sibling = el.previousElementSibling;
-            while (!t && sibling) { if (!sibling.matches('input,select,textarea')) t = textOf(sibling); sibling = sibling.previousElementSibling; }
-            if (!t && el.parentElement) t = textOf(el.parentElement).slice(0, 120);
-            return t.slice(0, 200);
-        };
-        const sectionFor = (el) => {
-            const parts = [];
-            const fieldset = el.closest('fieldset');
-            if (fieldset) { const legend = fieldset.querySelector('legend'); if (legend) parts.push(textOf(legend)); }
-            let node = el, depth = 0;
-            while (node && depth < 10 && parts.length < 2) {
-                let sibling = node.previousElementSibling, heading = '';
-                while (sibling && !heading) {
-                    if (/^H[1-5]$/.test(sibling.tagName) || sibling.matches('legend,[role=heading]')) heading = textOf(sibling);
-                    else if (sibling.querySelector) { const h = sibling.querySelector('h1,h2,h3,h4,h5,[role=heading]'); if (h) heading = textOf(h); }
-                    sibling = sibling.previousElementSibling;
-                }
-                if (heading && !parts.includes(heading)) parts.push(heading);
-                if (heading) break;
-                node = node.parentElement; depth += 1;
-            }
-            return parts.join(' — ').slice(0, 200);
+        const says = (text) => /[\p{L}\p{N}]/u.test(text || '');
+        const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+        // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
+        const folded = new Map();
+        const isFolded = (box) => {
+            if (!box || box === box.ownerDocument.body) return false;
+            if (!folded.has(box)) folded.set(box, ((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
+            return folded.get(box);
         };
         const visible = (el) => {
-            const r = el.getBoundingClientRect(), s = el.ownerDocument.defaultView.getComputedStyle(el);
-            return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+            const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
+            if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
+            // A list the site draws itself often has the real one on top, see-through.
+            return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
         };
-        const fields = [], groups = {};
-        for (const doc of frames()) {
-            doc.querySelectorAll('input, select, textarea').forEach((el) => {
-                const type = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text').toLowerCase();
-                if (['hidden', 'submit', 'button', 'reset', 'image', 'password', 'checkbox', 'search', 'color', 'range'].includes(type)) return;
-                if (el.disabled || el.readOnly) return;
-                if (type === 'radio') {
-                    const key = (el.form ? el.form.id || 'f' : 'd') + ':' + (el.name || el.id);
-                    let group = groups[key];
-                    if (!group) {
-                        if (!el.dataset.dossierId) el.dataset.dossierId = 'r' + (++counter);
-                        // The question: the group's own text ("Sex"), its legend, or what's before it.
-                        const parent = el.parentElement;
-                        const own = parent ? Array.from(parent.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
-                        const group_ = el.closest('[role=radiogroup]');
-                        const fieldset = el.closest('fieldset');
-                        const legend = fieldset && fieldset.querySelectorAll('input[type=radio]').length <= 8 ? fieldset.querySelector('legend') : null;
-                        const container = group_ || parent;
-                        group = groups[key] = {
-                            token: el.dataset.dossierId, type: 'radio', name: el.name || '', idAttr: el.id || '', autocomplete: '',
-                            label: (group_ && group_.getAttribute('aria-label')) || own || (legend ? textOf(legend) : '') || labelFor(parent || el),
-                            section: sectionFor(container || el), placeholder: '', maxLength: 0, options: [], value: '',
-                        };
-                        fields.push(group);
+        // Radio buttons and uploads are often drawn by their label.
+        const drawn = (el) => visible(el) || Array.from(el.labels || []).some(visible) || (el.parentElement && visible(el.parentElement));
+
+        // One of several boxes for one value: 503 555 0134, or a day, a month and a year.
+        const isPiece = (el) => el.tagName === 'SELECT' ? Array.from(el.options).some((o) => /^(\d{1,4}|dec\w*)$/i.test(o.text.trim()))
+            : el.maxLength > 0 && el.maxLength < 5 && /^[dmy0-9\s]{0,4}$/i.test(el.placeholder);
+        const holds = (box) => box.querySelectorAll(BOXES).length;
+        // Fields with a question of their own. A checkbox beside a box belongs to that: "I have none".
+        const ASKED = BOXES + ', input[type=radio]';
+        const named = (el, by = el.getAttribute('aria-labelledby') || '') => by.split(/\s+/).map((id) => id && textOf(el.ownerDocument.getElementById(id))).filter(Boolean).join(' ');
+        const nameOf = (el) => [named(el), el.getAttribute('aria-label')].find(says) || '';
+        // The words just before a field: beside it, or before a box around it that holds only this field and the
+        // other pieces of its value. The words before another field are that field's.
+        const wordsBefore = (el) => {
+            const piece = el.matches(BOXES) && isPiece(el);
+            for (let node = el, depth = 0; depth < 5 && node.parentElement && !/^(FORM|BODY)$/.test(node.tagName); node = node.parentElement, depth += 1) {
+                if (node !== el && holds(node) > (piece ? 3 : 1)) return '';
+                const found = [];
+                let line = '', passed = false;
+                const add = (text, isLabel) => { if (says(text) && text.length < 160) found.push({ text, isLabel }); };
+                for (let before = node.previousSibling; before; before = before.previousSibling) {
+                    const isElement = before.nodeType === 1;
+                    if (isElement && before.matches('button, [role=button]')) continue;
+                    if (isElement && (before.matches(FIELDS) || before.querySelector(FIELDS))) {
+                        passed = passed || before.matches(ASKED) || before.querySelector(ASKED) !== null;
+                        if (says(line) || found.length || (passed && !piece)) break;
+                        line = '';
+                    } else if (!isElement || (before.tagName !== 'BR' && styleOf(before).display.startsWith('inline'))) {
+                        // "<b>First</b> name:" is one label.
+                        line = textOf(before) + ' ' + line;
+                    } else {
+                        add(line.trim(), false);
+                        line = '';
+                        if (before.checkVisibility()) add(textOf(before), before.tagName === 'LABEL' || /label|question/i.test(before.className));
                     }
-                    el.dataset.dossierId = group.token;
-                    const optionLabel = (el.labels && el.labels.length) ? textOf(el.labels[0]) : el.value;
-                    group.options.push(optionLabel);
-                    if (el.checked) group.value = optionLabel;
-                    return;
                 }
-                if (!visible(el)) return;
-                if (!el.dataset.dossierId) el.dataset.dossierId = 'd' + (++counter);
-                fields.push({
-                    token: el.dataset.dossierId, type, name: el.name || '', idAttr: el.id || '',
-                    autocomplete: el.getAttribute('autocomplete') || '', label: labelFor(el), section: sectionFor(el),
-                    placeholder: el.placeholder || '', maxLength: el.maxLength > 0 ? el.maxLength : 0,
-                    accept: type === 'file' ? (el.accept || '') : '',
-                    options: type === 'select' ? Array.from(el.options).map((o) => o.text.trim()).slice(0, 300) : [],
-                    value: type === 'select' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : '') : type === 'file' ? (el.files.length ? el.files[0].name : '') : (el.value || ''),
-                });
+                add(line.trim(), false);
+                const best = found.find((f) => f.isLabel) || found[0];
+                if (best) return best.text;
+                if (passed && !piece) return '';
+            }
+            return '';
+        };
+        // In a table: the top cell of the field's column.
+        const columnTitle = (el) => {
+            const cell = el.closest('td'), row = cell && cell.parentElement, head = cell && cell.closest('table').tHead;
+            for (let above = row && row.previousElementSibling; above; above = above.previousElementSibling) {
+                if (!holds(above)) return textOf(above.children[cell.cellIndex]);
+            }
+            return head && head.rows.length && !head.contains(cell) ? textOf(head.rows[head.rows.length - 1].cells[cell.cellIndex]) : '';
+        };
+        const wordsAround = (el) => {
+            for (let box = el.parentElement, depth = 0; box && depth < 3 && holds(box) < 2; box = box.parentElement, depth += 1) {
+                if (says(textOf(box))) return textOf(box).slice(0, 120);
+            }
+            return '';
+        };
+        const labelFor = (el) => {
+            // Form builders tie the question for several boxes to the first one too, beside that box's own label:
+            // "Full name" and "First name". It's a title then.
+            const labels = Array.from(el.labels || []).filter((label) => says(textOf(label))).map((label) => {
+                let box = el, steps = 0;
+                while (!box.contains(label)) { box = box.parentElement; steps += 1; }
+                return { label, steps, isShared: holds(box) > 1 };
+            });
+            const nearest = Math.min(...labels.map((l) => l.steps));
+            const own = labels.filter((l) => l.steps === nearest || !l.isShared).map((l) => textOf(l.label)).join(' ');
+            return ([own, nameOf(el)].find(says) || wordsBefore(el) || [columnTitle(el), el.title].find(says) || wordsAround(el)).slice(0, 200);
+        };
+
+        // The titles above a field, nearest first: "Name — Spouse — Rental application".
+        const TITLES = 'h1, h2, h3, h4, h5, h6, legend, caption, summary, [role=heading]';
+        const TITLED = '[class*=title i], [class*=heading i], [class*=header i], b, strong';
+        const titlesIn = (el) => {
+            // A box with fields has its title for those.
+            if (el.matches(FIELDS + ', nav, aside') || holds(el)) return [];
+            return [el, ...el.querySelectorAll(TITLES + ',' + TITLED)].map((title) => {
+                const isTitle = title.matches(TITLES), above = title.parentElement;
+                // A legend is only about its own box: radio buttons, or a table.
+                if (title !== el && title.matches('legend, caption, summary')) return null;
+                if ((!isTitle && (!title.matches(TITLED) || title.closest('label'))) || (above && above.closest(TITLES)) || !title.checkVisibility()) return null;
+                // The top of the whole site, not of a part of it.
+                const top = title.closest('header, nav, aside, [role=banner]');
+                if (top && !top.closest('main, article, section, form')) return null;
+                const text = textOf(title);
+                if (!says(text) || text.length > (isTitle ? 160 : 80)) return null;
+                // A few words in bold are a title only when they're all there is.
+                if (/^(B|STRONG)$/.test(title.tagName) && title !== el && textOf(above) !== text) return null;
+                return { text, level: Number(title.getAttribute('aria-level')) || (/^H\d$/.test(title.tagName) ? Number(title.tagName[1]) : isTitle ? 1 : 7) };
+            }).filter(Boolean);
+        };
+        // Words alone, just before several boxes, are their title too, however they're marked up: "Name" before "First"
+        // and "Last".
+        const leadOf = (el) => {
+            if (el.matches('button, a, nav, ol, ul, tr, script, style, template') || el.textContent.length > 200 || !el.checkVisibility()) return null;
+            // Three words apart are the steps of a form: "Personal", "Employment", "Review".
+            if (Array.from(el.querySelectorAll('*')).filter((part) => !part.children.length && says(part.textContent)).length > 2) return null;
+            const text = textOf(el);
+            return says(text) && text.split(' ').length < 7 && !/[.!?]$/.test(text) ? { text } : null;
+        };
+        const titles = new Map();
+        const titlesBefore = (node) => {
+            if (!titles.has(node)) {
+                let stack = [], lead = null;
+                for (const child of node.parentElement.children) {
+                    const isBox = child.matches(BOXES), count = isBox ? 1 : holds(child);
+                    titles.set(child, lead && (isBox ? !(child.labels || []).length : count > 1) ? stack.concat(lead) : stack);
+                    const found = titlesIn(child);
+                    for (const title of found) stack = stack.filter((t) => t.level < title.level).concat(title);
+                    if (found.length || (count && !isBox) || child.querySelector('input[type=radio]')) lead = null;
+                    else if (!count && !child.matches(FIELDS) && !child.querySelector(FIELDS)) lead = leadOf(child) || (child.matches('label') ? null : lead);
+                }
+            }
+            return titles.get(node);
+        };
+        const sectionFor = (el, label) => {
+            const parts = [];
+            const add = (text) => { if (says(text) && !parts.includes(text) && !norm(label).startsWith(norm(text))) parts.push(text); };
+            for (let node = el; node.parentElement && parts.length < 5; node = node.parentElement) {
+                titlesBefore(node).slice().reverse().forEach((title) => add(title.text));
+                if (node.parentElement.matches('section, [role=group], [role=radiogroup], [role=region]')) add(nameOf(node.parentElement));
+            }
+            return parts.slice(0, 5).join(' — ').slice(0, 400);
+        };
+
+        // How the site wants a date, when it says so beside the field: "DD-MMM-YYYY".
+        const formatFor = (el) => {
+            const after = el.nextElementSibling, piece = '(d{1,2}|m{1,4}|y{4}|yy)', gap = '\\s?[\\/.\\-\\s]\\s?';
+            const beside = after && !after.matches('label') && !after.matches(FIELDS) && !after.querySelector(FIELDS) ? textOf(after).slice(0, 80) : '';
+            const near = [named(el, el.getAttribute('aria-describedby') || ''), el.title, el.dataset.dateFormat, el.dataset.format, beside].join(' ');
+            const found = near.match(new RegExp('\\b' + piece + gap + piece + '(' + gap + piece + ')?\\b', 'i'));
+            return found && /y/i.test(found[0]) ? found[0] : '';
+        };
+
+        const read = [];
+        for (const doc of frames()) {
+            const groups = new Map();
+            doc.querySelectorAll(FIELDS).forEach((el) => {
+                const type = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text').toLowerCase();
+                if (['submit', 'button', 'reset', 'image', 'password', 'checkbox', 'search', 'color', 'range'].includes(type) || el.disabled || el.readOnly) return;
+                if (type === 'radio' && el.name) {
+                    const form = el.form || doc, group = groups.get(form) || {};
+                    groups.set(form, group);
+                    if (group[el.name]) { group[el.name].push(el); return; }
+                    group[el.name] = [el];
+                    read.push({ type, els: group[el.name] });
+                } else if (type === 'file' || type === 'radio' ? drawn(el) : visible(el)) {
+                    read.push({ type, els: [el] });
+                }
             });
         }
-        window.__dossierCounter = counter;
+        const fields = read.filter(({ type, els }) => type !== 'radio' || els.some(drawn)).map(({ type, els }) => {
+            const el = els[0], token = known.tokens.get(els.find((e) => known.tokens.has(e))) || (type === 'radio' ? 'r' : 'd') + (known.count += 1);
+            keep(token, els);
+            const field = {
+                token, type, name: el.name || '', idAttr: el.id || '', autocomplete: el.getAttribute('autocomplete') || '',
+                placeholder: el.placeholder || (/^(text|tel)$/.test(type) ? formatFor(el) : ''), maxLength: el.maxLength > 0 ? el.maxLength : 0,
+                accept: type === 'file' ? el.accept || '' : '', options: [],
+            };
+            if (type === 'radio') {
+                // The question: the name of the group, its own words ("Sex"), or the words before it.
+                let box = el.parentElement;
+                while (box.parentElement && !els.every((r) => box.contains(r))) box = box.parentElement;
+                const group = el.closest('[role=radiogroup]'), set = el.closest('fieldset');
+                const own = box.tagName === 'LABEL' ? '' : Array.from(box.childNodes).filter((n) => n.nodeType === 3).map(textOf).join(' ');
+                const legend = set && !holds(set) && set.querySelectorAll('input[type=radio]').length === els.length ? textOf(set.querySelector('legend')) : '';
+                field.label = ([group ? nameOf(group) : '', own, legend].find(says) || wordsBefore(box)).trim().slice(0, 200);
+                field.section = sectionFor(box, field.label);
+                field.options = els.map((r) => [r.labels.length ? textOf(r.labels[0]) : '', nameOf(r), textOf(r.nextSibling)].find(says) || r.value);
+                field.value = field.options[held(els)] || '';
+            } else {
+                field.label = labelFor(el);
+                field.section = sectionFor(el, field.label);
+                if (type === 'select') field.options = Array.from(el.options).map((o) => o.text.trim()).slice(0, 300);
+                field.value = type === 'select' ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : '') : type === 'file' ? (el.files.length ? el.files[0].name : '') : el.value || '';
+            }
+            return field;
+        });
         return fields;
         """#
 
-    /// Writes values. `items` is `[{token, candidates}]`: a dropdown or radio group takes the first
-    /// candidate that matches one of its choices; a text field takes the first candidate. Values are set
-    /// the way typing does, so sites built with React, Angular or Vue notice them.
+    /// Writes values. `items` is `[{token, candidates}]`: a dropdown or radio group takes the choice that says
+    /// one of the candidates, a text field the first candidate. Values are set the way typing does, so sites
+    /// built with React, Angular or Vue notice them. `more` adds to the last fill, so one undo takes back both.
+    /// Returns which fields kept their value.
     static let fill = helpers + #"""
-        const setValue = (el, value) => {
-            const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-            el.focus();
-            setter.call(el, value);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-            el.blur();
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+        const undo = window.__dossierUndo = more ? window.__dossierUndo || [] : [];
+        const glow = (el) => {
+            const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
+            const light = { outline: '2px solid #6660E0', outlineOffset: '1px', boxShadow: '0 0 0 5px rgba(102, 96, 224, .22)' };
+            seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
         };
-        const flash = (el) => {
-            const before = el.style.outline;
-            el.style.outline = '2px solid #4B45C6';
-            setTimeout(() => { el.style.outline = before; }, 1600);
+        // The choice that says one of the values: the same words, else the shortest that starts with them, has them
+        // as the site's own code, or holds them as whole words. `FormMatcher.shown` chooses the same way.
+        const words = (s) => ' ' + (s || '').toString().normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+        const match = (texts, codes, candidates) => {
+            const wanted = candidates.map(words).filter((w) => w.trim()), long = wanted.filter((w) => w.length > 5 || /^ \d+ $/.test(w));
+            const said = texts.map(words), tight = (w) => w.replace(/ /g, '');
+            const same = (list) => { const all = list.map(tight); return wanted.map((w) => all.indexOf(tight(w))).find((i) => i >= 0); };
+            const part = (test) => long.map((w) => said.reduce((best, t, i) => test(t, w) && (best < 0 || t.length < said[best].length) ? i : best, -1)).find((i) => i >= 0);
+            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w)) ?? -1;
         };
-        const results = {};
-        for (const item of items) {
-            const els = find(item.token);
-            if (!els.length) { results[item.token] = false; continue; }
-            const el = els[0];
-            if (el.tagName === 'SELECT') {
-                const options = Array.from(el.options);
-                let index = -1;
-                for (const c of item.candidates) {
-                    const n = norm(c);
-                    index = options.findIndex((o) => norm(o.text) === n || norm(o.value) === n);
-                    if (index >= 0) break;
-                }
-                if (index < 0) {
-                    for (const c of item.candidates) {
-                        const n = norm(c);
-                        if (n.length < 3) continue;
-                        index = options.findIndex((o) => { const t = norm(o.text); return t.length >= 3 && (t.startsWith(n) || n.startsWith(t)); });
-                        if (index >= 0) break;
-                    }
-                }
-                if (index >= 0) {
-                    el.selectedIndex = index;
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
-                    flash(el);
-                }
-                results[item.token] = index >= 0;
-            } else if (el.type === 'radio') {
-                let done = false;
-                for (const c of item.candidates) {
-                    const n = norm(c);
-                    const match = els.find((r) => norm(r.value) === n || (r.labels && r.labels.length && norm(textOf(r.labels[0])) === n));
-                    if (match) { match.click(); flash(match.parentElement || match); done = true; break; }
-                }
-                results[item.token] = done;
+        // Writes one field, and remembers what it held.
+        const put = ({ token, candidates }) => {
+            const els = find(token), el = els[0], before = el && held(els);
+            if (!el || el.disabled || !candidates.length) return false;
+            let shown = el;
+            if (el.type === 'radio' || el.tagName === 'SELECT') {
+                const choices = el.type === 'radio' ? els : Array.from(el.options);
+                const label = (c) => c.disabled ? '' : el.type !== 'radio' ? c.text : (c.labels.length ? textOf(c.labels[0]) : '') || c.getAttribute('aria-label') || textOf(c.nextSibling);
+                const index = match(choices.map(label), choices.map((c) => c.disabled ? '' : c.value), candidates);
+                if (index < 0) return false;
+                if (el.type === 'radio') shown = els[index];
+                if (index !== before) { if (el.type === 'radio') shown.click(); else choose(el, index); }
             } else {
-                setValue(el, item.candidates[0] || '');
-                flash(el);
-                results[item.token] = true;
+                write(el, candidates[0]);
+            }
+            if (!undo.some((u) => u.token === token)) undo.push({ token, before });
+            glow(shown);
+            return true;
+        };
+        const isKept = (job) => {
+            const els = find(job.token);
+            return Boolean(job.done && els.length) && (els[0].tagName === 'SELECT' ? held(els) === job.held : ![-1, ''].includes(held(els)));
+        };
+        const place = (job) => { job.done = put(job); if (job.done && find(job.token).length) job.held = held(find(job.token)); };
+
+        // From the top of the page. A country goes first, because sites load the states for it. A choice that makes
+        // the site load the page again goes last, so it takes the other values along. One that submits the form is
+        // yours to make.
+        const order = new Map();
+        frames().forEach((doc) => doc.querySelectorAll(FIELDS).forEach((el) => order.set(el, order.size)));
+        const jobs = items.map(({ token, candidates }) => {
+            const el = find(token)[0], change = (el && el.getAttribute('onchange')) || '';
+            const isList = Boolean(el) && (el.tagName === 'SELECT' || el.type === 'radio'), isCountry = isList && /country|nation/i.test([el.name, el.id, el.autocomplete].join(' '));
+            const reloads = /__doPostBack/.test(change);
+            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
+        }).sort((a, b) => a.rank - b.rank);
+        const gap = still ? 0 : Math.min(35, 1600 / jobs.length);
+        for (const job of jobs) {
+            if (gap && !job.reloads && job !== jobs[0]) await pause(gap);
+            place(job);
+        }
+        // Sites answer a moment later: they load the states, draw fields again, or empty a box they don't accept.
+        await pause(60);
+        for (let waited = 0; waited < 1500 && jobs.some((job) => job.done && job.isList); waited += 150) {
+            const isOpen = (job) => !isKept(job) && (job.isList || !job.again);
+            if (waited > 300 && !jobs.some(isOpen)) break;
+            await pause(150);
+            for (const job of jobs.filter(isOpen)) {
+                job.again = true;
+                place(job);
+                if (job.isList && job.done) waited = 0;
             }
         }
+        const results = {};
+        jobs.forEach((job) => { results[job.token] = isKept(job); });
+        undo.forEach((u) => { const els = find(u.token); u.after = els.length ? held(els) : null; });
         return results;
+        """#
+
+    /// Puts back what the fields held before the last fill, except where you changed something since. Returns how
+    /// many it put back.
+    static let undo = helpers + #"""
+        let count = 0;
+        for (const { token, before, after } of (window.__dossierUndo || []).reverse()) {
+            const els = find(token), el = els[0], now = el && held(els);
+            // What you changed since stays as you left it.
+            if (!el || (typeof after === 'string' ? norm(now) !== norm(after) : now !== after)) continue;
+            if (el.type === 'radio' && before >= 0) els[before].click();
+            else if (el.type === 'radio') els.filter((r) => r.checked).forEach((r) => { r.checked = false; tell(r, 'input', 'change'); });
+            else if (el.tagName === 'SELECT') choose(el, before);
+            else write(el, before);
+            count += 1;
+        }
+        window.__dossierUndo = [];
+        return count;
         """#
 
     /// Runs on every page from the start: remembers the upload field you tapped last, so Dossier's file
