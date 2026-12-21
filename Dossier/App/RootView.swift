@@ -29,6 +29,7 @@ struct RootView: View {
             if !hasOnboarded, !documents.isEmpty || FolderAccess.hasLegacyFolders { hasOnboarded = true }
             if !isSetUp { lock.release() }
             updateCover()
+            updateMemory()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -37,12 +38,20 @@ struct RootView: View {
             default: break
             }
             updateCover()
+            updateMemory()
         }
         .onChange(of: lock.isLocked) { updateCover() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             // The iPhone is locking.
+            VaultKeys.shared.forgetCachedKeys()
             if isSetUp { lock.deviceDidLock() }
         }
+    }
+
+    /// The standard key stays in memory while Dossier is on screen.
+    private func updateMemory() {
+        if scenePhase == .active { VaultKeys.shared.keepCachedKeys() }
+        if scenePhase == .background { VaultKeys.shared.forgetCachedKeys() }
     }
 
     /// The lock screen, or in the app switcher a plain cover, in a window above everything including sheets.

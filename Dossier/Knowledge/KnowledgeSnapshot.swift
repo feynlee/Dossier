@@ -14,7 +14,9 @@ enum KnowledgeSnapshot {
     static func knowledge(in context: ModelContext, today: SimpleDate = .today) throws -> Knowledge {
         let sources = try context.fetch(FetchDescriptor<SourceDocument>())
         let overrides = try context.fetch(FetchDescriptor<ProfileOverride>())
-        return KnowledgeBuilder.build(documents(sources, overrides: overrides), today: today)
+        // Siri asks while Dossier isn't on screen, so the vault key stays in memory only for this read.
+        let documents = VaultKeys.shared.keepingStandardKey { documents(sources, overrides: overrides) }
+        return KnowledgeBuilder.build(documents, today: today)
     }
 
     static func document(_ source: SourceDocument) -> KnowledgeDocument {
