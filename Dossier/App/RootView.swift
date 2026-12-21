@@ -99,6 +99,7 @@ struct MainTabView: View {
                 SettingsView()
             }
         }
+        .fillSetupHost()
         // Each time the app opens, read files that finished downloading from iCloud or changed since.
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { importer.start(context: modelContext, preferPrivateCloud: usePrivateCloud) }
