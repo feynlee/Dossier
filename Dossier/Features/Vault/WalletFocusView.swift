@@ -9,12 +9,14 @@ import SwiftUI
 struct WalletFocusView: View {
     /// The card forward; nil while the cards are in the deck. The view stays in place either way, so its parts
     /// fade and slide as they come and go.
-    let focused: SourceDocument?
+    let focused: VaultCard?
+    /// The focused card's document, for its fields.
+    let document: SourceDocument?
     let namespace: Namespace.ID
     /// Puts the cards back in the deck; then runs the action, if any.
     let onClose: (_ then: (() -> Void)?) -> Void
     /// Opens the document's page, after the cards are back.
-    let onOpen: (SourceDocument) -> Void
+    let onOpen: (VaultCard) -> Void
 
     /// The field just copied: it reads "Copied" for a moment.
     @State private var copied: PersistentIdentifier?
@@ -36,10 +38,10 @@ struct WalletFocusView: View {
             }
         }
         .allowsHitTesting(focused != nil)
-        .onChange(of: focused) { copied = nil }
+        .onChange(of: focused?.id) { copied = nil }
     }
 
-    @ViewBuilder private func content(_ focused: SourceDocument, size: CGSize) -> some View {
+    @ViewBuilder private func content(_ focused: VaultCard, size: CGSize) -> some View {
         let width = size.width - 32
         let cardTop = Self.barHeight + 8
         Color(.systemGroupedBackground)
@@ -62,9 +64,9 @@ struct WalletFocusView: View {
 
         // The card, placed with `position` (a layout change), so matchedGeometryEffect sees where it is.
         // Only this card shows: the others stay in the deck, faded, until you put it back.
-        WalletCard(document: focused, isFront: true)
+        WalletCard(card: focused, isFront: true)
             .frame(width: width, height: WalletStack.cardHeight)
-            .matchedGeometryEffect(id: focused.contentHash, in: namespace)
+            .matchedGeometryEffect(id: focused.hash, in: namespace)
             .transition(.identity)
             .position(x: size.width / 2, y: cardTop + WalletStack.cardHeight / 2)
             .offset(y: pull)
@@ -96,9 +98,9 @@ struct WalletFocusView: View {
 
     // MARK: Parts
 
-    private func topBar(_ focused: SourceDocument) -> some View {
+    private func topBar(_ focused: VaultCard) -> some View {
         HStack {
-            Text(focused.kind == .other ? focused.title : focused.kind.displayName)
+            Text(focused.type)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -109,11 +111,11 @@ struct WalletFocusView: View {
         .padding(.horizontal, 16)
     }
 
-    private func details(_ focused: SourceDocument) -> some View {
+    private func details(_ focused: VaultCard) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(spacing: 0) {
-                    let fields = Self.fields(of: focused)
+                    let fields = document.map { Self.fields(of: $0) } ?? []
                     if fields.isEmpty {
                         Text("No fields read from this document yet.")
                             .foregroundStyle(.secondary)
@@ -131,8 +133,7 @@ struct WalletFocusView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                 Button {
-                    let document = focused
-                    onClose { onOpen(document) }
+                    onClose { onOpen(focused) }
                 } label: {
                     Label("Open Document", systemImage: "doc.text")
                         .font(.body.weight(.semibold))
@@ -143,8 +144,7 @@ struct WalletFocusView: View {
                 .tint(Color.dsTint)
                 .accessibilityIdentifier("open document")
                 Button(role: .destructive) {
-                    let document = focused
-                    onClose { KeyDocuments.update { $0.remove(document.contentHash, kind: document.kind) } }
+                    onClose { KeyDocuments.update { $0.remove(focused.hash, kind: focused.kind) } }
                 } label: {
                     Label("Remove from Key Documents", systemImage: "rectangle.stack.badge.minus")
                         .frame(maxWidth: .infinity, minHeight: 44)

@@ -164,14 +164,6 @@ extension DocumentLifecycle.Entry {
     nonisolated var status: DocumentLifecycle.Status { isExpired ? .expired(on: expiredOn) : .current }
 }
 
-extension Array where Element == SourceDocument {
-    /// Each document's status by content hash. Documents not read yet, or not placed in the library, are
-    /// current unless expired.
-    func lifecycle(today: Date = .now) -> [String: DocumentLifecycle.Status] {
-        DocumentLifecycle.statuses(map(\.lifecycleEntry), today: SimpleDate(utc: today))
-    }
-}
-
 extension SourceDocument {
     var lifecycleEntry: DocumentLifecycle.Entry {
         let facts = CurrentFacts(self)

@@ -346,7 +346,7 @@ struct DocumentDetailView: View {
         List {
             if document.state != .ready || document.sourceMissing {
                 Section {
-                    DocumentRow(document: document)
+                    DocumentRow(row: VaultItem(document).row())
                     if document.state == .failed {
                         Button("Try again", systemImage: "arrow.clockwise") {
                             importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)

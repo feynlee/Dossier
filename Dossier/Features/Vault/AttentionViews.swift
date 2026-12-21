@@ -4,30 +4,23 @@ import UniformTypeIdentifiers
 
 /// Documents that need you: a second file for the same document, or a source file that was removed.
 struct AttentionSection: View {
-    let documents: [SourceDocument]
+    let notices: [VaultNotice]
+    let actions: VaultActions
 
     @State private var deciding: SourceDocument?
     @State private var missing: SourceDocument?
 
-    private var decisions: [SourceDocument] { documents.filter { $0.state == .awaitingDecision } }
-    private var removed: [SourceDocument] { documents.filter { $0.sourceMissing && !$0.missingAcknowledged && $0.state != .awaitingDecision } }
-
     var body: some View {
-        if !decisions.isEmpty || !removed.isEmpty {
+        if !notices.isEmpty {
             VaultGroup("Needs your attention") {
-                ForEach(decisions) { document in
-                    Button { deciding = document } label: {
-                        TileRow(
-                            symbol: document.kind.symbol, badge: .review,
-                            title: document.decision == .duplicate ? "Two files for the same \(document.kind.displayName.lowercased())" : "Updated \(document.kind.displayName.lowercased())",
-                            subtitle: document.decision == .duplicate ? "Choose which file to keep: \(document.fileName)" : "Replace the one in your vault with \(document.fileName)?"
-                        )
-                    }
-                    .foregroundStyle(.primary)
-                }
-                ForEach(removed) { document in
-                    Button { missing = document } label: {
-                        TileRow(symbol: document.kind.symbol, badge: .review, title: "File removed: \(document.title)", subtitle: "\(document.fileName) was deleted or can’t be found. Attach a new file.")
+                ForEach(notices) { notice in
+                    Button {
+                        switch notice.need {
+                        case .decision: deciding = actions.document(notice.id)
+                        case .file: missing = actions.document(notice.id)
+                        }
+                    } label: {
+                        TileRow(symbol: notice.symbol, badge: .review, title: notice.title, subtitle: notice.subtitle)
                     }
                     .foregroundStyle(.primary)
                 }

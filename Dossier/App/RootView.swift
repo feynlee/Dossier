@@ -165,4 +165,7 @@ struct ComingSoonView: View {
 
 enum Settings {
     static let usePrivateCloudKey = "usePrivateCloudCompute"
+
+    /// For code that isn't a view. On until you turn it off.
+    static var usesPrivateCloud: Bool { UserDefaults.standard.object(forKey: usePrivateCloudKey) as? Bool ?? true }
 }
