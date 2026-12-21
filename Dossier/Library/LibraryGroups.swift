@@ -47,17 +47,23 @@ nonisolated enum LibraryGroups {
             person != nil && person != LibraryPlacement.household && placement.person == LibraryPlacement.household
         }
         let grouped = Dictionary(grouping: shown) { SectionKey(category: $0.placement.category, isShared: isShared($0.placement)) }
+        // What the sorts compare is worked out once for each folder and section, not at every comparison.
         return grouped.map { key, items in
             let folders = Dictionary(grouping: items, by: \.placement.folder)
-                .map { Folder(name: $0.key, items: ordered($0.value, status: status)) }
-                .sorted { a, b in
-                    let x = a.items.allSatisfy { status($0).isEnded }, y = b.items.allSatisfy { status($0).isEnded }
-                    if x != y { return !x }
-                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
+                .map { name, items in
+                    let folder = Folder(name: name, items: ordered(items, status: status))
+                    return (folder: folder, hasEnded: folder.items.allSatisfy { status($0).isEnded })
                 }
-            return Section(category: key.category, isShared: key.isShared, folders: folders)
+                .sorted { a, b in
+                    if a.hasEnded != b.hasEnded { return !a.hasEnded }
+                    return a.folder.name.localizedStandardCompare(b.folder.name) == .orderedAscending
+                }
+                .map(\.folder)
+            let section = Section(category: key.category, isShared: key.isShared, folders: folders)
+            return (section: section, order: (key.isShared ? 1 : 0, categories.order(of: key.category), key.category))
         }
-        .sorted { ($0.isShared ? 1 : 0, categories.order(of: $0.category), $0.category) < ($1.isShared ? 1 : 0, categories.order(of: $1.category), $1.category) }
+        .sorted { $0.order < $1.order }
+        .map(\.section)
     }
 
     /// One folder's documents: in use by name, then ended ones, most recently ended first.

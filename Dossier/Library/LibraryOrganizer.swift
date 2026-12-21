@@ -218,41 +218,24 @@ extension SourceDocument {
 
     /// The non-sensitive facts the library's names are made from.
     var libraryFacts: LibraryFacts {
-        func text(_ key: FactKey) -> String? { fact(key).flatMap { VaultReader.value(of: $0) }?.nilIfEmpty }
-        func date(_ key: FactKey) -> SimpleDate? { fact(key)?.plainDate.map { SimpleDate(utc: $0) } }
-        let from: SimpleDate?
-        let until: SimpleDate?
-        var single: SimpleDate?
-        switch kind {
-        case .lease:
-            from = date(.leaseStartDate); until = date(.leaseEndDate)
-        case .employmentAuthorization:
-            from = date(.validFrom) ?? date(.issueDate); until = date(.validUntil) ?? date(.expiryDate)
-        case .uscisNotice:
-            from = date(.validFrom); until = date(.validUntil); single = date(.noticeDate)
-        case .i94:
-            from = nil; until = date(.admitUntil)
-        case .greenCard:
-            from = date(.residentSince); until = date(.expiryDate)
-        default:
-            from = date(.issueDate); until = date(.expiryDate)
-        }
-        if from == nil, until == nil, single == nil { single = date(.noticeDate) ?? date(.issueDate) }
+        let facts = CurrentFacts(self)
+        let kind = kind
+        let period = facts.period(of: kind)
         return LibraryFacts(
             kind: kind,
             title: title,
-            givenNames: text(.givenNames),
-            surname: text(.surname),
-            category: text(.uscisCategory),
-            formType: text(.formType),
-            address: text(.address),
-            from: from,
-            until: until,
-            date: single,
+            givenNames: facts.text(.givenNames),
+            surname: facts.text(.surname),
+            category: facts.text(.uscisCategory),
+            formType: facts.text(.formType),
+            address: facts.text(.address),
+            from: period.from,
+            until: period.until,
+            date: period.single,
             side: nil,
             fileExtension: (fileName as NSString).pathExtension.lowercased(),
-            dateOfBirth: text(.dateOfBirth).flatMap(SimpleDate.init(iso:)),
-            identityKeys: fact(.alienNumber)?.fingerprint.map { ["A|" + $0.base64EncodedString()] } ?? []
+            dateOfBirth: facts.text(.dateOfBirth).flatMap(SimpleDate.init(iso:)),
+            identityKeys: facts[.alienNumber]?.fingerprint.map { ["A|" + $0.base64EncodedString()] } ?? []
         )
     }
 }
