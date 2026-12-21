@@ -29,7 +29,7 @@ struct MoveDocumentSheet: View {
         _folder = State(initialValue: current?.folder ?? "")
     }
 
-    private var categories: CategoryList { CategoryList(json: categoriesJSON) }
+    private var categories: CategoryList { .saved(categoriesJSON) }
 
     /// The folder these documents are in now: offered in any category, so a move keeps them together.
     private var ownFolder: String? { documents.first?.placement?.folder }
