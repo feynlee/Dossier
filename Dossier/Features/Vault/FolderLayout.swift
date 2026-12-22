@@ -57,7 +57,7 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
 
     var cardX: CGFloat { left + 20 }
     var cardWidth: CGFloat { width - 40 }
-    var cardHeight: CGFloat { (188 * min(text, 1.5)).rounded() }
+    var cardHeight: CGFloat { (188 * min(text, 1.6)).rounded() }
     /// How much of a card shows above the next one.
     var peek: CGFloat { (56 * text).rounded() }
     /// A card that is open: under the Back button.
@@ -77,15 +77,17 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
     /// The buttons in the top corners of an open folder: 44 points, inside its round corners.
     static let folderButtonX: CGFloat = 9
     static let folderButtonY: CGFloat = 20
-    /// The name of a folder goes down this much when it opens, to the middle of the buttons.
-    static let openNameY: CGFloat = 8
+    /// The name of a folder starts this far down on the front.
+    static let nameY: CGFloat = 23
+    /// A name this high goes down this much when the folder opens, to the middle of the buttons. Large text goes up.
+    static func openNameY(height: CGFloat) -> CGFloat { folderButtonY + 22 - nameY - height / 2 }
 
     /// Everything that isn't open lies here, at the bottom of the screen. A page leaves less room for it.
+    ///
+    /// Six of them show an edge. The others go out of the screen: the shadows of many edges add up to black.
     func tuckedY(_ order: Int, underPage: Bool) -> CGFloat {
         guard order < 6 else { return screen.height + 12 }
         return screen.height - (underPage ? 62 : 91) + 7 * CGFloat(order)
-    ///
-    /// Six of them show an edge. The others go out of the screen: the shadows of many edges add up to black.
     }
 
     func openFolderHeight(withPage: Bool) -> CGFloat {

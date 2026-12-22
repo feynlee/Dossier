@@ -27,7 +27,7 @@ struct CardInStack: View {
     var body: some View {
         // Its page draws it while it's out of the deck.
         let isAway = stage.fronts.contains(.card(card.id)), isDragged = drag.card == card.id
-        WalletCard(card: card, isFront: isLast && !isDragged)
+        WalletCard(card: card, isFront: isLast && !isDragged, peek: metrics.peek)
             .frame(width: metrics.cardWidth, height: metrics.cardHeight)
             .scaleEffect(isDragged ? 1.03 : 1)
             .shadow(color: .black.opacity(isDragged ? 0.25 : 0), radius: 16, y: 10)
