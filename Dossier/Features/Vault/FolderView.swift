@@ -374,10 +374,9 @@ private struct FolderInside: View {
                     }
                     ForEach(papers(in: grid), id: \.paper.id) { item in
                         PaperInFolder(
-                            paper: item.paper, index: item.index, frame: grid.frames[item.index], category: folder.category, aspect: aspect(item.paper),
-                            isFolderOpen: isOpen, scrolled: scroll.y, metrics: metrics, stage: stage, actions: actions
+                            paper: item.paper, index: item.index, count: folder.count, frame: grid.frames[item.index], category: folder.category,
+                            aspect: aspect(item.paper), isFolderOpen: isOpen, scrolled: scroll.y, metrics: metrics, stage: stage, actions: actions
                         )
-                        .zIndex(Double(folder.count - item.index))
                     }
                 }
                 .frame(width: metrics.folderWidth, height: max(grid.height, height), alignment: .topLeading)
@@ -477,6 +476,8 @@ private struct PaperInFolder: View {
         // The page of a paper has its own copy of it, which flies. Its place here stays empty meanwhile.
         let isAway = stage.pages.contains(paper.id), isBehind = stage.page != nil
         let open = Place(x: frame.minX, y: frame.minY), closed = PaperGrid.closed(index, width: frame.width, metrics: metrics).moved(y: scrolled)
+    /// How many papers are in the folder.
+    let count: Int
         let place = (isFolderOpen ? open : closed).showing(!isBehind)
         Button { actions.open(paper, in: category, stage: stage) } label: {
             PaperPicture(
@@ -518,6 +519,8 @@ private struct PaperInFolder: View {
     }
 
     private var dragged: some View {
+        // The first one lies on top. The names lie under all the papers, so a paper on its way has no name on it.
+        .zIndex(Double(count - index))
         PaperPicture(source: paper.picture, size: .paper, symbol: paper.kind.symbol, showsNumber: paper.showsNumber)
             .frame(width: frame.width * 0.7, height: frame.height * 0.7)
     }
