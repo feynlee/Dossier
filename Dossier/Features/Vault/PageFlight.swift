@@ -115,7 +115,7 @@ struct FlyingCard: View {
     var body: some View {
         let stage = flight.stage, isOpen = flight.isOpen
         let _ = stage.isPulling
-        WalletCard(card: flight.card, isFront: isOpen || flight.isLast)
+        WalletCard(card: flight.card, isFront: isOpen || flight.isLast, peek: flight.metrics.peek)
             .frame(width: flight.metrics.cardWidth, height: flight.metrics.cardHeight)
             .onTapGesture { stage.back() }
             .accessibilityElement(children: .combine)

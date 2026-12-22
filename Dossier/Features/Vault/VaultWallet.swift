@@ -171,13 +171,20 @@ struct WalletCard: View {
     let card: VaultCard
     /// No other card lies on it. The lower part shows then, so the top row doesn't say the same.
     let isFront: Bool
+    /// The height of the top row: what shows above the next card.
+    let peek: CGFloat
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             topRow
             HStack(alignment: .top, spacing: 14) {
-                PaperPicture(source: card.picture, size: .card, symbol: card.kind.symbol, showsNumber: card.showsNumber, cornerRadius: 6)
-                    .frame(width: 106, height: 67)
+                // Large text needs the whole width.
+                if !typeSize.isAccessibilitySize {
+                    PaperPicture(source: card.picture, size: .card, symbol: card.kind.symbol, showsNumber: card.showsNumber, cornerRadius: 6)
+                        .frame(width: 106, height: 67)
+                }
                 details
             }
             .padding(.horizontal, 16)
@@ -234,7 +241,7 @@ struct WalletCard: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 56)
+        .frame(minHeight: peek)
     }
 
     private var details: some View {
@@ -256,7 +263,7 @@ struct WalletCard: View {
     private func field(_ label: String, _ value: String, font: Font) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(label).font(.caption).opacity(0.86)
-            Text(value).font(font).lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(font).lineLimit(1).minimumScaleFactor(typeSize.isAccessibilitySize ? 0.45 : 0.6)
         }
     }
 }

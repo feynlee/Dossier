@@ -94,6 +94,9 @@ private struct FolderFront: View {
     let stage: VaultStage
     let actions: VaultActions
 
+    /// The height of its name.
+    @ScaledMetric(relativeTo: .headline) private var nameHeight: CGFloat = 22
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             Button { stage.open(.folder(folder.category)) } label: {
@@ -160,8 +163,8 @@ private struct FolderFront: View {
                 .offset(x: isOpen ? -46 : 0)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 23)
-        .offset(y: isOpen ? VaultMetrics.openNameY : 0)
+        .padding(.top, VaultMetrics.nameY)
+        .offset(y: isOpen ? VaultMetrics.openNameY(height: nameHeight) : 0)
         .frame(width: metrics.folderWidth, alignment: .leading)
         .contentShape(Rectangle())
     }
