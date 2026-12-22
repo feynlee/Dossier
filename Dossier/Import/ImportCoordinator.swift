@@ -623,7 +623,10 @@ final class ImportCoordinator {
         VaultKeys.shared.destroyAll()
         VaultReader.forgetAll()
         AutoFillStore.clear()
-        Task { await LibraryPublisher.remove() }
+        Task {
+            await LibraryPublisher.remove()
+            await KnowledgeIndexer.clear()
+        }
         FolderAccess.forgetLegacyFolders()
         unsupportedFiles = []
         duplicates = []

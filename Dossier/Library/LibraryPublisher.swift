@@ -6,9 +6,20 @@ import os
 /// file to the app group, then tells Files to look again. The extension can't open your files through
 /// Dossier's bookmarks, so it serves these copies.
 nonisolated enum LibraryPublisher {
-    struct Source: Sendable {
+    struct Source: Equatable, Sendable {
         var entry: LibraryIndex.Entry
         var bookmark: Data
+    }
+
+    /// What Files shows of a document that has a place in the library, as it was read from the vault.
+    struct PlacedDocument: Sendable {
+        var hash: String
+        var fileName: String
+        var placement: LibraryPlacement
+        var added: Date
+        var modified: Date?
+        /// Nil when Dossier can't reach the file: Files doesn't show the document then.
+        var bookmark: Data?
     }
 
     private static let logger = Logger(subsystem: "liziyue.Dossier", category: "Library")
@@ -16,21 +27,37 @@ nonisolated enum LibraryPublisher {
         NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(LibraryIndex.domainIdentifier), displayName: "Dossier")
     }
 
-    /// The documents with a place in the library, as Files will show them.
+    /// The documents with a place in the library, as Files will show them. They are read in short turns. Nil
+    /// when the task was cancelled, or when something was saved meanwhile.
     @MainActor
-    static func sources(_ documents: [SourceDocument]) -> [Source] {
-        let placed = documents.filter { !$0.isGone && $0.isReady }
-        let showingPerson = LibraryPlanner.showsPeople(placed.compactMap(\.placement))
+    static func sources(_ documents: [SourceDocument]) async -> [Source]? {
+        let saves = VaultSaves.count
+        var placed: [PlacedDocument] = []
+        var turns = ShortTurns()
+        for document in documents {
+            await turns.pause()
+            guard !Task.isCancelled, saves == VaultSaves.count else { return nil }
+            guard !document.isGone, document.isReady, let placement = document.placement else { continue }
+            placed.append(PlacedDocument(
+                hash: document.contentHash, fileName: document.fileName, placement: placement,
+                added: document.ingestedAt, modified: document.fileModifiedAt, bookmark: document.bookmark
+            ))
+        }
+        return sources(placed)
+    }
+
+    static func sources(_ placed: [PlacedDocument]) -> [Source] {
+        let showingPerson = LibraryPlanner.showsPeople(placed.map(\.placement))
         return placed.compactMap { document in
-            guard let placement = document.placement, let bookmark = document.bookmark else { return nil }
+            guard let bookmark = document.bookmark else { return nil }
             let ext = (document.fileName as NSString).pathExtension.lowercased()
             let entry = LibraryIndex.Entry(
-                id: document.contentHash,
-                path: placement.path(showingPerson: showingPerson),
-                name: ext.isEmpty ? placement.name : "\(placement.name).\(ext)",
+                id: document.hash,
+                path: document.placement.path(showingPerson: showingPerson),
+                name: ext.isEmpty ? document.placement.name : "\(document.placement.name).\(ext)",
                 size: 0,
-                added: document.ingestedAt,
-                modified: document.fileModifiedAt ?? document.ingestedAt
+                added: document.added,
+                modified: document.modified ?? document.added
             )
             return Source(entry: entry, bookmark: bookmark)
         }

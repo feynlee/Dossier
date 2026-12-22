@@ -35,37 +35,53 @@ struct ProfileDetails {
 
     static func build(documents: [SourceDocument]) -> ProfileDetails {
         // Only your documents: a family member's document holds their details, not yours.
-        let facts = documents.owners
-            .filter { !$0.isGone && $0.isReady }
-            .flatMap(\.facts)
-            // Details about people, not what a document records (test results, vaccine doses).
-            .filter { $0.key == .detail && $0.section == nil && $0.status != .superseded }
-
-        let you = details(from: facts.filter { $0.relation == nil })
-        let people = Dictionary(grouping: facts.filter { $0.relation != nil }) { fact in
-            "\(fact.relationRaw ?? "")|\(normalize(fact.personName ?? ""))"
+        let readings = documents.owners.filter { !$0.isGone && $0.isReady }.flatMap { document -> [Reading] in
+            let added = document.ingestedAt
+            return CurrentFacts(document).details.map { Reading($0, added: added) }
         }
-        let family = people.map { id, facts in
-            let name = facts.compactMap(\.personName).first { !$0.isEmpty }
-            let details = details(from: facts).sorted { a, b in
+
+        let you = details(from: readings.filter { $0.relation == nil })
+        let people = Dictionary(grouping: readings.filter { $0.relation != nil }) { reading in
+            "\(reading.relation?.rawValue ?? "")|\(normalize(reading.person ?? ""))"
+        }
+        let family = people.map { id, readings in
+            let name = readings.compactMap(\.person).first { !$0.isEmpty }
+            let details = details(from: readings).sorted { a, b in
                 let an = a.label.lowercased() == "name", bn = b.label.lowercased() == "name"
                 return an != bn ? an : a.label < b.label
             }
-            return Person(id: id, relation: facts[0].relation ?? .other, name: name, details: details)
+            return Person(id: id, relation: readings[0].relation ?? .other, name: name, details: details)
         }
         .sorted { ($0.relation.order, $0.name ?? "") < ($1.relation.order, $1.name ?? "") }
         return ProfileDetails(you: you, family: family)
     }
 
-    private static func details(from facts: [Fact]) -> [Detail] {
-        Dictionary(grouping: facts) { normalize($0.label ?? "") }
-            .map { id, facts in
-                let ranked = facts.sorted { a, b in
-                    let ac = a.status != .needsReview, bc = b.status != .needsReview
-                    if ac != bc { return ac }
-                    return (a.document?.ingestedAt ?? .distantPast) > (b.document?.ingestedAt ?? .distantPast)
-                }
-                return Detail(id: id, label: ranked[0].label ?? "Detail", facts: ranked)
+    /// A detail on one document, with what decides its place, read once.
+    private struct Reading {
+        let fact: Fact
+        let label: String?
+        let relation: Relation?
+        /// For a family member's detail: their name.
+        let person: String?
+        let isSure: Bool
+        /// When its document was added.
+        let added: Date
+
+        init(_ fact: Fact, added: Date) {
+            self.fact = fact
+            label = fact.label
+            relation = fact.relation
+            person = relation == nil ? nil : fact.sealedPersonName.flatMap { VaultReader.open($0) }
+            isSure = fact.status != .needsReview
+            self.added = added
+        }
+    }
+
+    private static func details(from readings: [Reading]) -> [Detail] {
+        Dictionary(grouping: readings) { normalize($0.label ?? "") }
+            .map { id, readings in
+                let ranked = readings.sorted { $0.isSure != $1.isSure ? $0.isSure : $0.added > $1.added }
+                return Detail(id: id, label: ranked[0].label ?? "Detail", facts: ranked.map(\.fact))
             }
             .sorted { $0.label < $1.label }
     }

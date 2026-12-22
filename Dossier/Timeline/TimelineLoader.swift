@@ -12,51 +12,52 @@ enum TimelineLoader {
         var travel: [LifeTimeline.TravelRow] = []
 
         for document in documents.owners {
-            let id = document.contentHash
-            let review = document.needsReview
-            let text = { (key: FactKey) -> String? in document.fact(key).flatMap { VaultReader.value(of: $0) } }
+            let id = document.contentHash, kind = document.kind, title = document.title
+            let facts = CurrentFacts(document)
+            let review = facts.toCheck > 0
+            let text = { (key: FactKey) -> String? in facts[key].flatMap { VaultReader.value(of: $0) } }
             let date = { (key: FactKey) -> SimpleDate? in text(key).flatMap(SimpleDate.init(iso:)) }
 
-            switch document.kind {
+            switch kind {
             case .lease, .addedByYou:
                 if let address = text(.address), let start = date(.leaseStartDate) ?? date(.validFrom) ?? date(.issueDate) {
-                    homes.append(.init(id: id, address: address, start: start, end: date(.leaseEndDate) ?? date(.validUntil), source: document.title, needsReview: review))
+                    homes.append(.init(id: id, address: address, start: start, end: date(.leaseEndDate) ?? date(.validUntil), source: title, needsReview: review))
                 }
             case .driversLicense, .stateID:
                 if let address = text(.address), let start = date(.issueDate) {
-                    homes.append(.init(id: id, address: address, start: start, end: nil, source: document.title, fromLicence: true, needsReview: review))
+                    homes.append(.init(id: id, address: address, start: start, end: nil, source: title, fromLicence: true, needsReview: review))
                 }
             case .greenCard:
                 if let start = date(.residentSince) ?? date(.issueDate) {
                     let category = text(.uscisCategory).map { " (\($0))" } ?? ""
-                    statuses.append(.init(id: id, name: "Permanent resident\(category)", start: start, end: nil, source: document.title, needsReview: review))
+                    statuses.append(.init(id: id, name: "Permanent resident\(category)", start: start, end: nil, source: title, needsReview: review))
                 }
             case .employmentAuthorization:
                 if let start = date(.validFrom) ?? date(.issueDate) {
                     let category = text(.uscisCategory).map { " \($0)" } ?? ""
-                    statuses.append(.init(id: id, name: "EAD\(category)", start: start, end: date(.validUntil) ?? date(.expiryDate), source: document.title, needsReview: review))
+                    statuses.append(.init(id: id, name: "EAD\(category)", start: start, end: date(.validUntil) ?? date(.expiryDate), source: title, needsReview: review))
                 }
             case .uscisNotice, .i94:
                 if let start = date(.validFrom), let name = text(.uscisCategory) ?? text(.classOfAdmission) {
-                    statuses.append(.init(id: id, name: name, start: start, end: date(.validUntil) ?? date(.admitUntil), source: document.title, needsReview: review))
+                    statuses.append(.init(id: id, name: name, start: start, end: date(.validUntil) ?? date(.admitUntil), source: title, needsReview: review))
                 }
             case .passport, .visa, .other:
                 break
             }
 
-            if [.passport, .greenCard, .employmentAuthorization, .visa, .driversLicense, .stateID].contains(document.kind),
+            if [.passport, .greenCard, .employmentAuthorization, .visa, .driversLicense, .stateID].contains(kind),
                let expiry = date(.expiryDate) {
-                spans.append(.init(id: id, name: document.title, start: date(.issueDate), end: expiry, source: document.fileName, needsReview: review))
+                spans.append(.init(id: id, name: title, start: date(.issueDate), end: expiry, source: document.fileName, needsReview: review))
             }
 
             for event in document.travel {
-                guard let dateText = try? Sealer.shared.open(event.sealedDate), let day = SimpleDate(iso: dateText) else { continue }
+                guard let dateText = VaultReader.open(event.sealedDate), let day = SimpleDate(iso: dateText) else { continue }
                 travel.append(.init(
                     id: event.uuid.uuidString,
                     date: day,
                     isArrival: event.isArrival,
-                    port: (try? Sealer.shared.open(event.sealedPort)) ?? "",
-                    destination: event.sealedDestination.flatMap { try? Sealer.shared.open($0) },
+                    port: VaultReader.open(event.sealedPort) ?? "",
+                    destination: event.sealedDestination.flatMap { VaultReader.open($0) },
                     needsReview: review
                 ))
             }

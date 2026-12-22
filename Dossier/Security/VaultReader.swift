@@ -9,6 +9,8 @@ enum VaultReader {
     private(set) static var opened = OpenedValues()
     /// The ordinary values of every document, ready to search. Only while you search.
     private(set) static var searchText: SearchText?
+    /// The facts that Siri and your questions use, put together from the ordinary values of every document.
+    private(set) static var knowledge: KnowledgeSnapshot.Kept?
 
     // MARK: Ordinary values
 
@@ -128,24 +130,33 @@ enum VaultReader {
     /// Dossier locked or left the screen: the ordinary values go. Numbers go when their check ends.
     static func stopKeepingValues() {
         opened.stopKeepingOrdinary()
-        searchText = nil
+        dropCollections()
     }
 
     /// The iPhone needs memory: the ordinary values go, and open again when a screen needs them.
     static func memoryWarning() {
         opened.dropOrdinary()
-        searchText = nil
+        dropCollections()
     }
 
     /// "Delete all extracted data": nothing that was open stays.
     static func forgetAll() {
         opened.dropAll()
-        searchText = nil
+        dropCollections()
     }
 
-    /// Keeps the text to search, by the same rule as the ordinary values it's made of.
+    /// The text to search and the facts for Siri are made of ordinary values, so they stay and go with them.
+    private static func dropCollections() {
+        searchText = nil
+        knowledge = nil
+    }
+
     static func keep(_ text: SearchText) {
         if opened.keepsOrdinary { searchText = text }
+    }
+
+    static func keep(_ knowledge: KnowledgeSnapshot.Kept) {
+        if opened.keepsOrdinary { self.knowledge = knowledge }
     }
 
     /// The search ended, or a document changed.

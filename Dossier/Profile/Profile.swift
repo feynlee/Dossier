@@ -51,7 +51,8 @@ struct Profile {
 
     static func build(documents: [SourceDocument], overrides: [ProfileOverride], timeline: LifeTimeline? = nil) -> Profile {
         // Built in a task, so a document may have been removed since: skip those.
-        let ready = documents.owners.filter { !$0.isGone && $0.isReady }
+        let owners = documents.owners.filter { !$0.isGone && $0.isReady }
+        let ready = owners.map { (document: $0, kind: $0.kind, title: $0.title, facts: CurrentFacts($0)) }
         let overrides = overrides.filter { !$0.isDeleted && $0.modelContext != nil }
         let overridesByKey = Dictionary(overrides.map { ($0.keyRaw, $0) }, uniquingKeysWith: { first, _ in first })
         var factsByID: [String: Fact] = [:]
@@ -64,29 +65,29 @@ struct Profile {
             switch key {
             case .passportNumber, .licenceNumber:
                 // The current document's number: newest expiry first.
-                let document = ready
-                    .filter { key.sources.contains($0.kind) && $0.fact(.documentNumber) != nil }
-                    .max { ($0.expiryDate ?? .distantPast) < ($1.expiryDate ?? .distantPast) }
-                if let document, let fact = document.fact(.documentNumber) {
+                let current = ready
+                    .filter { key.sources.contains($0.kind) && $0.facts[.documentNumber] != nil }
+                    .max { ($0.facts[.expiryDate]?.plainDate ?? .distantPast) < ($1.facts[.expiryDate]?.plainDate ?? .distantPast) }
+                if let current, let fact = current.facts[.documentNumber] {
                     entry.fact = fact
                     entry.status = fact.status == .needsReview ? .uncertain : .single
-                    entry.sources = [document.title]
-                    entry.references = [Reference(document: document, fact: fact)]
+                    entry.sources = [current.title]
+                    entry.references = [Reference(document: current.document, fact: fact)]
                 }
             case .currentAddress:
-                let timeline = timeline ?? TimelineLoader.timeline(from: ready)
+                let timeline = timeline ?? TimelineLoader.timeline(from: owners)
                 if let home = timeline.home(on: timeline.today) ?? timeline.homes.last {
                     entry.value = home.address
                     entry.status = home.needsReview ? .uncertain : .single
                     entry.sources = [home.source]
-                    entry.references = addressReferences(home.address, source: home.source, in: ready)
+                    entry.references = addressReferences(home.address, source: home.source, in: ready.map { ($0.document, $0.title, $0.facts[.address]) })
                 }
             default:
                 guard let factKey = key.factKey else { break }
                 var candidates: [ProfileCandidate] = []
                 var documentsByID: [String: SourceDocument] = [:]
-                for document in ready {
-                    guard let priority = key.sources.firstIndex(of: document.kind), let fact = document.fact(factKey) else { continue }
+                for (document, kind, title, facts) in ready {
+                    guard let priority = key.sources.firstIndex(of: kind), let fact = facts[factKey] else { continue }
                     let id = "\(document.contentHash)#\(factKey.rawValue)"
                     factsByID[id] = fact
                     documentsByID[id] = document
@@ -101,7 +102,7 @@ struct Profile {
                         matchKey = Reconciler.normalize(value, for: key)
                     }
                     candidates.append(ProfileCandidate(
-                        id: id, matchKey: matchKey, value: value ?? "", sourceTitle: document.title, priority: priority,
+                        id: id, matchKey: matchKey, value: value ?? "", sourceTitle: title, priority: priority,
                         isChecked: [.mrz, .barcode, .userConfirmed].contains(fact.check),
                         isCertain: fact.status != .needsReview
                     ))
@@ -129,7 +130,7 @@ struct Profile {
             }
 
             if let override, !override.isSensitive {
-                entry.value = try? Sealer.shared.open(override.sealedValue)
+                entry.value = VaultReader.open(override.sealedValue)
             }
             entries.append(entry)
         }
@@ -138,20 +139,19 @@ struct Profile {
 
     /// The documents that show your current address: the one it's taken from, then others with the same
     /// address (a licence and a lease spell it differently, so letters and digits are compared).
-    private static func addressReferences(_ address: String, source: String, in documents: [SourceDocument]) -> [Reference] {
+    private static func addressReferences(
+        _ address: String, source: String, in documents: [(document: SourceDocument, title: String, address: Fact?)]
+    ) -> [Reference] {
         let target = Reconciler.normalize(address, for: .currentAddress)
         return documents
-            .compactMap { document -> (SourceDocument, Fact)? in
-                guard let fact = document.fact(.address), let value = VaultReader.value(of: fact) else { return nil }
-                let same = Reconciler.normalize(value, for: .currentAddress)
-                guard document.title == source || same == target || sameStreet(same, target) else { return nil }
-                return (document, fact)
+            .compactMap { document, title, fact -> (reference: Reference, isSource: Bool, added: Date)? in
+                guard let fact, let value = VaultReader.value(of: fact) else { return nil }
+                let same = Reconciler.normalize(value, for: .currentAddress), isSource = title == source
+                guard isSource || same == target || sameStreet(same, target) else { return nil }
+                return (Reference(document: document, fact: fact), isSource, document.ingestedAt)
             }
-            .sorted { a, b in
-                let ai = a.0.title == source, bi = b.0.title == source
-                return ai != bi ? ai : a.0.ingestedAt > b.0.ingestedAt
-            }
-            .map { Reference(document: $0.0, fact: $0.1) }
+            .sorted { $0.isSource != $1.isSource ? $0.isSource : $0.added > $1.added }
+            .map(\.reference)
     }
 
     /// "1420PINESTAPT5SEATTLE…" and "1420PINEST5SEATTLE…": the same house number and street name.
