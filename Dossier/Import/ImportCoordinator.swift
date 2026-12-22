@@ -25,11 +25,13 @@ final class ImportCoordinator {
     @ObservationIgnored private let extractor = DocumentExtractor()
     /// Places and names documents in the library after each pass.
     @ObservationIgnored let organizer = LibraryOrganizer()
-    @ObservationIgnored private let sealer = Sealer.shared
+    @ObservationIgnored private let sealer: Sealer
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Set when files are added or queued while a pass is reading, so another pass picks them up.
     @ObservationIgnored private var needsAnotherPass = false
     @ObservationIgnored private let logger = Logger(subsystem: "liziyue.Dossier", category: "Import")
+
+    init(sealer: Sealer = .shared) { self.sealer = sealer }
 
     /// How often to look again while iCloud is still downloading files: every 15 seconds for the first five
     /// minutes, then every minute until everything has arrived. Checks also run each time the app opens.
@@ -131,6 +133,7 @@ final class ImportCoordinator {
     /// again.
     func reread(_ documents: [SourceDocument], context: ModelContext, preferPrivateCloud: Bool) {
         for document in documents where document.bookmark != nil {
+            askedToRead.insert(document.contentHash)
             document.state = .queued
             document.failureReason = nil
         }
@@ -160,6 +163,7 @@ final class ImportCoordinator {
             // An empty set of own fields that reads everything useful: the default, even in a category with a rule.
             case .standard: document.ownFields = ReadingFields()
             }
+            askedToRead.insert(document.contentHash)
             document.state = .queued
             document.failureReason = nil
             document.waitsForCloud = false
@@ -252,8 +256,11 @@ final class ImportCoordinator {
             current = (document.fileName, queue.count)
             document.state = .reading
             try? context.save()
+            let wasAsked = askedToRead.remove(document.contentHash) != nil
+            var hash: String?
             do {
                 let loaded = try await Self.load(resolved.url)
+                hash = loaded.hash
                 guard !document.isGone else { continue }
                 if let other = documents.first(where: { $0 !== document && $0.contentHash == loaded.hash && !$0.isGone }) {
                     if settle(document, sameAs: other, info: info, context: context) { queue.append(other) }
@@ -285,7 +292,7 @@ final class ImportCoordinator {
             } catch {
                 guard !document.isGone else { continue }
                 logger.error("Couldn't read \(document.fileName, privacy: .private): \(error.localizedDescription, privacy: .public)")
-                fail(document, error.localizedDescription)
+                couldNotRead(document, hash: hash, wasAsked: wasAsked, error.localizedDescription)
             }
         }
         if context.hasChanges { try? context.save() }
@@ -316,14 +323,14 @@ final class ImportCoordinator {
         start(context: context, preferPrivateCloud: preferPrivateCloud)
     }
 
-    /// Saves the other useful details: the holder's (height, phone…) and their family's. Each is checked
+    /// The other useful details: the holder's (height, phone…) and their family's. Each is checked
     /// against the page text like a fact; identification numbers are sealed behind Face ID.
-    private func saveDetails(
-        _ details: [ReadDetail], pages: [ReadPage], dismissed: Set<String>, showsNumber: (String) -> Bool,
-        into document: SourceDocument, context: ModelContext
-    ) throws {
+    private func detailFacts(
+        _ details: [ReadDetail], kind: DocumentKind, pages: [ReadPage], dismissed: Set<String>, showsNumber: (String) -> Bool
+    ) throws -> [Fact] {
         let pageLines = pages.map(\.lines)
-        let order = Verifier.numericDateOrder(in: pageLines, kind: document.kind)
+        let order = Verifier.numericDateOrder(in: pageLines, kind: kind)
+        var facts: [Fact] = []
         // The holder's standard facts are already read; don't repeat them as details.
         let standard = Set(FactKey.allCases.map { $0.label.lowercased() } + ["name", "full name", "date of birth", "place of birth", "nationality", "sex", "gender"])
         var seen = Set<String>()
@@ -358,19 +365,19 @@ final class ImportCoordinator {
             if let location = item.location, pages.indices.contains(location.page), pages[location.page].boxes.indices.contains(location.line) {
                 fact.setCrop(page: location.page + 1, rect: pages[location.page].boxes[location.line])
             }
-            fact.document = document
-            context.insert(fact)
+            facts.append(fact)
         }
+        return facts
     }
 
-    /// Saves everything else the document records (test results, vaccine doses, tax boxes), in reading order,
+    /// Everything else the document records (test results, vaccine doses, tax boxes), in reading order,
     /// checked against the page text like details. Identification numbers are sealed behind Face ID.
-    private func saveContents(
-        _ entries: [ReadEntry], pages: [ReadPage], dismissed: Set<String>, showsNumber: (String) -> Bool,
-        into document: SourceDocument, context: ModelContext
-    ) throws {
+    private func contentFacts(
+        _ entries: [ReadEntry], kind: DocumentKind, pages: [ReadPage], dismissed: Set<String>, showsNumber: (String) -> Bool
+    ) throws -> [Fact] {
         let pageLines = pages.map(\.lines)
-        let order = Verifier.numericDateOrder(in: pageLines, kind: document.kind)
+        let order = Verifier.numericDateOrder(in: pageLines, kind: kind)
+        var facts: [Fact] = []
         var seen = Set<String>()
         for (position, entry) in entries.prefix(Self.maxEntries).enumerated() {
             let section = entry.section.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Other"
@@ -409,9 +416,9 @@ final class ImportCoordinator {
             if let location = item.location, pages.indices.contains(location.page), pages[location.page].boxes.indices.contains(location.line) {
                 fact.setCrop(page: location.page + 1, rect: pages[location.page].boxes[location.line])
             }
-            fact.document = document
-            context.insert(fact)
+            facts.append(fact)
         }
+        return facts
     }
 
     /// Enough for a vaccination booklet or a long lab report.
@@ -421,13 +428,27 @@ final class ImportCoordinator {
     /// are read again, unless you've confirmed or corrected something on them. Set when Private Cloud
     /// Compute failed during this launch, so the same documents aren't read on this iPhone over and over.
     @ObservationIgnored private var privateCloudFailed = false
+    /// Documents that you asked to read again, by content hash: you're told when that doesn't work.
+    @ObservationIgnored private var askedToRead: Set<String> = []
+    /// Documents that couldn't be read again during this launch, by content hash.
+    @ObservationIgnored private var unreadable: Set<String> = []
 
     private func queueOutdated(_ documents: [SourceDocument], canUsePrivateCloud: Bool) {
         let wanted = canUsePrivateCloud ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
         for document in documents where document.isReady && !document.sourceMissing && document.bookmark != nil && document.kind != .addedByYou {
-            guard document.readVersion < wanted, !document.facts.contains(where: { $0.check == .userConfirmed }) else { continue }
+            guard document.readVersion < wanted, !unreadable.contains(document.contentHash),
+                  !document.facts.contains(where: { $0.check == .userConfirmed }) else { continue }
             document.state = .queued
         }
+    }
+
+    /// Reading a file didn't work. A document that Dossier read again on its own (with newer instructions, say)
+    /// keeps what was read from the same file before, and isn't tried again during this launch.
+    /// `hash` is the file's now. Not private: tested without a model.
+    func couldNotRead(_ document: SourceDocument, hash: String?, wasAsked: Bool, _ reason: String) {
+        guard !wasAsked, let hash, hash == document.contentHash, !document.facts.isEmpty else { return fail(document, reason) }
+        unreadable.insert(hash)
+        document.state = .ready
     }
 
     private func fail(_ document: SourceDocument, _ reason: String) {
@@ -456,23 +477,13 @@ final class ImportCoordinator {
         }
         let verified = Verifier.verify(inputs, pages: pageLines, mrz: mrz, license: license, kind: kind).filter { important.contains($0.key) }
 
-        for fact in document.facts { context.delete(fact) }
-        for event in document.travel { context.delete(event) }
-
-        Self.rehash(document, to: hash, context: context)
-        document.kindRaw = kind.rawValue
-        // Documents often print titles in capitals; the design system uses sentence case.
-        document.title = reading.title.isEmpty || reading.title == reading.title.uppercased() ? kind.displayName : reading.title
-        document.engineRaw = engine.rawValue
-        document.pageCount = pages.count
-        document.fileSize = info?.size ?? 0
-        document.fileModifiedAt = info?.modified
-        document.ingestedAt = .now
-
         // Lines that show a sensitive number: their text isn't stored and their crop needs Face ID.
         let showsNumber = { (line: String) in Verifier.line(line, showsAnyOf: verified) }
 
+        // Everything new is made and sealed before anything old goes. The key can't be read while the iPhone is
+        // locked, so sealing can fail, and then the document keeps what was read from it before.
         let dismissed = Set(document.dismissedFields)
+        var facts: [Fact] = []
         for item in verified where !dismissed.contains(item.key.rawValue) {
             let fact = Fact(
                 key: item.key,
@@ -495,13 +506,10 @@ final class ImportCoordinator {
             if let location = item.location, pages.indices.contains(location.page), pages[location.page].boxes.indices.contains(location.line) {
                 fact.setCrop(page: location.page + 1, rect: pages[location.page].boxes[location.line])
             }
-            fact.document = document
-            context.insert(fact)
+            facts.append(fact)
         }
-
-        try saveDetails(reading.details, pages: pages, dismissed: dismissed, showsNumber: showsNumber, into: document, context: context)
-        try saveContents(reading.contents, pages: pages, dismissed: dismissed, showsNumber: showsNumber, into: document, context: context)
-        document.readVersion = engine == .privateCloudCompute ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
+        facts += try detailFacts(reading.details, kind: kind, pages: pages, dismissed: dismissed, showsNumber: showsNumber)
+        facts += try contentFacts(reading.contents, kind: kind, pages: pages, dismissed: dismissed, showsNumber: showsNumber)
 
         // Fingerprints for spotting another file of the same document later, taken while the values are in
         // the clear. Only fingerprints are stored.
@@ -509,23 +517,96 @@ final class ImportCoordinator {
         for item in verified where values[item.key] == nil { values[item.key] = item.value }
         let rows = kind == .i94 ? reading.travel.map { "\($0.date) \($0.kind) \($0.port.uppercased())" } : []
         let plain = DocumentIdentity.plainKeys(kind: kind, values: values, travel: rows)
-        document.identityKey = try plain.identity.map { try sealer.fingerprint($0).base64EncodedString() }
-        document.versionKey = try plain.version.map { try sealer.fingerprint($0).base64EncodedString() }
-        document.contentSignature = try sealer.fingerprint(plain.signature).base64EncodedString()
+        let identityKey = try plain.identity.map { try sealer.fingerprint($0).base64EncodedString() }
+        let versionKey = try plain.version.map { try sealer.fingerprint($0).base64EncodedString() }
+        let contentSignature = try sealer.fingerprint(plain.signature).base64EncodedString()
 
+        var travel: [TravelEvent] = []
         for row in reading.travel where kind == .i94 {
             guard let date = SimpleDate(iso: row.date) else { continue }
-            let event = TravelEvent(
+            travel.append(TravelEvent(
                 sealedDate: try sealer.seal(date.iso, sensitive: false),
                 isArrival: row.kind == "arrival",
                 sealedPort: try sealer.seal(row.port.uppercased(), sensitive: false)
-            )
+            ))
+        }
+
+        // The same file again: what you confirmed or corrected on it stays. An edited file, or another one: a value
+        // that isn't what you confirmed is for you to check.
+        let isSameFile = document.contentHash == hash
+        let confirmed = document.facts.filter { $0.check == .userConfirmed }
+        if isSameFile {
+            let kept = Set(confirmed.map(\.fieldID))
+            facts.removeAll { kept.contains($0.fieldID) }
+        } else {
+            Self.compare(facts, with: confirmed)
+        }
+        Self.keepDestinations(of: document.travel, on: travel)
+
+        for fact in document.facts where !isSameFile || fact.check != .userConfirmed { context.delete(fact) }
+        for event in document.travel { context.delete(event) }
+
+        // It turned out to be something else: the library finds another place for it, unless you chose this one.
+        if document.kindRaw != kind.rawValue, !document.placementIsYours { document.placement = nil }
+        Self.rehash(document, to: hash, context: context)
+        document.kindRaw = kind.rawValue
+        // Documents often print titles in capitals; the design system uses sentence case.
+        document.title = reading.title.isEmpty || reading.title == reading.title.uppercased() ? kind.displayName : reading.title
+        document.engineRaw = engine.rawValue
+        document.pageCount = pages.count
+        document.fileSize = info?.size ?? 0
+        document.fileModifiedAt = info?.modified
+        // When it was added, not when it was last read: the newest document's details are the ones forms use.
+        if !isSameFile { document.ingestedAt = .now }
+        document.readVersion = engine == .privateCloudCompute ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
+        document.identityKey = identityKey
+        document.versionKey = versionKey
+        document.contentSignature = contentSignature
+        for fact in facts {
+            fact.document = document
+            context.insert(fact)
+        }
+        for event in travel {
             event.document = document
             context.insert(event)
         }
         document.state = .ready
         document.failureReason = nil
         try context.save()
+    }
+
+    /// Marks new readings with what you confirmed on the file before this one: the same value stays confirmed, and
+    /// another one is for you to check. A number can be compared only when both have a fingerprint.
+    private static func compare(_ facts: [Fact], with confirmed: [Fact]) {
+        for before in confirmed {
+            guard let fact = facts.first(where: { $0.fieldID == before.fieldID }) else { continue }
+            let isSame: Bool
+            if fact.isSensitive || before.isSensitive {
+                isSame = fact.fingerprint != nil && fact.fingerprint == before.fingerprint
+            } else {
+                guard let old = VaultReader.value(of: before), let new = VaultReader.value(of: fact) else { continue }
+                isSame = Verifier.matches(old, new, key: fact.key)
+            }
+            if isSame {
+                FactEditor.markConfirmed(fact)
+            } else if ![.mrz, .barcode].contains(fact.check) {
+                // Check digits or a barcode say that a reading is right. For any other, only you can.
+                fact.status = .needsReview
+            }
+        }
+    }
+
+    /// Where you said you went belongs to the trip, not to one reading of it. Departures on the same day are the
+    /// same trip.
+    private static func keepDestinations(of before: [TravelEvent], on events: [TravelEvent]) {
+        let known = before.filter { !$0.isArrival && $0.sealedDestination != nil }
+        guard !known.isEmpty else { return }
+        let places = Dictionary(known.compactMap { event in
+            VaultReader.open(event.sealedDate).map { ($0, event.sealedDestination) }
+        }, uniquingKeysWith: { first, _ in first })
+        for event in events where !event.isArrival && event.sealedDestination == nil {
+            if let place = VaultReader.open(event.sealedDate).flatMap({ places[$0] }) { event.sealedDestination = place }
+        }
     }
 
     // MARK: Same document, several files
@@ -587,12 +668,14 @@ final class ImportCoordinator {
 
     /// Compares a newly read document with the rest of the vault. A duplicate or an update waits for you to
     /// choose; a renewal (same number, new dates) is simply another document.
-    private func classify(_ document: SourceDocument, among documents: [SourceDocument]) {
+    func classify(_ document: SourceDocument, among documents: [SourceDocument]) {
         guard document.keys.identity != nil else { return }
         var found: (match: DocumentMatch, other: SourceDocument)?
         for other in documents where other !== document && !other.isGone && other.isReady && other.kind == document.kind {
             guard !document.keptAlongside.contains(other.contentHash), !other.keptAlongside.contains(document.contentHash) else { continue }
             let match = DocumentIdentity.match(document.keys, against: other.keys)
+            // Every travel history has the same keys, so a family member's looks like a newer one of yours.
+            if match != .none, document.kind == .i94, namesSomeoneElse(document, than: other) { continue }
             if match == .duplicate { found = (match, other); break }
             if match == .update, found == nil { found = (match, other) }
         }
@@ -600,6 +683,16 @@ final class ImportCoordinator {
         document.state = .awaitingDecision
         document.decisionRaw = found.match == .duplicate ? "duplicate" : "update"
         document.relatedHash = found.other.contentHash
+    }
+
+    /// Whether two documents name different people: by their given names, or else by their birth dates.
+    private func namesSomeoneElse(_ document: SourceDocument, than other: SourceDocument) -> Bool {
+        let a = CurrentFacts(document), b = CurrentFacts(other)
+        if let x = a.text(.givenNames), let y = b.text(.givenNames) {
+            return !Reconciler.equivalent(Reconciler.normalize(x, for: .givenNames), Reconciler.normalize(y, for: .givenNames), key: .givenNames)
+        }
+        if let x = a.text(.dateOfBirth), let y = b.text(.dateOfBirth) { return x != y }
+        return false
     }
 
     enum Decision {
@@ -619,6 +712,7 @@ final class ImportCoordinator {
         let other = document.relatedHash.flatMap { hash in
             try? context.fetch(FetchDescriptor<SourceDocument>(predicate: #Predicate { $0.contentHash == hash })).first
         }
+        var freed = [document]
         switch decision {
         case .keepExisting, .discardNew:
             context.delete(document)
@@ -629,16 +723,34 @@ final class ImportCoordinator {
                 finishDecision(document)
             }
         case .replace:
-            if let other {
-                PagePictures.shared.forget(other.contentHash)
-                context.delete(other)
-            }
             finishDecision(document)
+            if let other { freed += replace(other, with: document, context: context) }
         case .keepBoth:
             if let other { document.keptAlongside.append(other.contentHash) }
             finishDecision(document)
         }
         try? context.save()
+        // An exact copy isn't read until you choose.
+        if freed.contains(where: { !$0.isGone && $0.state == .queued }) { start(context: context, preferPrivateCloud: Settings.usesPrivateCloud) }
+    }
+
+    /// Puts a newer version in the place of the old document: its place among the Key documents and in the library
+    /// when you chose them, no reminders when you turned them off, and where you went on each trip. Returns the
+    /// other files that waited for you to compare them with the old one: now they may update this one.
+    private func replace(_ old: SourceDocument, with document: SourceDocument, context: ModelContext) -> [SourceDocument] {
+        let (hash, newHash) = (old.contentHash, document.contentHash)
+        if KeyDocuments.current.mentions(hash) { KeyDocuments.update { $0.rename(hash, to: newHash) } }
+        if old.placementIsYours, !document.placementIsYours, let placement = old.placement { LibraryOrganizer.setYourPlacement(placement, for: document) }
+        if old.remindersOff { document.remindersOff = true }
+        Self.keepDestinations(of: old.travel, on: document.travel)
+        PagePictures.shared.forget(hash)
+        context.delete(old)
+        let waiting = ((try? context.fetch(FetchDescriptor<SourceDocument>())) ?? []).filter { $0.state == .awaitingDecision && $0.relatedHash == hash }
+        for other in waiting {
+            finishDecision(other)
+            if other.isReady { classify(other, among: [document]) }
+        }
+        return waiting
     }
 
     /// Gives a document its new content hash (its file changed, after Edit Pages say) and moves everything
@@ -713,7 +825,8 @@ final class ImportCoordinator {
     }
 
     private func finishDecision(_ document: SourceDocument) {
-        document.state = .ready
+        // An exact copy isn't read until you choose, so there may be nothing to show yet.
+        document.state = document.contentHash.hasPrefix(SourceDocument.pendingPrefix) ? .queued : .ready
         document.decisionRaw = nil
         document.relatedHash = nil
     }
