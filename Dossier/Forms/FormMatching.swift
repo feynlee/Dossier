@@ -4,7 +4,7 @@ import Foundation
 nonisolated struct FieldDescriptor: Identifiable, Hashable, Sendable {
     /// The PDF field name, or the token Dossier gave a web field.
     var id: String
-    /// Stable across visits, for remembering matches per website: the field's name or id, else its label.
+    /// Stable across visits, for remembering matches per website: the field's name or id, else its label and title.
     var memoryKey: String
     var label: String
     /// The titles above the field, nearest first: "Name — Spouse information — Visa application".
@@ -18,6 +18,8 @@ nonisolated struct FieldDescriptor: Identifiable, Hashable, Sendable {
     var options: [String] = []
     var placeholder: String?
     var maxLength: Int?
+    /// The file types an upload field takes, such as "image/*,.pdf".
+    var accept: String = ""
     /// What's in the field already.
     var currentValue: String = ""
 }
@@ -29,9 +31,12 @@ extension FieldDescriptor {
         guard let token = item["token"] as? String else { return nil }
         func text(_ key: String) -> String { item[key] as? String ?? "" }
         let name = text("name"), id = text("idAttr"), label = text("label")
+        // Without a name that stays, it's the one with this label under this title.
+        let title = text("section").components(separatedBy: " — ")[0]
+        let known = Self.stays(name) ? "name:\(name)" : Self.stays(id) ? "id:\(id)" : "label:\(label.lowercased())" + (title.isEmpty ? "" : "|\(title.lowercased())")
         self.init(
             id: token,
-            memoryKey: name.isEmpty ? (id.isEmpty ? "label:\(label.lowercased())" : "id:\(id)") : "name:\(name)",
+            memoryKey: known,
             label: label.isEmpty ? FormFieldMatcher.words(name.isEmpty ? id : name) : label,
             context: text("section"),
             name: [name, id].filter { !$0.isEmpty }.joined(separator: " "),
@@ -40,8 +45,15 @@ extension FieldDescriptor {
             options: item["options"] as? [String] ?? [],
             placeholder: text("placeholder").isEmpty ? nil : text("placeholder"),
             maxLength: (item["maxLength"] as? NSNumber).map(\.intValue).flatMap { $0 > 0 ? $0 : nil },
+            accept: text("accept"),
             currentValue: text("value")
         )
+    }
+
+    /// Whether a field has this name on every visit. Sites built with React and the like make some up each time they
+    /// draw the page (":r5:", "mui-12"), so another field can have it next time.
+    private nonisolated static func stays(_ name: String) -> Bool {
+        !name.isEmpty && name.range(of: #":r[0-9a-v]+:|«r[0-9a-v]+»|_r_[0-9a-v]+_|^(mui|mat-\w+|react-select|downshift|ember|input)-?\d+|[0-9a-f]{8}-[0-9a-f]{4}-"#, options: .regularExpression) == nil
     }
 }
 

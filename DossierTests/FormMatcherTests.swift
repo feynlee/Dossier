@@ -31,6 +31,24 @@ struct FormMatcherTests {
         }
     }
 
+    /// What you chose for a field is kept by its name. One that the site makes up on each visit can be another field's
+    /// next time.
+    @Test func remembersFieldsByANameThatStays() {
+        func key(name: String = "", id: String = "", label: String = "Email", section: String = "") -> String? {
+            FieldDescriptor(webField: ["token": "d1", "name": name, "idAttr": id, "label": label, "section": section])?.memoryKey
+        }
+        #expect(key(name: "email", id: "x") == "name:email")
+        #expect(key(name: "ctl00$Main$tbxEMAIL") == "name:ctl00$Main$tbxEMAIL")
+        #expect(key(id: "job_application_email") == "id:job_application_email")
+        #expect(key(id: "input_1_3") == "id:input_1_3")
+        #expect(key(name: "form1:email") == "name:form1:email")
+        #expect(key(section: "Spouse — Visa application") == "label:email|spouse")
+        #expect(key() == "label:email")
+        for id in [":r5:", ":r1h:-form-item", "«r2»", "_r_a_", "mui-12", "mat-input-0", "react-select-3-input", "input-42", "ember301", "3f2b8c1a-9d4e-4f6a-8b7c-1d2e3f4a5b6c"] {
+            #expect(key(id: id) == "label:email", "\(id)")
+        }
+    }
+
     @Test func readsNamesTheWayFormsAskForThem() {
         expect([
             (field("First Name *"), "you.givenName"), (field("Given name(s)"), "you.givenNames"), (field("First and middle names"), "you.givenNames"), (field("Forename"), "you.givenName"),
