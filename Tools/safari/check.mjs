@@ -36,7 +36,10 @@ const textOf = (shown, name) => shown?.nodes.find((n) => n.class.split(' ').incl
 const barText = async (page, frame) => textOf(await layer(page, 'bar', frame), 'bar') ?? '';
 const waitForBar = (page, pattern, frame, ms) => until(async () => { const text = await barText(page, frame); return pattern.test(text) && text; }, ms);
 const tap = async (page, kind, name, frame) => {
-    const node = await until(async () => (await layer(page, kind, frame))?.nodes.find((n) => n.class.split(' ').includes(name) || n.text === name));
+    const look = async () => (await layer(page, kind, frame))?.nodes.find((n) => n.class.split(' ').includes(name) || n.text === name);
+    // The button rises into its place: two looks find it there once it's still.
+    let last;
+    const node = await until(async () => { const before = last; last = await look(); return last && JSON.stringify(last.box) === JSON.stringify(before?.box) && last; });
     if (!node) { failures.push(`Nothing to tap: ${name}`); return; }
     await page.touchscreen.tap(node.box.x + node.box.width / 2, node.box.y + node.box.height / 2);
 };
