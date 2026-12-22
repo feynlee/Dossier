@@ -39,7 +39,7 @@ Design system and architecture: https://claude.ai/artifact/5s2cvvfakSxCnfqp95FNk
 | Folder | What |
 | --- | --- |
 | `Dossier/App` | Entry point, `VaultStore` (shared SwiftData container), tabs, `AppLock` (whole-app lock and app-switcher cover) |
-| `Dossier/DesignSystem` | Indigo tint tokens, `BadgedTile`, `MaskedValueView` |
+| `Dossier/DesignSystem` | Indigo tint tokens, `BadgedTile`, `RevealState` (the numbers that a page shows after Face ID) |
 | `Dossier/Models` | SwiftData `SourceDocument`, `Fact`, `TravelEvent`; `FactKey`, `DocumentKind` |
 | `Dossier/Security` | `VaultKeys` (Keychain AES key + Secure Enclave key), `Sealer`, Face ID, `VaultReader` |
 | `Dossier/Scan` | Camera and live page detection (`ScanCamera`, adapted from BillSplit), `ScannedPage` (perspective-corrected pages, PDF), `ScanSession` (auto-capture, retake), `ScanFolders` (iCloud Drive folders), `DocumentScanner` screens, `PageEditor` (edit a file's pages) |

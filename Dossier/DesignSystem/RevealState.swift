@@ -1,39 +1,6 @@
 import LocalAuthentication
 import SwiftUI
 
-/// A sensitive value: shown in full while Dossier is unlocked. Masked as `•••• •• 4821` in a chip only when
-/// the unlock can't open numbers (the app lock is off, or you unlocked with the passcode); one Face ID then
-/// opens every number until the app locks.
-struct MaskedValueView: View {
-    let masked: String
-    let revealed: String?
-    let onReveal: () -> Void
-
-    var body: some View {
-        if let revealed {
-            Text(revealed)
-                .font(.dsFieldValue)
-                .textSelection(.enabled)
-        } else {
-            Button(action: onReveal) {
-                HStack(spacing: 8) {
-                    Text(masked)
-                        .font(.dsFieldValue)
-                        .foregroundStyle(.primary)
-                    Image(systemName: "faceid")
-                        .font(.footnote)
-                        .foregroundStyle(Color.dsTint)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color(uiColor: .systemGray), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Masked. Reveal with Face ID")
-        }
-    }
-}
-
 /// Session state for revealed sensitive values on one screen.
 @Observable
 final class RevealState {
