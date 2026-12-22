@@ -205,10 +205,14 @@ struct WalletCard: View {
     }
 
     private var topRow: some View {
-        HStack(spacing: 8) {
+        // Large text only has room for the name. The number and the date are in the lower part.
+        let isLarge = typeSize.isAccessibilitySize
+        return HStack(spacing: 8) {
             Text(card.title)
                 .font(.headline)
                 .lineLimit(1)
+                // Whose it is comes last.
+                .minimumScaleFactor(isLarge ? 0.6 : 0.85)
             Spacer(minLength: 4)
             ZStack(alignment: .trailing) {
                 HStack(spacing: 7) {
@@ -218,7 +222,7 @@ struct WalletCard: View {
                             .foregroundStyle(WalletColors.expiringSymbol)
                             .accessibilityLabel("Expires soon")
                     }
-                    if let number = card.number {
+                    if let number = card.number, !isLarge {
                         FieldValueReader(value: number) { number in
                             Text(number)
                                 .font(.system(.subheadline, design: .monospaced).weight(.medium))
@@ -227,9 +231,9 @@ struct WalletCard: View {
                         }
                     }
                 }
-                .opacity(isFront ? 0 : 1)
-                .accessibilityHidden(isFront)
-                if card.isExpiring, let expires = card.expires {
+                .opacity(isFront && !isLarge ? 0 : 1)
+                .accessibilityHidden(isFront && !isLarge)
+                if card.isExpiring, let expires = card.expires, !isLarge {
                     Label("Expires \(expires)", systemImage: "clock")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(WalletColors.expiringText)
@@ -259,7 +263,8 @@ struct WalletCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityHidden(!isFront)
+        // Else VoiceOver says the number of the top row.
+        .accessibilityHidden(!isFront && !typeSize.isAccessibilitySize)
     }
 
     private func field(_ label: String, _ value: String, font: Font) -> some View {

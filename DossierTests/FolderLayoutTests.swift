@@ -93,6 +93,17 @@ struct FolderLayoutTests {
         #expect(PaperGrid([], metrics: phone).frames.isEmpty)
     }
 
+    @Test func veryLargeTextHasItsRoom() {
+        // The largest text size: 49 and 44 points in place of 15 and 13. A line is about 1.2 times as high.
+        let large = VaultMetrics(screen: phone.screen, top: phone.top, text: 1.6, smallText: 49.0 / 15), lines: CGFloat = 1.2 * (49 + 44)
+        let grid = PaperGrid([.init(title: "Cards", aspects: [1.5, 1.5])], metrics: large, columns: 1)
+        let gap: CGFloat = grid.frames[1].minY - grid.frames[0].maxY
+        #expect(gap > PaperGrid.captionGap + lines, "The next paper doesn't lie on the second line of the name")
+        #expect(grid.frames[0].minY - grid.headings[0].y > 6 + 1.2 * 49, "Nor the first one on the heading")
+        #expect(FolderStack.lineHeight(large) > lines, "A document that the search found")
+        #expect(FolderStack.lineHeight(phone) == 46)
+    }
+
     @Test func eachKindOfPaperStartsUnderItsHeading() {
         let grid = PaperGrid([.init(title: "Cards", aspects: [1.5, 1.5, 1.5]), .init(title: "None", aspects: []), .init(title: "Letters", aspects: [0.77])], metrics: phone)
         #expect(grid.headings.map(\.title) == ["Cards", "Letters"])

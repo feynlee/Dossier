@@ -252,6 +252,8 @@ struct VaultSearchBar: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
+        // Larger text is higher than the field.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .glassEffect(.regular.interactive(), in: Capsule())
     }
 }
