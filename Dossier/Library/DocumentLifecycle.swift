@@ -25,11 +25,6 @@ nonisolated enum DocumentLifecycle {
             case .expired, .renewed: true
             }
         }
-
-        var isRenewed: Bool {
-            if case .renewed = self { return true }
-            return false
-        }
     }
 
     struct Entry: Hashable, Sendable {
