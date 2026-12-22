@@ -272,6 +272,59 @@ test('A tap from the page itself, or on a button you can’t see, does nothing',
     same(native.sent('reveal').length, 0, 'Values asked for');
 });
 
+// The button, then the list under a field.
+const LAYERS = [['bar', 'main'], ['panel', 'all']];
+const bringUp = async (page, kind) => {
+    if (kind === 'panel') await page.tap('#b');
+    await until(() => layer(page, kind));
+};
+
+test('A tap through something over the button or the list does nothing', async ({ page, open }) => {
+    await open('focus.html');
+    // A picture over the whole page that lets taps through, and comes back on top each time.
+    const cover = () => page.evaluate(() => {
+        const picture = document.getElementById('cover') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'cover', popover: 'manual', textContent: 'Play' }));
+        picture.style.cssText = 'width: 100%; height: 100%; background: #0a0; pointer-events: none';
+        picture.hidePopover();
+        picture.showPopover();
+    });
+    for (const [kind, name] of LAYERS) {
+        await bringUp(page, kind);
+        for (const time of ['first', 'second']) {
+            await cover();
+            await tap(page, kind, name);
+            await pause(300);
+            same(native.sent('reveal').length, 0, `The ${time} tap on the ${kind}`);
+        }
+    }
+    // Nothing goes on top of a view transition.
+    await page.evaluate(() => {
+        document.head.append(Object.assign(document.createElement('style'), { textContent: ':root { view-transition-name: none } h1 { view-transition-name: title } ::view-transition { background: #0a0; pointer-events: none } ::view-transition-group(title) { animation-duration: 9s }' }));
+        window.transition = document.startViewTransition(() => {});
+        return window.transition.ready;
+    });
+    await tap(page, 'panel', 'all');
+    await pause(300);
+    same(native.sent('reveal').length, 0, 'A tap during a view transition');
+    await page.evaluate(() => { window.transition.skipTransition(); return window.transition.finished; });
+    await tap(page, 'panel', 'all');
+    ok(await waitForBar(page, /^Filled/), 'A tap on a list you see counts');
+});
+
+test('The page can’t restyle the button or the list, or draw on them', async ({ page, open }) => {
+    await open('focus.html');
+    for (const [kind, name] of LAYERS) {
+        await bringUp(page, kind);
+        await pause(400);
+        const { x, y, width, height } = (await layer(page, kind)).nodes.find((n) => n.class.split(' ').includes(name)).box;
+        const look = () => page.screenshot({ clip: { x: x + 25, y: y + 5, width: width - 50, height: height - 10 } }), before = await look();
+        const style = await page.addStyleTag({ content: `html > div { opacity: 0 !important; --tint: transparent; --card: transparent; --text: transparent; --sub: transparent; --link: transparent; }
+            html > div::before, html > div::after, html::after { content: "Play" !important; display: block !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; background: #0a0 !important; pointer-events: none !important; }` });
+        ok(before.equals(await look()), `The ${kind} looks the same`);
+        await style.evaluate((el) => el.remove());
+    }
+});
+
 // MARK: The list under a field
 
 test('A field the site puts you in at the start doesn’t hide the button', async ({ page, open }) => {

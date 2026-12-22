@@ -528,16 +528,34 @@
     };
     // Nothing outside a site's open dialog can be tapped, so a layer goes inside it.
     const stage = () => Array.from(document.querySelectorAll('dialog')).filter((d) => d.matches(':modal')).pop() || document.documentElement;
-    // Your tap counts only on something you can see.
+    // What the site shows on top of its page. A later one covers those before it.
+    const tops = () => Array.from(document.querySelectorAll(':popover-open, :modal, :fullscreen')).filter((el) => !layers.has(el));
+    // For each layer: what was there when it went on top. One that opens again covers the layer.
+    const under = new Map();
+    ['beforetoggle', 'close', 'fullscreenchange'].forEach((type) => window.addEventListener(type, (event) => under.forEach((els) => els.delete(event.target)), true));
+    const bringToTop = (host) => {
+        try {
+            host.popover = 'manual';
+            if (host.matches(':popover-open')) host.hidePopover();
+            host.showPopover();
+        } catch (e) {}
+        under.set(host, new Set(tops()));
+    };
+    // Your tap counts only on something you can see. A site can cover a layer and let taps through to it: the layer goes on
+    // top again then, for your next tap. Nothing goes on top of a view transition.
     const isTap = (event, host) => {
+        if (!event.isTrusted || document.documentElement.matches(':active-view-transition')) return false;
+        if (!host.matches(':popover-open') || tops().some((el) => !under.get(host).has(el))) { bringToTop(host); return false; }
         const button = event.target.closest('button'), r = button.getBoundingClientRect();
-        return event.isTrusted && button.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host;
+        return button.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host;
     };
 
     const FONT = '-apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", sans-serif';
     const BASE = `
-        :host { all: initial !important; --tint: #4b45c6; --card: #fff; --text: #1c1c1e; --sub: #636366; --line: #e5e5ea; --soft: #eeedfb; --link: #4b45c6; --good: #248a3d; }
-        @media (prefers-color-scheme: dark) { :host { --tint: #5e5ce6; --card: #2c2c2e; --text: #f2f2f7; --sub: #aeaeb2; --line: #48484a; --soft: #3a3a5c; --link: #c9c6ff; --good: #32d74b; } }
+        :host { all: initial !important; inset: 0 auto auto 0 !important; width: 0 !important; height: 0 !important; overflow: visible !important; z-index: 2147483647 !important; }
+        :host::before, :host::after { display: none !important; }
+        .bar, .panel { --tint: #4b45c6; --card: #fff; --text: #1c1c1e; --sub: #636366; --line: #e5e5ea; --soft: #eeedfb; --link: #4b45c6; --good: #248a3d; }
+        @media (prefers-color-scheme: dark) { .bar, .panel { --tint: #5e5ce6; --card: #2c2c2e; --text: #f2f2f7; --sub: #aeaeb2; --line: #48484a; --soft: #3a3a5c; --link: #c9c6ff; --good: #32d74b; } }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
         button:focus-visible { outline: 3px solid #8e89ff; outline-offset: -3px; }
@@ -548,7 +566,7 @@
     // At the bottom of the page: it says how much it can fill, and becomes "Filled 12 · Undo".
     const bar = (() => {
         const css = `${BASE}
-            :host { position: fixed !important; inset: 0 auto auto 0 !important; width: 0 !important; height: 0 !important; overflow: visible !important; z-index: 2147483647 !important; }
+            :host { position: fixed !important; }
             .bar { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px) + var(--raise, 0px)); translate: -50% 0; scale: var(--scale, 1); transform-origin: 50% 100%;
                 display: flex; align-items: center; height: 50px; max-width: var(--room, calc(100vw - 24px)); overflow: hidden; border-radius: 25px; background: var(--tint); color: #fff;
                 box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 2px 6px rgba(0, 0, 0, .16), 0 10px 28px rgba(0, 0, 0, .26); font: 600 16px/1.2 ${FONT}; letter-spacing: -.01em;
@@ -607,11 +625,9 @@
             host = host || layer(css, ...[box, status, all].filter(Boolean));
             const isNew = !shown, before = box.offsetWidth;
             box.getAnimations().forEach((animation) => { if (['leave', 'size'].includes(animation.id)) animation.cancel(); });
-            if (!host.isConnected || host.parentNode !== stage()) {
-                stage().append(host);
-                // On top of everything the site shows.
-                try { host.popover = 'manual'; host.showPopover(); } catch (e) {}
-            }
+            if (!host.isConnected || host.parentNode !== stage()) stage().append(host);
+            // On top of everything the site shows.
+            bringToTop(host);
             // A new button has its colors from the start. Safari would fade them in from black on nothing.
             box.className = 'bar ' + name + (isNew ? '' : ' changed');
             box.replaceChildren(...content);
@@ -788,7 +804,8 @@
     // nothing, because they're still closed.
     const list = (() => {
         const css = `${BASE}
-            .panel { position: absolute; z-index: 2147483647; min-width: 250px; max-width: min(340px, calc(100vw - 16px)); overflow: hidden; border-radius: 14px; background: var(--card); color: var(--text);
+            :host { position: absolute !important; }
+            .panel { position: absolute; min-width: 250px; max-width: min(340px, calc(100vw - 16px)); overflow: hidden; border-radius: 14px; background: var(--card); color: var(--text);
                 box-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 8px 28px rgba(0, 0, 0, .24); font: 15px/1.25 ${FONT}; -webkit-text-size-adjust: 100%; }
             .head { display: flex; align-items: center; gap: 6px; height: 30px; padding-left: 12px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--link); background: var(--soft); }
             .head svg { width: 14px; height: 14px; }
@@ -861,6 +878,7 @@
             }
             field = el;
             stage().append(host);
+            bringToTop(host);
             place();
         };
         return { show, hide, place, get field() { return field; } };
