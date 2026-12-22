@@ -1,0 +1,417 @@
+import Foundation
+
+/// The answer to what you type in the Vault's search: one fact, and the document it's from.
+///
+/// Plain rules on the facts that Siri uses, so it's there at once and offline, and nothing is made up. When it
+/// isn't clear what you ask for, there's no answer. A document's name ("passport", "Mei's EAD") finds the
+/// document, and nothing more.
+nonisolated struct VaultAnswer: Equatable, Sendable {
+    var main: VaultFact
+    /// Other facts that fit what you typed, three at most.
+    var others: [VaultFact] = []
+
+    var facts: [VaultFact] { [main] + others }
+}
+
+/// One fact of an answer, as the card writes it.
+nonisolated struct VaultFact: Equatable, Sendable, Identifiable {
+    enum Doubt: Sendable { case notSure, disagreement }
+
+    let id: String
+    /// "Passport number · Li". The name is there only when the vault has documents of more people.
+    let label: String
+    /// An ordinary value, with dates as "14 Mar 2029". Nil for a number, which stays sealed until a view draws it.
+    let text: String?
+    /// More about it, under the value: "In 3 months", or the dates of three doses.
+    var detail: String?
+    /// A number or a date, for letters that can't be mixed up.
+    var isCode = false
+    var doubt: Doubt?
+    let person: String
+    let source: KnowledgeSource
+    /// "Passport · Li".
+    let sourceLabel: String
+    /// "Expired 2 Apr 2019", when its document isn't in use any more.
+    var ended: String?
+    /// Where the value is stored, to open its document there.
+    let field: String
+    let factID: String?
+
+    var isNumber: Bool { text == nil }
+}
+
+// MARK: Finding
+
+nonisolated extension VaultAnswer {
+    /// The answer to `text`. Nil when it isn't clearly asked for.
+    static func find(_ text: String, in knowledge: Knowledge) -> VaultAnswer? {
+        if let answer = VaultQuestion(text, knowledge).answer { return answer }
+        guard let before = beforeUnfinishedWord(text, in: knowledge) else { return nil }
+        return VaultQuestion(before, knowledge).answer
+    }
+
+    /// The documents that `text` names and nothing more, by content hash: "Mei's EAD", "our lease", "where is my
+    /// passport". The words of a question aren't in any document, so the search can't find these on its own.
+    static func documents(named text: String, in knowledge: Knowledge) -> Set<String> {
+        VaultQuestion(text, knowledge).namedDocuments
+    }
+
+    /// Questions that have an answer in these documents, to try: "my passport number".
+    static func examples(in knowledge: Knowledge, limit: Int = 3) -> [String] {
+        let family = knowledge.people.first { !$0.isOwner }?.name.possessive
+        let questions = [
+            "My passport number", family.map { "\($0) passport number" }, "When does my license expire", family.map { "\($0) birthday" },
+            "How much is my rent", "What expires next", "My address", "My A-Number",
+        ]
+        return Array(questions.compactMap { $0 }.filter { find($0, in: knowledge) != nil }.prefix(limit))
+    }
+
+    /// "Rent at p" on the way to "Rent at Pine Ave": the text before the last word, while that word can still become
+    /// one of your documents' words. So an answer stays while you type on, and doesn't come and go with each letter.
+    private static func beforeUnfinishedWord(_ text: String, in knowledge: Knowledge) -> String? {
+        let words = text.split(separator: " ")
+        guard words.count > 1, let last = words.last, text.hasSuffix(last) else { return nil }
+        let start = last.lowercased()
+        let isName = knowledge.people.contains { $0.name.lowercased().hasPrefix(start) }
+        // From four letters on, the start of a word finds it already.
+        let isWord = start.count < 4 && (KnowledgeQuestion.stopWords.contains { $0.hasPrefix(start) } || knowledge.topics.contains { $0.terms.contains { $0.hasPrefix(start) } })
+        return isName || isWord ? words.dropLast().joined(separator: " ") : nil
+    }
+}
+
+/// What you typed, read as a question about your documents.
+private nonisolated struct VaultQuestion {
+    let knowledge: Knowledge
+    /// Its words as you typed them.
+    private let raw: Set<String>
+    private let typed: KnowledgeQuestion
+    /// Without the words that only say whose: "my wife's birthday" is Mei's birthday.
+    private let question: KnowledgeQuestion
+    /// The people it names. Empty when it doesn't say whose.
+    private let named: [String]
+    private let isMine: Bool
+
+    init(_ text: String, _ knowledge: Knowledge) {
+        self.knowledge = knowledge
+        // iOS types a curly apostrophe.
+        let text = text.replacingOccurrences(of: "’", with: "'")
+        let typed = KnowledgeQuestion(text, knowledge: knowledge)
+        let raw = Set(KnowledgeText.words(text))
+        let owner = knowledge.owner?.lowercased() ?? ""
+        let isOwnerNamed = raw.contains(owner) || raw.contains(owner + "'s") || raw.contains(owner + "s")
+        // Without a name in it, the question is about the owner.
+        let named = typed.people != [knowledge.owner].compactMap { $0 } || isOwnerNamed ? typed.people : []
+        var question = typed
+        let relations = Set(knowledge.people.filter { named.contains($0.name) }.compactMap(\.relation).flatMap(KnowledgeTerms.relationWords))
+        question.words.removeAll { relations.contains($0) }
+        (self.raw, self.typed, self.question, self.named) = (raw, typed, question, named)
+        isMine = !raw.isDisjoint(with: ["my", "i", "mine", "me", "am", "i'm"])
+    }
+
+    var answer: VaultAnswer? {
+        guard !question.words.isEmpty, !isDocumentName else { return nil }
+        return comingUp ?? trips ?? home ?? move ?? fact
+    }
+
+    // MARK: Documents by name
+
+    /// Words that go with a document without saying which.
+    private static let documentWords: Set<String> = [
+        "document", "documents", "card", "cards", "file", "files", "paper", "papers", "pdf", "scan", "copy", "photo", "picture", "where", "where's",
+        "open", "new", "old", "current", "latest", "last", "s",
+    ]
+
+    private struct Document {
+        let id: String
+        let person: String
+        let kind: DocumentKind
+        /// What people call its kind, and the words of its title.
+        let kindWords: Set<String>
+        let words: Set<String>
+    }
+
+    private var documents: [Document] {
+        var found: [String: Document] = [:]
+        for topic in knowledge.topics {
+            for source in topic.claims.map(\.source) where found[source.documentID] == nil {
+                let kind = source.kind.everydayWords
+                found[source.documentID] = Document(id: source.documentID, person: topic.person, kind: source.kind, kindWords: kind, words: kind.union(KnowledgeText.words(source.title)))
+            }
+        }
+        return Array(found.values)
+    }
+
+    /// Whether the words are a document's name: the search finds it, and there's nothing to answer. "My insurance"
+    /// can still ask for more than the document called Insurance card; "my passport" can't.
+    private var isDocumentName: Bool {
+        let words = question.words.filter { !Self.documentWords.contains($0) }
+        let asks = !raw.isDisjoint(with: ["my", "what", "what's", "whats", "who", "who's", "how", "when", "is", "was", "did", "does"])
+        return documents.contains { document in
+            words.allSatisfy { Self.matches($0, asks ? document.kindWords : document.words) }
+        }
+    }
+
+    var namedDocuments: Set<String> {
+        let words = question.words.filter { !Self.documentWords.contains($0) }
+        // Some of it has to say which: a name, or a word of the document.
+        guard !words.isEmpty || !named.isEmpty else { return [] }
+        let people = !named.isEmpty ? named : isMine ? [knowledge.owner].compactMap { $0 } : []
+        return Set(documents.filter { document in
+            (people.isEmpty || people.contains(document.person)) && words.allSatisfy { Self.matches($0, document.words) }
+        }.map(\.id))
+    }
+
+    /// The word, or the start of it: "pass" while you type "passport".
+    private static func matches(_ word: String, _ words: Set<String>) -> Bool {
+        words.contains(word) || word.count >= 3 && words.contains { $0.hasPrefix(word) }
+    }
+
+    // MARK: One fact
+
+    private var fact: VaultAnswer? {
+        let matches = matches
+        guard let top = matches.first, !isTie(matches) else { return nil }
+        guard var main = fact(top.topic) else { return nil }
+        if question.wantsCount, top.topic.behavior == .event { main = count(top.topic) ?? main }
+
+        var others: [VaultFact] = []
+        var topics = [top.topic]
+        func add(_ topic: KnowledgeTopic) {
+            guard others.count < 3, !topics.contains(where: { RuleAnswerer.sameAnswer($0.current?.value, topic.current?.value) }), let fact = fact(topic) else { return }
+            topics.append(topic)
+            others.append(fact)
+        }
+        // The same for the rest of the family, when you didn't say whose.
+        if named.isEmpty, !isMine {
+            for topic in knowledge.topics where topic.person != top.topic.person && Self.kind(of: topic) == Self.kind(of: top.topic) { add(topic) }
+        }
+        for match in matches.dropFirst() where match.score > top.score * 0.5 { add(match.topic) }
+        return VaultAnswer(main: main, others: others)
+    }
+
+    /// The topics that are about all of what you typed, best first.
+    private var matches: [KnowledgeMatch] {
+        let found = fitting(question)
+        guard found.isEmpty else { return found }
+        // "Passport number" when only Mei has one, or a fact about your wife in a document of yours.
+        guard (named.isEmpty && !isMine) || question.words != typed.words else { return [] }
+        var everyone = typed
+        everyone.isEveryone = true
+        return fitting(everyone)
+    }
+
+    private func fitting(_ question: KnowledgeQuestion) -> [KnowledgeMatch] {
+        KnowledgeSearch.search(question, in: knowledge, limit: 24).filter { match in
+            match.topic.current != nil && RuleAnswerer.covers(match.topic, question) && asks(question, for: match.topic)
+        }
+    }
+
+    /// Whether the words ask for this fact, and don't only name its document: "passport number", not "passport".
+    private func asks(_ question: KnowledgeQuestion, for topic: KnowledgeTopic) -> Bool {
+        guard question.words.contains(where: { !RuleAnswerer.genericWords.contains($0) }) else { return false }
+        let field = Self.fieldWords(of: topic)
+        let sources = topic.current.map { [$0.source] } ?? []
+        let name = sources.reduce(into: Set<String>()) { $0.formUnion($1.kind.everydayWords.union(KnowledgeText.words($1.title))) }
+        let asked = Set(question.words)
+        // "Rent" is the rent, also when a document has it in its title.
+        if field.exact.isSubset(of: asked) { return true }
+        return question.words.contains { word in
+            !name.contains(word) && (field.all.contains(word) || !KnowledgeTerms.related(word).isDisjoint(with: field.all)
+                || word.count >= 4 && field.all.contains { $0.count >= 4 && ($0.hasPrefix(word) || word.hasPrefix($0)) })
+        }
+    }
+
+    /// The words for a topic's fact, without the ones for its document.
+    private static func fieldWords(of topic: KnowledgeTopic) -> (exact: Set<String>, all: Set<String>) {
+        let parts = topic.name.components(separatedBy: " · ")
+        let exact = Set(KnowledgeText.words(parts.count > 1 ? parts.dropFirst().joined(separator: " ") : topic.name))
+        var all = exact
+        if topic.id.contains("|vaccine|"), let family = topic.id.components(separatedBy: "|").last {
+            all.formUnion(KnowledgeVaccines.synonyms(family).flatMap(KnowledgeText.words))
+        } else if topic.behavior == .event {
+            let sources = topic.claims.flatMap { KnowledgeText.words($0.source.title) } + KnowledgeText.words(parts[0])
+            all.formUnion(Set(topic.terms).subtracting(sources))
+        } else if let key = topic.current.flatMap({ FactKey(rawValue: $0.field) }) {
+            all.formUnion(KnowledgeText.words(key.label))
+        }
+        return (exact, all)
+    }
+
+    /// Too close to call, and they don't say the same. The same fact of two people isn't a tie: each has its name.
+    private func isTie(_ matches: [KnowledgeMatch]) -> Bool {
+        guard let top = matches.first else { return false }
+        return matches.dropFirst().contains { match in
+            match.score > top.score * 0.92 && !RuleAnswerer.sameAnswer(match.topic.current?.value, top.topic.current?.value)
+                && (match.topic.person == top.topic.person || Self.kind(of: match.topic) != Self.kind(of: top.topic))
+        }
+    }
+
+    /// A topic without its person: "passport|documentNumber".
+    private static func kind(of topic: KnowledgeTopic) -> Substring {
+        topic.id.drop { $0 != "|" }
+    }
+
+    // MARK: More than one fact
+
+    /// "What expires next", "expiring": the documents that end, the next one first.
+    private var comingUp: VaultAnswer? {
+        let ending: Set = ["expire", "expires", "expiring", "expiry", "expiration", "ends", "ending", "renew", "renewal"]
+        let filler: Set = ["next", "soon", "first", "end", "before", "need", "document", "documents", "card", "cards", "anything", "something", "what", "when"]
+        let words = question.words.filter { !$0.allSatisfy(\.isNumber) }
+        guard words.contains(where: ending.contains), words.allSatisfy({ ending.contains($0) || filler.contains($0) }) else { return nil }
+        let people = !named.isEmpty ? named : isMine ? [knowledge.owner].compactMap { $0 } : []
+        let facts = RuleAnswerer.upcoming(question, knowledge)
+            .filter { people.isEmpty || people.contains($0.topic.person) }
+            .prefix(4).compactMap { fact($0.topic) }
+        return facts.first.map { VaultAnswer(main: $0, others: Array(facts.dropFirst())) }
+    }
+
+    /// Days away in a year, or trips since one.
+    private var trips: VaultAnswer? {
+        guard let count = RuleAnswerer.tripCount(question, knowledge),
+              let topic = knowledge.topics.first(where: { question.people.contains($0.person) && $0.id.hasSuffix("|travel|trips") }),
+              let claim = topic.current else { return nil }
+        switch count {
+        case .days(let days, let trips, let year):
+            return VaultAnswer(main: fact(topic, claim, label: "Days outside the US in \(year)", text: "\(days) \(days == 1 ? "day" : "days")",
+                                          detail: trips > 1 ? "\(trips) trips" : nil))
+        case .trips(let trips, let since):
+            return VaultAnswer(main: fact(topic, claim, label: since.map { "Trips abroad since \($0)" } ?? "Trips abroad", text: "\(trips)"))
+        }
+    }
+
+    /// "How many flu shots": the number, and when they were.
+    private func count(_ topic: KnowledgeTopic) -> VaultFact? {
+        let claims = RuleAnswerer.counted(in: topic, question)
+        guard let claim = claims.first else { return nil }
+        let dates = claims.compactMap(\.date).sorted().map(\.display)
+        let name = topic.name.components(separatedBy: " · ").last ?? topic.name
+        return fact(topic, claim, label: topic.id.contains("|vaccine|") ? "\(name) doses" : name, text: "\(claims.count)", detail: KnowledgeSpeech.list(dates))
+    }
+
+    /// "Where did I live in 2021".
+    private var home: VaultAnswer? {
+        guard let year = question.year, let found = RuleAnswerer.addressInYear(question, knowledge) else { return nil }
+        return single(found, label: "Address in \(year)")
+    }
+
+    /// "When did we move out of Pine Ave": the end of that lease.
+    private var move: VaultAnswer? { RuleAnswerer.moveDate(question, knowledge).flatMap { single($0) } }
+
+    private func single(_ answer: KnowledgeAnswer, label: String? = nil) -> VaultAnswer? {
+        guard let topic = answer.topicIDs.first.flatMap(knowledge.topic), let claim = topic.claims.first(where: { answer.sources.contains($0.source) }) else { return nil }
+        return VaultAnswer(main: fact(topic, claim, label: label))
+    }
+
+    // MARK: Writing it
+
+    private func fact(_ topic: KnowledgeTopic) -> VaultFact? {
+        RuleAnswerer.picked(from: topic, question).map { fact(topic, $0) }
+    }
+
+    private func fact(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, label: String? = nil, text: String? = nil, detail: String? = nil) -> VaultFact {
+        let today = knowledge.today
+        let isEdited = claim.source.kind == .addedByYou
+        // A lease is the household's.
+        let isShared = claim.source.kind == .lease || knowledge.people.count < 2
+        let label = label ?? Self.label(of: topic, claim, today: today)
+        let isHidden = claim.value.isSensitive && text == nil
+        let key = FactKey(rawValue: claim.field)
+        let value = isHidden ? nil : text ?? Self.written(topic.behavior == .event && claim.value.text?.isEmpty != false ? claim.date?.display ?? "" : claim.value.text ?? claim.value.spoken)
+        var fact = VaultFact(
+            id: "\(topic.id)#\(claim.id)", label: isShared ? label : "\(label) · \(topic.person)", text: value, detail: detail,
+            person: topic.person, source: claim.source,
+            sourceLabel: isShared || isEdited ? claim.source.title : "\(claim.source.title) · \(topic.person)",
+            field: claim.field, factID: claim.value.factID
+        )
+        fact.isCode = isHidden || (text == nil && (key?.isMonospaced == true || value.map(Self.isCode) == true))
+        if claim.value.strength == .doubtful {
+            fact.doubt = .notSure
+        } else if topic.isConflict {
+            fact.doubt = .disagreement
+        }
+        guard text == nil else { return fact }
+        let date = claim.value.text.flatMap(KnowledgeText.date)
+        let isEnd = key.map { [.expiryDate, .validUntil, .leaseEndDate, .admitUntil].contains($0) } ?? false
+        if isEnd, let date {
+            fact.detail = Self.away(date, from: today)
+        } else if topic.id.hasSuffix("|identity|dateOfBirth"), let date, date < today {
+            let years = today.year - date.year - ((today.month, today.day) < (date.month, date.day) ? 1 : 0)
+            fact.detail = years == 1 ? "1 year old" : years > 1 ? "\(years) years old" : nil
+        }
+        // An old passport still has the right birth date.
+        if !isEnd, topic.behavior != .identity, topic.behavior != .event, let end = claim.validUntil, end < today {
+            let isCard = [.passport, .greenCard, .employmentAuthorization, .visa, .driversLicense, .stateID, .other].contains(claim.source.kind)
+            fact.ended = "\(isCard ? "Expired" : "Ended") \(end.display)"
+        }
+        return fact
+    }
+
+    /// "Passport number", "Lease ends", "Rent", "Mother’s maiden name".
+    private static func label(of topic: KnowledgeTopic, _ claim: KnowledgeClaim, today: SimpleDate) -> String {
+        let parts = topic.name.components(separatedBy: " · ")
+        guard parts.count > 1, let last = parts.last else { return topic.name }
+        let group = parts[0]
+        if topic.id.contains("|vaccine|") { return "\(last), last dose" }
+        switch topic.behavior {
+        case .event: return last == "Trips abroad" ? "Last trip abroad" : last
+        case .identity, .state: return "\(group.possessive) \(last.prefix(1).lowercased())\(last.dropFirst())"
+        case .credential: break
+        }
+        let isPast = claim.value.text.flatMap(KnowledgeText.date).map { $0 < today } ?? false
+        switch FactKey(rawValue: claim.field) {
+        case .documentNumber? where claim.source.kind != .i94 && claim.source.kind != .uscisNotice: return "\(group) number"
+        case .expiryDate?: return "\(group) \(isPast ? "expired" : "expires")"
+        case .issueDate?: return "\(group) issued"
+        case .leaseStartDate?: return isPast ? "Lease started" : "Lease starts"
+        case .leaseEndDate?: return isPast ? "Lease ended" : "Lease ends"
+        case .validFrom?, .validUntil?, .uscisCategory?, .licenseClass?, .issuingAuthority?: return "\(group) \(last.lowercased())"
+        default: return last
+        }
+    }
+
+    /// Dates as "14 Mar 2029", also inside a longer value.
+    private static func written(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#/\b\d{4}-\d{2}-\d{2}\b/#) { SimpleDate(iso: String($0.output))?.display ?? String($0.output) }
+    }
+
+    /// A date alone, or something like "0047731" or "GRP-90".
+    private static func isCode(_ text: String) -> Bool {
+        if text.wholeMatch(of: #/\d{1,2} [A-Z][a-z]{2} \d{4}/#) != nil { return true }
+        return text.count >= 5 && text.contains(where: \.isNumber) && text.allSatisfy { $0.isNumber || $0.isUppercase || $0 == "-" }
+    }
+
+    /// "In 12 days", "In 3 months", "2 years ago".
+    static func away(_ date: SimpleDate, from today: SimpleDate) -> String? {
+        let days = KnowledgeText.days(from: today, to: date)
+        func written(_ count: Int, _ unit: String) -> String { "\(count) \(unit)\(count == 1 ? "" : "s")" }
+        let length: String
+        switch abs(days) {
+        case 0: return "Today"
+        case 1: return days > 0 ? "Tomorrow" : "Yesterday"
+        case ..<60: length = written(abs(days), "day")
+        case ..<730: length = written(Int((Double(abs(days)) / 30.44).rounded(.down)), "month")
+        default: length = written(Int((Double(abs(days)) / 365.25).rounded(.down)), "year")
+        }
+        return days > 0 ? "In \(length)" : "\(length) ago"
+    }
+}
+
+private nonisolated extension DocumentKind {
+    /// What people call a document of this kind.
+    var everydayWords: Set<String> {
+        let names: [String] = switch self {
+        case .passport: ["passport", "passports"]
+        case .greenCard: ["green", "card", "permanent", "resident", "gc", "i-551"]
+        case .employmentAuthorization: ["ead", "card", "work", "permit", "employment", "authorization", "i-766"]
+        case .visa: ["visa", "visas"]
+        case .driversLicense: ["driver", "drivers", "driver's", "driving", "license", "licence", "dl"]
+        case .stateID: ["state", "id"]
+        case .lease: ["lease", "leases", "rental", "tenancy", "agreement", "contract"]
+        case .uscisNotice: ["uscis", "notice", "i-797"]
+        case .i94: ["i-94", "i94", "record", "travel", "history"]
+        case .other, .addedByYou: []
+        }
+        return Set(names)
+    }
+}

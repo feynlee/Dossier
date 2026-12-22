@@ -41,15 +41,11 @@ nonisolated enum RuleAnswerer {
         let topic = top.topic
         let subject = KnowledgeSpeech.subject(topic.person, knowledge: knowledge)
         if question.wantsCount, topic.behavior == .event {
-            var claims = topic.claims
-            let specific = question.words.filter { word in claims.contains { KnowledgeText.words($0.label ?? "").contains(word) } }
-            if !specific.isEmpty { claims = claims.filter { claim in specific.contains { KnowledgeText.words(claim.label ?? "").contains($0) } } }
+            let claims = counted(in: topic, question)
             let dates = claims.compactMap(\.date).sorted().map(\.spoken)
             return make("\(subject.capitalizedFirst) \(subject == "you" ? "have" : "has") \(claims.count) on file: \(dates.joined(separator: ", ")).", topic, claims)
         }
-        var picked = named(in: topic, question) ?? topic.current
-        if question.wantsPast, topic.behavior != .identity, let old = topic.others.first { picked = old }
-        guard let claim = picked else { return nil }
+        guard let claim = picked(from: topic, question) else { return nil }
         var text: String
         if topic.behavior == .event, let date = claim.date {
             text = "\(subject.possessive.capitalizedFirst) \(KnowledgeSpeech.topicName(topic)) was on \(date.spoken)" + (claim.label.map { " (\($0))" } ?? "")
@@ -97,6 +93,20 @@ nonisolated enum RuleAnswerer {
                 || word.count >= 4 && terms.contains { $0.count >= 4 && ($0.hasPrefix(word) || word.hasPrefix($0)) }
         }
         return specific.count - covered.count <= (specific.count >= 4 ? 1 : 0)
+    }
+
+    /// The claim that answers: from the document the question names, the one before for an "old" one, else today's.
+    static func picked(from topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> KnowledgeClaim? {
+        if question.wantsPast, topic.behavior != .identity, let old = topic.others.first { return old }
+        return named(in: topic, question) ?? topic.current
+    }
+
+    /// The events that "how many" is about: every dose, or only the ones of the brand or the number asked for.
+    static func counted(in topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> [KnowledgeClaim] {
+        let claims = topic.claims
+        let specific = question.words.filter { word in claims.contains { KnowledgeText.words($0.label ?? "").contains(word) } }
+        guard !specific.isEmpty else { return claims }
+        return claims.filter { claim in specific.contains { KnowledgeText.words(claim.label ?? "").contains($0) } }
     }
 
     /// The value from the document the question names, when it names one other than today's ("rent at Pine Ave").
@@ -171,17 +181,26 @@ nonisolated enum RuleAnswerer {
         )
     }
 
-    static func expiries(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
+    /// The documents that end, the next one first: by the end of the year the question names, when it names one.
+    static func upcoming(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> [(topic: KnowledgeTopic, date: SimpleDate)] {
         let keys = [FactKey.expiryDate, .validUntil, .leaseEndDate].map(\.rawValue)
         let limit = question.year.flatMap { SimpleDate(year: $0, month: 12, day: 31) }
-        let upcoming = knowledge.topics
+        // A card that says both "expires" and "valid until" ends once.
+        var seen = Set<String>()
+        return knowledge.topics
             .filter { $0.behavior == .credential && keys.contains($0.current?.field ?? "") }
-            .compactMap { topic -> (KnowledgeTopic, SimpleDate)? in
+            .compactMap { topic -> (topic: KnowledgeTopic, date: SimpleDate)? in
                 guard let date = topic.current?.value.text.flatMap(KnowledgeText.date), date >= knowledge.today else { return nil }
                 if let limit, date > limit { return nil }
                 return (topic, date)
             }
-            .sorted { $0.1 < $1.1 }
+            .sorted { $0.date < $1.date }
+            .filter { seen.insert("\($0.topic.current?.source.documentID ?? "")|\($0.date.iso)").inserted }
+    }
+
+    static func expiries(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
+        let limit = question.year.flatMap { SimpleDate(year: $0, month: 12, day: 31) }
+        let upcoming = upcoming(question, knowledge)
         guard !upcoming.isEmpty else {
             return KnowledgeAnswer(text: "Nothing on file expires\(limit.map { " before \($0.spoken)" } ?? " soon").", method: .rules, topicIDs: [], sources: [], found: true)
         }
@@ -195,23 +214,36 @@ nonisolated enum RuleAnswerer {
         )
     }
 
-    static func travel(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
+    /// What a question about trips abroad counts.
+    enum TripCount: Equatable {
+        case days(Int, trips: Int, year: Int)
+        case trips(Int, since: Int?)
+    }
+
+    static func tripCount(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> TripCount? {
         let words = Set(question.words)
         let trips = knowledge.trips.filter { question.people.contains($0.person) }
         guard !trips.isEmpty else { return nil }
         if question.wantsDays, let year = question.year, words.contains("outside") || words.contains("abroad") || words.contains("away") {
-            let days = trips.map { $0.daysAbroad(in: year, today: knowledge.today) }.reduce(0, +)
-            let count = trips.filter { $0.daysAbroad(in: year, today: knowledge.today) > 0 }.count
-            return KnowledgeAnswer(text: "In \(year) you spent \(days) days outside the US, over \(count) trip\(count == 1 ? "" : "s").",
-                                   method: .rules, topicIDs: [], sources: [], found: true)
+            let days = trips.map { $0.daysAbroad(in: year, today: knowledge.today) }
+            return .days(days.reduce(0, +), trips: days.count { $0 > 0 }, year: year)
         }
         if question.wantsCount, words.contains("trips") || words.contains("trip") {
-            let counted = trips.filter { trip in question.sinceYear.map { trip.departure.year >= $0 } ?? true }
-            let since = question.sinceYear.map { " since \($0)" } ?? ""
-            return KnowledgeAnswer(text: "You've taken \(counted.count) trip\(counted.count == 1 ? "" : "s") abroad\(since).",
-                                   method: .rules, topicIDs: [], sources: [], found: true)
+            return .trips(trips.count { trip in question.sinceYear.map { trip.departure.year >= $0 } ?? true }, since: question.sinceYear)
         }
         return nil
+    }
+
+    static func travel(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
+        let text: String
+        switch tripCount(question, knowledge) {
+        case .days(let days, let trips, let year):
+            text = "In \(year) you spent \(days) days outside the US, over \(trips) trip\(trips == 1 ? "" : "s")."
+        case .trips(let count, let since):
+            text = "You've taken \(count) trip\(count == 1 ? "" : "s") abroad\(since.map { " since \($0)" } ?? "")."
+        case nil: return nil
+        }
+        return KnowledgeAnswer(text: text, method: .rules, topicIDs: [], sources: [], found: true)
     }
 }
 
