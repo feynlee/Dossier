@@ -551,6 +551,7 @@
                 box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 2px 6px rgba(0, 0, 0, .16), 0 10px 28px rgba(0, 0, 0, .26); font: 600 16px/1.2 ${FONT}; letter-spacing: -.01em;
                 -webkit-text-size-adjust: 100%; -webkit-user-select: none; user-select: none; white-space: nowrap; }
             .main { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 4px 0 17px; min-width: 0; flex: 1 1 auto; }
+            .main:last-child { padding-right: 21px; }
             .main svg { width: 23px; height: 23px; }
             .text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
             .text > * { overflow: hidden; text-overflow: ellipsis; }
@@ -566,7 +567,7 @@
             .view { position: fixed; inset: 0; visibility: hidden; pointer-events: none; }
             .status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
             @keyframes breathe { to { opacity: .4; } }
-            @media (prefers-reduced-motion: no-preference) { .bar { transition: background-color .25s, color .25s, bottom .2s; } }
+            @media (prefers-reduced-motion: no-preference) { .bar { transition: bottom .2s; } .bar.changed { transition: background-color .25s, color .25s, bottom .2s; } }
             @media (prefers-reduced-motion: reduce) { .busy .main svg { animation: none; } }`;
         const box = make('div', { class: 'bar', role: 'region', 'aria-label': 'Dossier' }), status = make('div', { class: 'status', role: 'status' });
         const isStill = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -602,19 +603,25 @@
         const show = (name, spoken, ...content) => {
             host = host || layer(css, ...[box, status, all].filter(Boolean));
             const isNew = !shown, before = box.offsetWidth;
-            box.getAnimations().forEach((animation) => { if (animation.id === 'leave') animation.cancel(); });
+            box.getAnimations().forEach((animation) => { if (['leave', 'size'].includes(animation.id)) animation.cancel(); });
             if (!host.isConnected || host.parentNode !== stage()) {
                 stage().append(host);
                 // On top of everything the site shows.
                 try { host.popover = 'manual'; host.showPopover(); } catch (e) {}
             }
-            box.className = 'bar ' + name;
+            // A new button has its colors from the start. Safari would fade them in from black on nothing.
+            box.className = 'bar ' + name + (isNew ? '' : ' changed');
             box.replaceChildren(...content);
             status.textContent = spoken || '';
             shown = name;
             place();
             if (isNew) move(isStill() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, translate: '-50% 18px' }, { opacity: 1, translate: '-50% 0' }]);
-            else if (!isStill() && before !== box.offsetWidth) move([{ width: before + 'px' }, { width: box.offsetWidth + 'px' }]);
+            else if (!isStill() && before !== box.offsetWidth) {
+                // The words have their final width while the button grows to it. Else they end in "…" on the way.
+                const words = box.firstElementChild, room = Math.ceil(words.getBoundingClientRect().width) + 'px';
+                move([{ width: before + 'px' }, { width: box.offsetWidth + 'px' }], { id: 'size' });
+                words.animate([{ minWidth: room }, { minWidth: room }], 260);
+            }
         };
         const hide = () => {
             if (!shown) return;
