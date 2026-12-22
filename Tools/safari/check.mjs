@@ -153,6 +153,34 @@ test('Offers the next step of a form on one page, with the same Face ID', async 
     ok(await until(async () => !(await layer(page, 'bar')), 10000), 'No button without a form');
 });
 
+test('Offers the next step of a form once it has slid in', async ({ page, open }) => {
+    await open('slider.html');
+    ok(await waitForBar(page, /^Fill 2 fields/), `Only the step you see: ${await barText(page)}`);
+    await page.tap('#next');
+    ok(await waitForBar(page, /^Fill 3 fields/), `Then the next one: ${await barText(page)}`);
+});
+
+test('A form in a popover of the site stays open while it’s filled', async ({ page, open }) => {
+    await open('focus.html');
+    await page.evaluate(() => { const form = document.querySelector('form'); form.popover = 'auto'; form.showPopover(); });
+    await waitForBar(page, /^Fill 4 fields/);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 4 fields/), `Says what it did: ${await barText(page)}`);
+    ok(await page.evaluate(() => document.querySelector('form').matches(':popover-open')), 'It’s still there');
+});
+
+test('Fields you can’t see get nothing', async ({ page, open }) => {
+    await open('hidden.html');
+    ok(await waitForBar(page, /^Fill 3 fields$/), `Only what you see: ${await barText(page)}`);
+    native.delay = 700;
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Face ID/);
+    await page.evaluate(() => { document.getElementById('b').style.opacity = 0; });
+    ok(await waitForBar(page, /^Filled 2 fields/), `Says what it did: ${await barText(page)}`);
+    const held = (await valuesOf(page)).concat(await valuesOf(page.frame({ url: /frame-own/ }))).filter(([, value]) => value);
+    same(held, [['a', 'ANNA'], ['c', 'anna@example.com']], 'Not one that the site hid while Face ID showed either');
+});
+
 test('Fills a page and its frames together', async ({ page, open }) => {
     await open('frames.html');
     ok(await waitForBar(page, /^Fill 7 fields/), `One button for all: ${await barText(page)}`);

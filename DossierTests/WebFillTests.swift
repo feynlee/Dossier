@@ -243,6 +243,20 @@ extension WebFillTests {
         #expect(try await value("a", in: session) == "")
     }
 
+    /// Sites hide fields to catch robots, and some to get more than you'd give. One can also go while Face ID or the
+    /// review shows.
+    @Test func leavesFieldsThatYouCannotSee() async throws {
+        let hidden = ["opacity: .02", "filter: opacity(0)", "clip-path: inset(50%)", "height: 0; overflow: hidden", "position: fixed; left: 100vw"]
+        let session = await load(html: "<label>Family name <input id='a'></label><label>Email <input id='b'></label>"
+            + hidden.map { "<div style='\($0)'><label>Phone <input></label></div>" }.joined())
+        let catalog = FormCatalog(entries: try SamplePerson.entries(isGated: false))
+        let plan = await session.plan(for: catalog)
+        #expect(plan.fields.map(\.memoryKey) == ["id:a", "id:b"])
+        _ = try await session.webView.evaluateJavaScript("document.getElementById('b').style.opacity = 0; true")
+        #expect(await session.fill(plan.items(in: catalog), on: plan.page, from: catalog).filled == 1)
+        #expect(try await value("b", in: session) == "")
+    }
+
     /// A state that comes up after the country, and one tap takes both.
     @Test func fillsWhatComesUpAfterAChoice() async throws {
         let session = await load(html: """

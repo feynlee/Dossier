@@ -29,15 +29,65 @@
         return docs;
     };
     const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+    // Whether a box takes along what's placed on the page ("absolute") or on the screen ("fixed") in it.
+    const carries = (box, position) => {
+        const style = styleOf(box), moves = ['transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdropFilter', 'contain'];
+        return (position === 'absolute' && style.position !== 'static') || moves.some((name) => (style[name] || 'none') !== 'none') || /transform|filter|perspective/.test(style.willChange);
+    };
+    const isPlaced = (style) => /absolute|fixed/.test(style.position);
+    // A dialog or a popover, over everything else on the page.
+    const isOnTop = (box) => box.matches(':modal, :popover-open');
+    // Where a box can show, across and down the window: in the box around it, or in the one it's placed in.
+    const roomFor = (box, style) => {
+        const root = box.ownerDocument.documentElement;
+        let holder = box.parentElement;
+        while (isPlaced(style) && holder !== root && (isOnTop(box) || !carries(holder, style.position))) holder = holder.parentElement;
+        return style.position === 'fixed' && holder === root ? [[0, root.clientWidth], [0, root.clientHeight]] : lookAt(holder).inside;
+    };
+    // A shape for a box that leaves nothing of it, or less than half.
+    const SHUT = /^inset\((\S+ )*([5-9]\d|100)(\.\d+)?%|^(circle|ellipse)\(0(px|%)?\b|^polygon\((?:\w+, )?([^,]+)(, \6)*\)$/;
+    // How much of a box shines through, from 0 to 1.
+    const lightOf = (box, style) => {
+        if (SHUT.test(style.clipPath) || (isPlaced(style) && style.clip !== 'auto')) return 0;
+        const [, filter = 1] = /opacity\((.+?)\)/.exec(style.filter) || [];
+        // A list the site draws itself often has the real one on top, see-through.
+        return (box.tagName === 'SELECT' ? 1 : style.opacity * filter) * (isOnTop(box) ? 1 : lookAt(box.parentElement).light);
+    };
+    const cuts = (overflow) => /hidden|clip/.test(overflow);
+    const overlap = ([from, to], [start, end]) => [Math.max(from, start), Math.min(to, end)];
+    // Half of a field is enough to know it by.
+    const isEnough = ([from, to], [start, end]) => to - from >= Math.max(4, Math.min(40, (end - start) / 2));
+    // What you see of a box, and where the things in it show. Those that you can scroll to count.
+    const lookAtBox = (box) => {
+        const { documentElement: root, body } = box.ownerDocument, style = styleOf(box), r = box.getBoundingClientRect();
+        const size = [[r.left, r.right], [r.top, r.bottom]], scrolled = [box.scrollLeft, box.scrollTop];
+        const room = roomFor(box, style), part = room.map((range, i) => overlap(range, size[i]));
+        // A body gives its overflow to the page.
+        const isLoose = /^(inline|contents)$/.test(style.display) || (box === body && styleOf(root).overflow === 'visible');
+        const inside = [style.overflowX, style.overflowY].map((overflow, i) => isLoose || overflow === 'visible' ? room[i]
+            : cuts(overflow) || !isEnough(part[i], size[i]) ? part[i] : [size[i][0] - scrolled[i], Infinity]);
+        return { light: lightOf(box, style), isLeft: part.every((range, i) => isEnough(range, size[i])), inside };
+    };
+    const lookAtPage = (root) => {
+        const { body, defaultView: view } = root.ownerDocument, style = styleOf(root), { overflowX, overflowY } = style.overflow === 'visible' && body ? styleOf(body) : style;
+        return { light: Number(style.opacity), inside: [cuts(overflowX) ? [0, root.clientWidth] : [-view.scrollX, Infinity], cuts(overflowY) ? [0, root.clientHeight] : [-view.scrollY, Infinity]] };
+    };
+    // Many fields are in the same boxes, so each box is looked at once. That's forgotten right after.
+    const looks = new Map();
+    const lookAt = (box) => {
+        if (!looks.size) queueMicrotask(() => looks.clear());
+        if (!looks.has(box)) looks.set(box, box === box.ownerDocument.documentElement ? lookAtPage(box) : lookAtBox(box));
+        return looks.get(box);
+    };
     // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
-    const isFolded = (box) => Boolean(box) && box !== box.ownerDocument.body
-        && (((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
     const visible = (el) => {
         const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
-        if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
-        // A list the site draws itself often has the real one on top, see-through.
-        return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
+        if (r.width < 8 || r.height < 8 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('[inert], [aria-hidden=true]')) return false;
+        const { light, isLeft } = lookAt(el);
+        return isLeft && light >= .1 && (view === window || visible(view.frameElement));
     };
+    // Radio buttons and uploads are often drawn by their label.
+    const drawn = (el) => visible(el) || (/^(radio|file)$/.test(el.type) && [...el.labels, el.parentElement].some((box) => box && visible(box)));
     // The frames you can see, by their place: "2" is the third one in the page, and "2/0" the first one in that. A frame
     // from another site knows its place, but not whether you see it.
     const placeIn = (view, frame) => { let i = 0; while (i < view.length && view[i] !== frame) i += 1; return i; };
@@ -85,8 +135,6 @@
     // Every visible field: what it's called, the titles above it, and its choices.
     const scanFields = () => {
         const says = (text) => /[\p{L}\p{N}]/u.test(text || '');
-        // Radio buttons and uploads are often drawn by their label.
-        const drawn = (el) => visible(el) || Array.from(el.labels || []).some(visible) || (el.parentElement && visible(el.parentElement));
 
         // One of several boxes for one value: 503 555 0134, or a day, a month and a year.
         const isPiece = (el) => el.tagName === 'SELECT' ? Array.from(el.options).some((o) => /^(\d{1,4}|dec\w*)$/i.test(o.text.trim()))
@@ -240,7 +288,7 @@
                     if (group[el.name]) { group[el.name].push(el); return; }
                     group[el.name] = [el];
                     read.push({ type, els: group[el.name] });
-                } else if (type === 'file' || type === 'radio' ? drawn(el) : visible(el)) {
+                } else if (drawn(el)) {
                     read.push({ type, els: [el] });
                 }
             });
@@ -327,7 +375,8 @@
         // yours to make.
         const order = new Map();
         frames().forEach((doc) => doc.querySelectorAll(FIELDS).forEach((el) => order.set(el, order.size)));
-        const jobs = items.map(({ token, candidates }) => {
+        // The site can hide fields while Face ID shows. Those get nothing.
+        const jobs = items.filter(({ token }) => find(token).some(drawn)).map(({ token, candidates }) => {
             const el = find(token)[0], change = (el && el.getAttribute('onchange')) || '';
             const isList = Boolean(el) && (el.tagName === 'SELECT' || el.type === 'radio'), isCountry = isList && /country|nation/i.test([el.name, el.id, el.autocomplete].join(' '));
             const reloads = /__doPostBack/.test(change);
@@ -535,8 +584,9 @@
         ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'].forEach((type) => host.addEventListener(type, (event) => event.stopPropagation()));
         return host;
     };
-    // Nothing outside a site's open dialog can be tapped, so a layer goes inside it.
-    const stage = () => Array.from(document.querySelectorAll('dialog')).filter((d) => d.matches(':modal')).pop() || document.documentElement;
+    // Nothing outside a site's open dialog can be tapped, and a tap outside a popover closes it. So a layer goes inside
+    // the dialog, or the popover with the form.
+    const stage = () => Array.from(document.querySelectorAll('dialog, [popover]')).filter((el) => el.matches(':modal') || (el.matches(':popover-open') && el.popover !== 'manual' && el.querySelector(BOXES))).pop() || document.documentElement;
     // What the site shows on top of its page. A later one covers those before it.
     const tops = () => Array.from(document.querySelectorAll(':popover-open, :modal, :fullscreen')).filter((el) => !layers.has(el));
     // For each layer: what was there when it went on top. One that opens again covers the layer.
@@ -661,7 +711,7 @@
         const on = (el, action) => { el.addEventListener('click', (event) => { if (isTap(event, host)) action(); }); return el; };
         const line = (text, ...more) => make('span', { class: 'text' }, make('span', {}, text), ...more);
         const closing = (action) => on(make('button', { class: 'close', 'aria-label': 'Hide Dossier on this site' }, cross()), action);
-        return { place, show, hide, on, line, closing, get shown() { return shown; } };
+        return { place, show, hide, on, line, closing, get shown() { return shown; }, get stage() { return host && host.parentNode; } };
     })();
 
     const isDismissed = () => { try { return sessionStorage.getItem('dossier.hidden') === '1'; } catch (e) { return false; } };
@@ -702,7 +752,7 @@
         const numbers = Array.from(new Set(numbersIn(offered).concat(...parts.map((other) => other.numbers))));
         const text = `Fill ${count} fields` + forWhom(whose);
         const about = numbers.length > 1 ? `Includes ${numbers.length} private numbers` : !numbers.length ? '' : whose ? `Includes ${whose}’s ${numbers[0]}` : `Includes your ${numbers[0]}`;
-        if (bar.shown === 'offer' && bar.text === text + about) { bar.place(); return; }
+        if (bar.shown === 'offer' && bar.text === text + about && bar.stage === stage()) { bar.place(); return; }
         bar.text = text + about;
         const main = bar.on(make('button', { class: 'main', 'aria-label': `${text} with Dossier. ${about}` }, mark(), bar.line(text, about && make('span', { class: 'small' }, about))), run);
         bar.show('offer', '', main, bar.closing(dismiss));
@@ -926,8 +976,8 @@
     // counts boxes. Returns whether anything is new since the last look.
     const lookForForm = () => {
         const boxes = frames().flatMap((doc) => Array.from(doc.querySelectorAll(BOXES)));
-        const now = boxes.length < 3 ? [] : boxes.filter((el) => isBox(el) && !el.disabled && !isSearch(el) && el.offsetWidth > 8 && el.checkVisibility({ visibilityProperty: true })).map((el) => [el, choicesOf([el])]);
-        if (now.length === seen.length && now.every(([el, count], i) => el === seen[i][0] && count === seen[i][1])) return false;
+        const now = boxes.length < 3 ? [] : boxes.filter((el) => isBox(el) && !el.disabled && !isSearch(el) && el.offsetWidth > 8 && el.checkVisibility({ visibilityProperty: true })).map((el) => [el, choicesOf([el]), visible(el)]);
+        if (now.length === seen.length && now.every((look, i) => look.every((part, k) => part === seen[i][k]))) return false;
         seen = now;
         const words = now.map(([el]) => wordsOf(el)), personal = words.filter((w) => PERSONAL.test(w)).length;
         isForm = now.length > 2 && (personal > 1 || (personal === 1 && words.filter((w) => COMMON.test(w) && !PERSONAL.test(w)).length > 1));
@@ -993,6 +1043,8 @@
         doc.addEventListener('keydown', (event) => { if (event.key === 'Escape') list.hide(); }, true);
         doc.addEventListener('scroll', list.place, { capture: true, passive: true });
         doc.addEventListener('load', (event) => { if (/^I?FRAME$/.test(event.target.tagName)) later(); }, true);
+        // The next part of a form has slid in, or a popover has opened. Nothing on the page changes at that moment.
+        ['transitionend', 'animationend', 'toggle'].forEach((type) => doc.addEventListener(type, (event) => { if (!layers.has(event.target)) later(); }, true));
         observer.observe(doc.documentElement, { childList: true, subtree: true });
     };
 
