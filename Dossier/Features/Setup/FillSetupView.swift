@@ -324,7 +324,7 @@ private struct OtherAppsGuidePage: View {
         GuidePlayer(loop: GuideLoop(AutoFillStep.allCases), size: AutoFillSettingsDrawing.size, label: AutoFillSettingsDrawing.label) { step in
             AutoFillSettingsDrawing(step: step)
         } captions: { step in
-            GuideCaption(number: 1, text: "Turn on Dossier under AutoFill From", progress: step == .on ? .done : .now)
+            GuideCaption(number: 1, text: "Turn on Dossier under “AutoFill from:”", progress: step == .on ? .done : .now)
         }
     }
 

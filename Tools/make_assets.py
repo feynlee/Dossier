@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerates the app icon (Icon Composer `Dossier/AppIcon.icon`, plus a flat copy in the asset catalog) and the specimen sample documents (all data is made up)."""
+"""Regenerates the app icon (Icon Composer `Dossier/AppIcon.icon`, plus a flat copy in the asset catalog), the icons of the Safari extension and the specimen sample documents (all data is made up)."""
 import os
 from PIL import Image, ImageDraw, ImageFont
 
@@ -77,6 +77,30 @@ def app_icon():
     flat = Image.new("RGBA", (1024, 1024), TINT + (255,))
     flat.alpha_composite(glyph)
     flat.convert("RGB").save(os.path.join(ROOT, "Dossier/Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
+
+
+def safari_icons():
+    """Writes the icons of the Safari extension: the app's icon with round corners, and the letter alone for the toolbar."""
+    folder = os.path.join(ROOT, "DossierSafari")
+    glyph = d_keyhole()
+    S = 1024
+    corners = Image.new("L", (2 * S, 2 * S), 0)
+    ImageDraw.Draw(corners).rounded_rectangle((0, 0, 2 * S - 1, 2 * S - 1), radius=int(2 * S * 0.225), fill=255)
+    icon = Image.new("RGBA", (S, S), TINT + (255,))
+    icon.alpha_composite(glyph)
+    icon.putalpha(corners.resize((S, S), Image.LANCZOS))
+    for size in (48, 96, 128, 256, 512):
+        icon.resize((size, size), Image.LANCZOS).save(os.path.join(folder, f"icon-{size}.png"), optimize=True)
+
+    # Safari draws the toolbar's icon in its own color, from the shape alone.
+    letter = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    letter.putalpha(glyph.getchannel("A"))
+    left, top, right, bottom = letter.getbbox()
+    side = int(max(right - left, bottom - top) * 1.16)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(letter.crop((left, top, right, bottom)), ((side - right + left) // 2, (side - bottom + top) // 2))
+    for size in (16, 19, 32, 38, 48, 72):
+        square.resize((size, size), Image.LANCZOS).save(os.path.join(folder, f"toolbar-{size}.png"), optimize=True)
 
 
 def samples():
@@ -208,6 +232,7 @@ def sample_form():
 if __name__ == "__main__":
     import sys
     app_icon()
+    safari_icons()
     if "--icon-only" not in sys.argv:
         samples()
         sample_form()

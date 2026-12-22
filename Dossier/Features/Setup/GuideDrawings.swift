@@ -269,7 +269,7 @@ struct SafariSettingsDrawing: View {
 /// Settings › General › AutoFill & Passwords. A finger turns on Dossier.
 struct AutoFillSettingsDrawing: View {
     static let size = CGSize(width: 340, height: 230)
-    static let label = "Animation of AutoFill & Passwords in Settings: a finger turns on Dossier under AutoFill From."
+    static let label = "Animation of AutoFill & Passwords in Settings: a finger turns on Dossier under AutoFill from."
 
     let step: AutoFillStep
 
@@ -279,7 +279,7 @@ struct AutoFillSettingsDrawing: View {
             DrawnRow { Text("AutoFill Passwords and Passkeys").font(.system(size: 13)) } trailing: { DrawnSwitch(isOn: true) }
                 .drawnGroup()
                 .placed(14, 54, 312, 44)
-            Text("AutoFill From")
+            Text("AutoFill from:")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .offset(x: 28, y: 108)

@@ -200,7 +200,8 @@ private struct VaultBars: ViewModifier {
         content
             .navigationSubtitle(isSelecting ? "" : reading)
             .toolbar(stage.isOpen || search.isOpen ? .hidden : .automatic, for: .navigationBar)
-            .toolbar(stage.isOpen || isSelecting ? .hidden : .automatic, for: .tabBar)
+            // It would show through the keyboard.
+            .toolbar(stage.isOpen || search.isOpen || isSelecting ? .hidden : .automatic, for: .tabBar)
     }
 
     private var reading: String {

@@ -227,7 +227,7 @@ struct PageChrome<MoreMenu: View>: ViewModifier {
         case .card(let card):
             content
                 .overlay(alignment: .top) {
-                    TopShade(color: Color(.systemGroupedBackground), height: card.metrics.openCardY - 4).modifier(Appearing(flight: .card(card)))
+                    TopShade(color: Color(.systemGroupedBackground), height: card.metrics.openCardY).modifier(Appearing(flight: .card(card)))
                 }
                 .overlay(alignment: .top) {
                     HStack {
@@ -264,14 +264,16 @@ private struct Appearing: ViewModifier {
     }
 }
 
-/// Hides what scrolls up under the buttons at the top.
+/// Hides what scrolls up under the buttons at the top. It ends where the page starts, so nothing lies in it before you
+/// scroll.
 struct TopShade: View {
     let color: Color
     let height: CGFloat
 
     var body: some View {
-        LinearGradient(stops: [.init(color: color, location: 0), .init(color: color, location: 0.78), .init(color: color.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
-            .frame(height: height + 14)
+        let solid = max(1 - 12 / height, 0)
+        LinearGradient(stops: [.init(color: color, location: 0), .init(color: color, location: solid), .init(color: color.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: height)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

@@ -125,9 +125,9 @@ struct GuideCaption: View {
             Text(text)
                 .foregroundStyle(progress == .waiting ? .secondary : .primary)
         } icon: {
-            Image(systemName: progress == .done ? "checkmark.circle.fill" : "\(number).circle.fill")
+            // No check mark when the drawing did this step: it would say that you did it.
+            Image(systemName: "\(number).circle.fill")
                 .foregroundStyle(progress == .waiting ? Color(uiColor: .tertiaryLabel) : .dsTint)
-                .contentTransition(.opacity)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.easeInOut(duration: 0.25), value: progress)

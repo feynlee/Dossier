@@ -238,7 +238,7 @@ private struct DocumentScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 4) {
-                if let symbol = tone.symbol { Image(systemName: symbol) }
+                if let symbol = tone.symbol { Image(systemName: symbol).accessibilityHidden(true) }
                 Text(text)
             }
             .font(.subheadline)
@@ -539,7 +539,7 @@ private struct DocumentScreen: View {
             .sheet(isPresented: $showingDecision) { DocumentDecisionSheet(document: document) }
             .sheet(isPresented: $isPlacing) { LibraryPlacementSheet(document: document) }
             .readAgainSheet($readingAgain)
-            .environment(\.leavesPage, flight.map { flight in { flight.stage.back(then: $0) } })
+            .environment(\.pageStage, flight?.stage)
     }
 
     private func addFileActions(to content: some View) -> some View {

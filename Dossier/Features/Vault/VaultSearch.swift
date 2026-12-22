@@ -152,7 +152,7 @@ struct VaultSearchBar: View {
         let isOn = search.isOpen && !stage.isOpen
         let query = search.text.trimmingCharacters(in: .whitespaces)
         HStack(spacing: 10) {
-            field
+            field(isOn: isOn)
             if search.isOpen {
                 Button { withAnimation(.snappy) { search.end() } } label: { Label("Cancel", systemImage: "xmark") }
                     .glassCircle()
@@ -166,25 +166,32 @@ struct VaultSearchBar: View {
         .offset(y: metrics.top + (search.isOpen ? 0 : pull.distance))
         .allowsHitTesting(isOn)
         .accessibilityHidden(!isOn)
-        .onChange(of: isOn) { _, isOn in
-            // Coming back from a document, you look at what was found. The keyboard would cover it.
-            isFocused = isOn && query.isEmpty
-        }
         .task(id: Request(query: query, changes: search.changes)) { if search.isOpen { await search.find(query) } }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in search.documentsChanged() }
     }
 
-    private var field: some View {
+    private static let prompt = "Search documents and facts"
+
+    private func field(isOn: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Search documents and facts", text: $search.text)
-                .focused($isFocused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onSubmit(onSubmit)
-                .accessibilityAddTraits(.isSearchField)
-            if !search.text.isEmpty {
+            if isOn {
+                TextField(Self.prompt, text: $search.text)
+                    .focused($isFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onSubmit(onSubmit)
+                    .accessibilityAddTraits(.isSearchField)
+                    // Coming back from a document, you look at what was found. The keyboard would cover it.
+                    .onAppear { isFocused = search.text.isEmpty }
+            } else {
+                // While you pull, and under a document that is open. VoiceOver finds a text field also when it's hidden.
+                Text(search.text.isEmpty ? Self.prompt : search.text)
+                    .foregroundStyle(search.text.isEmpty ? AnyShapeStyle(.placeholder) : AnyShapeStyle(.primary))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if isOn, !search.text.isEmpty {
                 Button {
                     search.text = ""
                     isFocused = true

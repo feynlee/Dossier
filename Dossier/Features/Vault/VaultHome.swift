@@ -29,6 +29,8 @@ struct VaultHome: View {
         }
         .gesture(PullToClose(stage: stage, metrics: metrics, isOn: isOpen))
         .frame(width: metrics.screen.width, height: metrics.screen.height)
+        // The keyboard makes the space smaller. The Vault keeps its size, and stays at the top.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(.systemGroupedBackground))
         .ignoresSafeArea()
         .sensoryFeedback(.impact(weight: .light), trigger: isSearching) { _, new in new }
@@ -83,6 +85,7 @@ struct VaultHome: View {
             .frame(minHeight: metrics.screen.height, alignment: .top)
         }
         .scrollPosition($position)
+        .modifier(BarEdge())
         .scrollDisabled(isOpen)
         .scrollIndicators(isOpen ? .hidden : .automatic)
         .scrollDismissesKeyboard(isPullingOpen ? .never : .immediately)
@@ -125,6 +128,18 @@ struct VaultHome: View {
         await PagePictures.shared.prepare(library.cards.map(\.picture), .card)
         await PagePictures.shared.prepare(library.folders.flatMap { $0.papers.prefix(3).map(\.picture) }, .paper)
         await PagePictures.shared.prepare(library.folders.flatMap { $0.papers.map(\.picture) }, .paper)
+    }
+}
+
+/// The title gets a background once something is scrolled under it. The Vault starts behind the title, so without this
+/// the system always draws one.
+private struct BarEdge: ViewModifier {
+    @State private var isScrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectHidden(!isScrolled, for: .top)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 5 } action: { _, new in isScrolled = new }
     }
 }
 

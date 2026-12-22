@@ -73,10 +73,12 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
     var flapHeight: CGFloat { (210 * min(text, 1.5)).rounded() }
     var openFolderY: CGFloat { top + 2 }
     /// Where the papers of an open folder start, in the folder.
-    var folderBar: CGFloat { 52 + 12 * text }
-    /// The buttons in the top corners of an open folder: 44 points, around the middle of its name.
+    var folderBar: CGFloat { 60 + 12 * text }
+    /// The buttons in the top corners of an open folder: 44 points, inside its round corners.
     static let folderButtonX: CGFloat = 9
-    static let folderButtonY: CGFloat = 12
+    static let folderButtonY: CGFloat = 20
+    /// The name of a folder goes down this much when it opens, to the middle of the buttons.
+    static let openNameY: CGFloat = 8
 
     /// Everything that isn't open lies here, at the bottom of the screen. A page leaves less room for it.
     func tuckedY(_ order: Int, underPage: Bool) -> CGFloat {
@@ -105,7 +107,7 @@ nonisolated struct FolderStack: Equatable, Sendable {
     /// How far something falls that a search doesn't find.
     private static let fall: CGFloat = 46
     /// The last card shows this much, because the first folder lies on its lower edge.
-    private static let lastCard: CGFloat = 160.0 / 188
+    static let lastCard: CGFloat = 160.0 / 188
 
     /// - Parameters:
     ///   - lines: for each folder, how many of the documents found are listed on it. Nil for a folder that isn't shown.
