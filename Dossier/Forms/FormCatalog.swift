@@ -47,7 +47,10 @@ extension FormCatalog {
         if let licence = profile.entry(.licenceNumber)?.fact?.document {
             builder.add("licence.expiryDate", "Driver’s licence expiry date", group: "Driver’s licence", licence.fact(.expiryDate).flatMap { VaultReader.value(of: $0) }, kind: .date)
         }
-        if let i94 = ready.first(where: { $0.kind == .i94 }), let fact = i94.fact(.i94Number) {
+        // Yours, and never a family member's. Each entry to the US gets a new number, and a travel history doesn't
+        // print one: it's the number on the last record you added that has one.
+        let records = ready.owners.filter { $0.kind == .i94 }.sorted { $0.ingestedAt > $1.ingestedAt }
+        if let fact = records.lazy.compactMap({ $0.fact(.i94Number) }).first {
             builder.addSealed("i94.number", "I-94 number", group: "I-94", fact: fact)
         }
 
