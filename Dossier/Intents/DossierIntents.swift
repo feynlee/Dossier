@@ -5,47 +5,68 @@ import SwiftUI
 // Siri and Shortcuts. Every intent needs the device unlocked, speaks only the last four characters of a
 // number, and never shows a full number: that stays behind Face ID in the app.
 
+/// A document by the name `DocumentNaming` gives it: "Passport" is yours, "Mei’s passport" is Mei's.
 struct DocumentEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Document"
     static let defaultQuery = DocumentQuery()
 
-    var id: String
-    var title: String
-    var symbol: String
+    var id: String { name.id }
+    var name: NamedDocument
+    var kind: DocumentKind
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(title)", image: .init(systemName: symbol))
-    }
-
-    init(_ document: SourceDocument) {
-        id = document.contentHash
-        title = document.kind == .addedByYou ? document.title : document.kind.displayName
-        symbol = document.kind.symbol
+        DisplayRepresentation(
+            title: "\(name.title)", subtitle: name.detail.map { "\($0)" as LocalizedStringResource },
+            image: .init(systemName: kind.symbol), synonyms: name.synonyms.map { "\($0)" as LocalizedStringResource }
+        )
     }
 }
 
 struct DocumentQuery: EntityStringQuery {
     @MainActor
     func entities(for identifiers: [String]) async throws -> [DocumentEntity] {
-        try VaultIntentData.documents().filter { identifiers.contains($0.contentHash) }.map(DocumentEntity.init)
+        try VaultIntentData.entities().filter { identifiers.contains($0.id) }
     }
 
     @MainActor
     func entities(matching string: String) async throws -> [DocumentEntity] {
-        try VaultIntentData.documents()
-            .filter { $0.kind.displayName.localizedCaseInsensitiveContains(string) || $0.title.localizedCaseInsensitiveContains(string) }
-            .map(DocumentEntity.init)
+        let entities = try VaultIntentData.entities()
+        return DocumentNaming.matching(string, in: entities.map(\.name)).compactMap { name in entities.first { $0.id == name.id } }
     }
 
     @MainActor
     func suggestedEntities() async throws -> [DocumentEntity] {
-        try VaultIntentData.documents().filter { $0.kind != .addedByYou && $0.kind != .lease }.map(DocumentEntity.init)
+        Array(try VaultIntentData.entities().filter { $0.kind != .addedByYou && $0.kind != .lease }.prefix(SiriPhrases.documents))
     }
 }
 
 enum VaultIntentData {
     static func documents() throws -> [SourceDocument] {
         try VaultStore.container.mainContext.fetch(FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt, order: .reverse)]))
+    }
+
+    /// The documents that were read, with what Siri calls them, the ones you're most likely to mean first.
+    static func entities() throws -> [DocumentEntity] {
+        let documents = try documents().filter { !$0.isGone && $0.state != .awaitingDecision && ($0.isReady || !$0.facts.isEmpty) }
+        // Siri asks while Dossier isn't on screen, so the vault key stays in memory only for this read.
+        let sources = VaultKeys.shared.keepingStandardKey { namingSources(documents) }
+        let kinds = Dictionary(sources.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        return DocumentNaming.names(sources, owner: LibraryGroups.owner(documents.compactMap(\.placement)))
+            .map { DocumentEntity(name: $0, kind: kinds[$0.id] ?? .other) }
+    }
+
+    static func namingSources(_ documents: [SourceDocument], today: SimpleDate = .today) -> [DocumentNaming.Source] {
+        let statuses = DocumentLifecycle.statuses(documents.map(\.lifecycleEntry), today: today)
+        return documents.map { document in
+            let kind = document.kind, facts = CurrentFacts(document), period = facts.period(of: kind)
+            // The number is only for documents without a date to tell them apart by.
+            let number = period.until == nil ? DocumentNaming.numberKeys(of: kind).lazy.compactMap { facts[$0] }.first : nil
+            return DocumentNaming.Source(
+                id: document.contentHash, kind: kind, title: document.title, person: document.placement?.person,
+                status: statuses[document.contentHash] ?? .current, period: period,
+                hint: number?.sealedHint.flatMap { VaultReader.open($0) }, fileName: document.fileName
+            )
+        }
     }
 
     static func document(_ entity: DocumentEntity) throws -> SourceDocument {
@@ -80,18 +101,17 @@ struct DocumentNumberIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
-        let source = try VaultIntentData.document(document)
-        guard let fact = source.fact(.documentNumber) ?? source.fact(.alienNumber) ?? source.fact(.receiptNumber) else {
-            throw IntentError.message("Dossier didn’t find a number on your \(document.title.lowercased()).")
+        let facts = CurrentFacts(try VaultIntentData.document(document))
+        guard let fact = DocumentNaming.numberKeys(of: document.kind).lazy.compactMap({ facts[$0] }).first else {
+            throw IntentError.message("Dossier didn’t find a number on \(document.name.phrase).")
         }
-        let hint = fact.sealedHint.flatMap { try? Sealer.shared.open($0) } ?? ""
-        let expiry = source.fact(.expiryDate).flatMap { VaultReader.value(of: $0) }.flatMap(SimpleDate.init(iso:))
-        let number = hint.isEmpty
-            ? "Your \(document.title.lowercased()) number is in Dossier"
-            : "Your \(document.title.lowercased()) number ends in \(hint.map(String.init).joined(separator: " "))"
-        let spoken = number + (expiry.map { " and it expires \($0.spoken)." } ?? ".")
-        return .result(dialog: "\(spoken)") {
-            IntentSnippet(symbol: document.symbol, title: document.title, value: VaultReader.masked(fact), detail: expiry.map { "Expires \($0.display) · open Dossier to reveal" } ?? "Open Dossier to reveal")
+        let expiry = facts.period(of: document.kind).until
+        let hint = fact.sealedHint.flatMap { VaultReader.open($0) } ?? ""
+        return .result(dialog: "\(document.name.number(endingIn: hint, expiry: expiry, today: .today))") {
+            IntentSnippet(
+                symbol: document.kind.symbol, title: document.name.title, value: VaultReader.masked(fact),
+                detail: expiry.map { "\($0 < .today ? "Expired" : "Expires") \($0.display) · open Dossier to reveal" } ?? "Open Dossier to reveal"
+            )
         }
     }
 }
@@ -104,13 +124,11 @@ struct ExpiryIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let source = try VaultIntentData.document(document)
-        let expiry = source.fact(.expiryDate).flatMap { VaultReader.value(of: $0) }.flatMap(SimpleDate.init(iso:))
-        guard let expiry else {
-            throw IntentError.message("Dossier didn’t find an expiry date on your \(document.title.lowercased()).")
+        // Each kind prints its end under its own name: an EAD card is "valid until", a lease "ends".
+        guard let expiry = CurrentFacts(try VaultIntentData.document(document)).period(of: document.kind).until else {
+            throw IntentError.message("Dossier didn’t find an expiry date on \(document.name.phrase).")
         }
-        let verb = expiry < .today ? "expired" : "expires"
-        return .result(dialog: "Your \(document.title.lowercased()) \(verb) \(expiry.spoken).")
+        return .result(dialog: "\(document.name.expiry(expiry, today: .today))")
     }
 }
 
@@ -151,9 +169,18 @@ struct DaysAbroadIntent: AppIntent {
         let timeline = try VaultIntentData.timeline()
         let trips = timeline.trips(in: year)
         let days = timeline.daysAbroad(in: year)
+        let dayText = days == 1 ? "1 day" : "\(days) days"
         let tripText = trips.count == 1 ? "1 trip" : "\(trips.count) trips"
-        return .result(dialog: "In \(String(year)) you spent \(days) days outside the US, over \(tripText).")
+        return .result(dialog: "In \(String(year)) you spent \(dayText) outside the US, over \(tripText).")
     }
+}
+
+/// Siri takes at most ten shortcuts and 1,000 phrases from an app, and counts a phrase once for each name that can
+/// go in it. So it's offered only so many names: with more, it would know the facts and none of the documents.
+nonisolated enum SiriPhrases {
+    static let limit = 1000
+    static let facts = 190
+    static let documents = 40
 }
 
 struct DossierShortcuts: AppShortcutsProvider {
@@ -183,7 +210,6 @@ struct DossierShortcuts: AppShortcutsProvider {
             phrases: [
                 "What’s \(\.$fact) in \(.applicationName)",
                 "What is \(\.$fact) in \(.applicationName)",
-                "Get \(\.$fact) from \(.applicationName)",
                 "Find \(\.$fact) in \(.applicationName)",
                 "Look up \(\.$fact) in \(.applicationName)",
             ],
@@ -194,6 +220,7 @@ struct DossierShortcuts: AppShortcutsProvider {
             intent: DocumentNumberIntent(),
             phrases: [
                 "What’s my \(\.$document) number in \(.applicationName)",
+                "What’s \(\.$document) number in \(.applicationName)",
                 "Get my \(\.$document) number from \(.applicationName)",
             ],
             shortTitle: "Document number",
@@ -201,7 +228,10 @@ struct DossierShortcuts: AppShortcutsProvider {
         )
         AppShortcut(
             intent: ExpiryIntent(),
-            phrases: ["When does my \(\.$document) expire in \(.applicationName)"],
+            phrases: [
+                "When does my \(\.$document) expire in \(.applicationName)",
+                "When does \(\.$document) expire in \(.applicationName)",
+            ],
             shortTitle: "Expiry date",
             systemImageName: "clock"
         )
