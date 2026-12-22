@@ -41,7 +41,8 @@ struct VaultStack: View {
             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
                 let isOpen = front == .folder(index)
                 FolderInStack(
-                    folder: folder, lines: lines[index], place: place(folder: index, in: stack, front: front), role: role(folder: index, in: stack, front: front),
+                    folder: folder, lines: lines[index], fall: stack.fall(ofFront: index),
+                    place: place(folder: index, in: stack, front: front), role: role(folder: index, in: stack, front: front),
                     isOpen: isOpen, isAside: front != nil && !isOpen, delay: delay(library.cards.count + index, from: order),
                     metrics: metrics, stage: stage, actions: actions
                 )

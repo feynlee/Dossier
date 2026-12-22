@@ -83,21 +83,78 @@ struct PaperEdges: View {
     let count: Int
     let metrics: VaultMetrics
 
-    /// In dark mode the edges of white paper are dimmer, so that they don't draw the eye.
-    private static let paper = Color(light: 0xFFFFFF, dark: 0xB9BAC4)
-
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(Array((0..<min(count, 3)).reversed()), id: \.self) { index in
                 let edge = PaperGrid.edge(index)
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Self.paper)
-                    .strokeBorder(.black.opacity(0.16), lineWidth: 0.6)
+                BlankEdge(shadow: 5.5)
                     .frame(width: PaperGrid.edgeWidth(metrics), height: 60)
                     .rotationEffect(.degrees(edge.angle), anchor: .topLeading)
                     .offset(x: edge.x, y: edge.y)
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Covers a paper that is in its closed folder, so its edge looks like the ones of `PaperEdges`. The page shows as the
+/// paper comes out.
+struct PaperCover: View {
+    let isIn: Bool
+    /// How much larger the paper is in the closed folder.
+    let scale: CGFloat
+
+    var body: some View {
+        BlankEdge(scale: scale, shadow: 0)
+            .opacity(isIn ? 1 : 0)
+            .moves(with: isIn) { _ in isIn ? .easeIn(duration: 0.2).delay(0.1) : .easeOut(duration: 0.2) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// White paper with nothing on it.
+private struct BlankEdge: View {
+    /// It's drawn this much larger than its own size.
+    var scale: CGFloat = 1
+    /// As large as the one of a paper in an open folder that goes in. A cover has none: the paper has it already.
+    let shadow: CGFloat
+
+    /// In dark mode the edges of white paper are dimmer, so that they don't draw the eye.
+    private static let paper = Color(light: 0xFFFFFF, dark: 0xB9BAC4)
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 7 / scale, style: .continuous)
+            .fill(Self.paper.shadow(.drop(color: .black.opacity(shadow == 0 ? 0 : 0.18), radius: shadow, y: shadow / 3)))
+            .strokeBorder(.black.opacity(0.16), lineWidth: 0.6 / scale)
+    }
+}
+
+/// The top of an open folder, with its name on it. The papers come out from under it, and scroll away under it.
+///
+/// It's there from the first frame, in the color of the folder's front, and gets lighter as the front falls. So nothing
+/// shows through while a folder opens or closes, and no paper lies behind the name.
+struct FolderStrip: View {
+    let style: CategoryStyle
+    let isOpen: Bool
+    let metrics: VaultMetrics
+
+    /// How it changes color.
+    private static func turn(_ isOpen: Bool) -> Animation { isOpen ? .easeOut(duration: 0.18) : .easeInOut(duration: 0.28) }
+    /// The name on it changes color half way, and quickly: else both have the same color for a moment.
+    static func nameTurn(_ isOpen: Bool) -> Animation { .linear(duration: 0.04).delay(isOpen ? 0.035 : 0.12) }
+
+    var body: some View {
+        let height = metrics.folderBar
+        FolderShape(height: height + FolderShape.corner)
+            .fill(isOpen ? style.soft : style.flap)
+            .moves(with: isOpen) { _ in Self.turn(isOpen) }
+            .frame(width: metrics.folderWidth, height: height)
+            .mask {
+                // It ends softly, right where the papers start.
+                LinearGradient(stops: [.init(color: .black, location: 1 - 12 / height), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

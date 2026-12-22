@@ -27,7 +27,7 @@ struct DocumentReminderRow: View {
         let isOn = settings.isOn && !subject.isOff
         return Toggle(isOn: Binding(get: { isOn }, set: { set($0) })) {
             TileRow(
-                symbol: "bell", badge: nil, title: "Remind me before it \(subject.kind == .lease ? "ends" : "expires")",
+                symbol: "bell", badge: nil, title: "Expiry reminder",
                 subtitle: !settings.isOn ? "Turns on reminders for every document that expires"
                     : isOn ? ReminderText.next(for: subject, settings: settings) : nil
             )

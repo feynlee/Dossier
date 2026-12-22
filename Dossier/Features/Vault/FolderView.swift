@@ -2,11 +2,13 @@ import SwiftData
 import SwiftUI
 
 /// A category's folder in the stack. A tap opens it right where it lies: it goes to the top of the screen, its front
-/// drops away, and its papers rise out of it.
+/// falls away with the folders that lie on it, and its papers come out.
 struct FolderInStack: View {
     let folder: VaultFolder
     /// The documents that a search found, listed on the folder.
     let lines: [VaultPaper]
+    /// How far its front falls when it opens.
+    let fall: CGFloat
     let place: Place
     let role: Placed.Role
     let isOpen: Bool
@@ -29,17 +31,17 @@ struct FolderInStack: View {
         let closed = max(metrics.flapHeight, metrics.pitch + FolderStack.height(ofLines: lines.count, metrics) + 40)
         let height = isOpen ? metrics.openFolderHeight(withPage: stage.page != nil) : closed
         ZStack(alignment: .topLeading) {
-            FolderShape(height: height)
-                .fill(style.soft)
-                .opacity(isOpen ? 1 : 0)
-                .moves(with: isOpen) { _ in isOpen ? .easeOut(duration: 0.1) : .easeIn(duration: 0.3).delay(0.14) }
             if isMade {
+                FolderShape(height: height).fill(style.soft)
                 FolderInside(folder: folder, isOpen: isOpen, style: style, metrics: metrics, stage: stage, actions: actions)
                     .clipShape(FolderOpening(height: height, lift: isOpen ? 0 : FolderOpening.closedLift))
             } else {
                 PaperEdges(count: folder.count, metrics: metrics)
             }
-            FolderFront(folder: folder, lines: lines, height: closed, isOpen: isOpen, isTargeted: isTargeted, style: style, metrics: metrics, stage: stage, actions: actions)
+            FolderFront(
+                folder: folder, lines: lines, height: closed, fall: fall, isOpen: isOpen, isTargeted: isTargeted,
+                style: style, metrics: metrics, stage: stage, actions: actions
+            )
             if isMade { FolderBar(category: folder.category, isOpen: isOpen, metrics: metrics, stage: stage, actions: actions) }
         }
         .frame(width: metrics.folderWidth, height: height, alignment: .topLeading)
@@ -67,6 +69,7 @@ private struct FolderFront: View {
     let folder: VaultFolder
     let lines: [VaultPaper]
     let height: CGFloat
+    let fall: CGFloat
     let isOpen: Bool
     let isTargeted: Bool
     let style: CategoryStyle
@@ -78,10 +81,7 @@ private struct FolderFront: View {
         ZStack(alignment: .topLeading) {
             Button { stage.open(.folder(folder.category)) } label: {
                 ZStack(alignment: .topLeading) {
-                    flap
-                        .opacity(isOpen ? 0 : 1)
-                        .offset(y: isOpen ? 42 : 0)
-                        .moves(with: isOpen) { _ in isOpen ? .easeOut(duration: 0.24) : .easeOut(duration: 0.3) }
+                    flap.modifier(FrontFall(distance: fall, isOpen: isOpen, stage: stage))
                     label
                 }
             }
@@ -98,7 +98,7 @@ private struct FolderFront: View {
                     actions.open(paper, in: folder.category, stage: stage)
                 }
                 .padding(.top, metrics.pitch)
-                .opacity(isOpen ? 0 : 1)
+                .modifier(FrontFall(distance: fall, isOpen: isOpen, stage: stage))
                 .allowsHitTesting(!isOpen)
             }
         }
@@ -124,6 +124,7 @@ private struct FolderFront: View {
                     .frame(width: 22)
                 Text(folder.category).font(.headline).lineLimit(1)
             }
+            .modifier(NameColor(isOpen: isOpen, style: style))
             // Next to the Back button of the open folder.
             .offset(x: isOpen ? 46 : 0)
             Spacer(minLength: 8)
@@ -136,11 +137,11 @@ private struct FolderFront: View {
             Text("\(folder.count)")
                 .font(.callout.weight(.semibold).monospacedDigit())
                 .contentTransition(.numericText(value: Double(folder.count)))
+                .modifier(NameColor(isOpen: isOpen, style: style))
                 .padding(.leading, 10)
                 // Left of the More button.
                 .offset(x: isOpen ? -46 : 0)
         }
-        .foregroundStyle(isOpen ? style.tint : .white)
         .padding(.horizontal, 16)
         .padding(.top, 23)
         .offset(y: isOpen ? VaultMetrics.openNameY : 0)
@@ -151,6 +152,31 @@ private struct FolderFront: View {
     private var spoken: String {
         [folder.category, folder.count == 1 ? "1 document" : "\(folder.count) documents", folder.ends.map { "the next one ends \($0)" }]
             .compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The front of a folder falls away when the folder opens, with all that's on it but the name. It comes back up when
+/// the folder closes. While you pull the folder down, it's already on its way.
+private struct FrontFall: ViewModifier {
+    let distance: CGFloat
+    let isOpen: Bool
+    let stage: VaultStage
+
+    func body(content: Content) -> some View {
+        let back = isOpen && stage.closesAll ? stage.pull?.amount(.around) ?? 0 : 0
+        content.offset(y: isOpen ? distance * (1 - back) : 0)
+    }
+}
+
+/// The name of a folder is white on the colored front, and has the color of the folder when it's open.
+private struct NameColor: ViewModifier {
+    let isOpen: Bool
+    let style: CategoryStyle
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(isOpen ? style.tint : .white)
+            .moves(with: isOpen) { _ in FolderStrip.nameTurn(isOpen) }
     }
 }
 
@@ -336,10 +362,7 @@ private struct FolderInside: View {
             .onScrollGeometryChange(for: Int.self) { Int(($0.contentOffset.y / Self.step).rounded()) } action: { _, new in
                 if folder.count > Self.mostAtOnce { part = new }
             }
-            TopShade(color: style.soft, height: metrics.folderBar)
-                .opacity(isOpen ? 1 : 0)
-                // The papers come out from under it.
-                .moves(with: isOpen) { _ in isOpen ? .easeIn(duration: 0.15).delay(0.3) : .easeOut(duration: 0.08) }
+            FolderStrip(style: style, isOpen: isOpen, metrics: metrics)
             ForEach(pages(in: grid), id: \.paper.id) { item in
                 DocumentDetailView(document: item.document, focus: stage.focus(of: item.paper.id), flight: .paper(PaperFlight(
                     paper: item.paper, category: folder.category, index: item.index, frame: grid.frames[item.index], aspect: aspect(item.paper),
@@ -436,6 +459,7 @@ private struct PaperInFolder: View {
             )
         }
         .buttonStyle(PressedPaper())
+        .overlay { PaperCover(isIn: !isFolderOpen, scale: closed.scale) }
         .overlay(alignment: .topTrailing) {
             if let badge = paper.badge.onPaper {
                 BadgeDisc(badge: badge, size: 20)

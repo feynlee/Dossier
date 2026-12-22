@@ -189,19 +189,33 @@ private struct VaultScreen: View {
 
 /// The Vault's bars make room for what is open, and the title for the search field. Under the title is what Dossier
 /// reads now. A modifier, so that this doesn't draw the Vault again.
+///
+/// The bars leave at once, and come back when the stack lies still again. iOS needs a moment to bring them back, and a
+/// folder on its way would stop for that.
 private struct VaultBars: ViewModifier {
     let stage: VaultStage
     let search: VaultSearch
     let isSelecting: Bool
 
+    /// Something took their place, or is still leaving it.
+    @State private var areAway = false
     @Environment(ImportCoordinator.self) private var importer
 
     func body(content: Content) -> some View {
+        let needsRoom = stage.isOpen || search.isOpen, isHidden = needsRoom || areAway
         content
             .navigationSubtitle(isSelecting ? "" : reading)
-            .toolbar(stage.isOpen || search.isOpen ? .hidden : .automatic, for: .navigationBar)
+            .toolbar(isHidden ? .hidden : .automatic, for: .navigationBar)
             // It would show through the keyboard.
-            .toolbar(stage.isOpen || search.isOpen || isSelecting ? .hidden : .automatic, for: .tabBar)
+            .toolbar(isHidden || isSelecting ? .hidden : .automatic, for: .tabBar)
+            .task(id: needsRoom) {
+                if needsRoom {
+                    areAway = true
+                } else if areAway {
+                    try? await Task.sleep(for: VaultStage.untilStill)
+                    if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { areAway = false } }
+                }
+            }
     }
 
     private var reading: String {
@@ -227,7 +241,7 @@ private struct VaultMoreMenu: View {
     var body: some View {
         Menu {
             if let search {
-                Button("Search", systemImage: "magnifyingglass") { withAnimation(.snappy(duration: 0.35)) { search.begin() } }
+                Button("Search", systemImage: "magnifyingglass") { search.open() }
             }
             Button("Select", systemImage: "checkmark.circle") { actions.select() }
             Button("Edit Key Documents", systemImage: "rectangle.stack") { actions.path.append(.keyDocuments) }

@@ -67,6 +67,8 @@ final class VaultStage {
 
     /// How folders, cards and papers move.
     static let spring = Animation.spring(duration: 0.5, bounce: 0.16)
+    /// After this, what moves with the spring is within a few points of its place, and as good as still.
+    static let untilStill = Duration.milliseconds(420)
 
     /// Opens a folder or a card, or a folder with one of its papers.
     func open(_ front: Front, page: PersistentIdentifier? = nil, focus: PersistentIdentifier? = nil) {
@@ -167,7 +169,7 @@ final class VaultStage {
     private func after(_ action: (() -> Void)?) {
         guard let action else { return }
         Task {
-            try? await Task.sleep(for: .milliseconds(520))
+            try? await Task.sleep(for: Self.untilStill)
             action()
         }
     }

@@ -205,7 +205,7 @@ extension VaultUpdatesTests {
             #expect(await find("where is mei's passport", answers) == VaultAnswers.Found(documents: [hers.persistentModelID]))
             #expect(await find("dentist", answers) == VaultAnswers.Found())
             answers.end()
-            #expect(answers.answer == nil && answers.examples.isEmpty)
+            #expect(answers.answer == nil && answers.examples == nil)
             #expect(await find("passport number", answers) == VaultAnswers.Found(), "Nothing stays after the search")
         }
 
@@ -240,8 +240,8 @@ extension VaultUpdatesTests {
             }
             #expect(search.found == [passport.persistentModelID], "Its text doesn't have these words")
             #expect(search.answers.answer?.main.label == "Passport number")
-            for _ in 0..<100 where search.answers.examples.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-            #expect(search.answers.examples.contains("My passport number"), "Questions to try")
+            for _ in 0..<100 where search.answers.examples == nil { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(search.answers.examples?.contains("My passport number") == true, "Questions to try")
             await search.find("")
             #expect(search.found == nil && search.answers.answer == nil)
             search.end()

@@ -6,6 +6,9 @@ import SwiftUI
 @Observable
 final class VaultSearch {
     private(set) var isOpen = false
+    /// The field is in its place. The keyboard and the reading of the documents wait for this: both would hold up the
+    /// movement.
+    private(set) var isReady = false
     /// What you type. Only the search field reads it, so a letter draws the field and nothing else. The Vault draws
     /// again when there are results.
     var text = ""
@@ -19,6 +22,8 @@ final class VaultSearch {
 
     @ObservationIgnored private var documents: [SourceDocument] = []
     @ObservationIgnored private var making: Task<SearchText, Never>?
+    /// The keyboard still has to come up. Not again when you come back from a document: it would cover what was found.
+    @ObservationIgnored private var asksForKeyboard = false
 
     /// The documents to search.
     func update(_ documents: [SourceDocument]) {
@@ -28,17 +33,34 @@ final class VaultSearch {
 
     /// Something was saved: what the search read may be old.
     func documentsChanged() {
-        guard isOpen else { return }
+        guard isReady else { return }
         dropText()
         readAnswers()
         changes += 1
     }
 
-    /// The search field opened. The text gets ready now, so that the first letter already finds something.
+    /// Opens the search: the field goes to its place, and then the keyboard comes.
+    func open() {
+        guard !isOpen else { return }
+        withAnimation(.snappy(duration: 0.35), completionCriteria: .logicallyComplete) {
+            isOpen = true
+        } completion: { [self] in
+            if isOpen { begin() }
+        }
+    }
+
+    /// The field is in its place. The text gets ready now, so that the first letter already finds something.
     func begin() {
-        isOpen = true
+        guard !isReady else { return }
+        (isOpen, isReady, asksForKeyboard) = (true, true, true)
         readAnswers()
         Task { _ = await text() }
+    }
+
+    /// True once each time the search opens.
+    func takesKeyboard() -> Bool {
+        defer { asksForKeyboard = false }
+        return asksForKeyboard
     }
 
     /// What's typed by then is searched again when the answers are ready.
@@ -48,7 +70,7 @@ final class VaultSearch {
 
     /// The field closed: the text of your documents goes, and the Vault shows everything again.
     func end() {
-        isOpen = false
+        (isOpen, isReady, asksForKeyboard) = (false, false, false)
         text = ""
         dropText()
         answers.end()
@@ -114,19 +136,27 @@ final class VaultSearch {
 // MARK: The field
 
 /// How far you pulled the Vault down past its top. Only the search field follows it.
+///
+/// The search opens when you let go. Then it's one movement: the field goes on to its place while the Vault springs
+/// back.
 @Observable
 final class SearchPull {
-    fileprivate(set) var distance: CGFloat = 0
+    private(set) var distance: CGFloat = 0
+    /// Far enough: let go, and the search opens.
+    private(set) var isFar = false
+    /// Your finger is still on the Vault.
+    @ObservationIgnored var isHeld = false
 
-    /// Past this, the search opens.
+    /// Past this, it's far enough.
     static let toOpen: CGFloat = 70
 
-    /// Keeps the distance up to date. True when you pulled far enough.
-    func update(_ distance: CGFloat) -> Bool {
-        let distance = max(distance, 0)
+    func update(_ distance: CGFloat) {
+        let distance = max(distance, 0), isFar = distance > Self.toOpen
         if self.distance != distance { self.distance = distance }
-        return distance > Self.toOpen
+        if self.isFar != isFar { self.isFar = isFar }
     }
+
+    var opensSearch: Bool { isFar && !isHeld }
 }
 
 /// The Vault's search field. It comes out from under the title when you pull the Vault down, and then takes the
@@ -154,7 +184,7 @@ struct VaultSearchBar: View {
         HStack(spacing: 10) {
             field(isOn: isOn)
             if search.isOpen {
-                Button { withAnimation(.snappy) { search.end() } } label: { Label("Cancel", systemImage: "xmark") }
+                Button { withAnimation(.snappy(duration: 0.35)) { search.end() } } label: { Label("Cancel", systemImage: "xmark") }
                     .glassCircle()
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
@@ -166,6 +196,8 @@ struct VaultSearchBar: View {
         .offset(y: metrics.top + (search.isOpen ? 0 : pull.distance))
         .allowsHitTesting(isOn)
         .accessibilityHidden(!isOn)
+        // You feel when it's far enough to let go.
+        .sensoryFeedback(.impact(weight: .light), trigger: pull.isFar) { _, isFar in isFar && !search.isOpen && !stage.isOpen }
         .task(id: Request(query: query, changes: search.changes)) { if search.isOpen { await search.find(query) } }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in search.documentsChanged() }
     }
@@ -175,7 +207,7 @@ struct VaultSearchBar: View {
     private func field(isOn: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            if isOn {
+            if isOn, search.isReady {
                 TextField(Self.prompt, text: $search.text)
                     .focused($isFocused)
                     .submitLabel(.search)
@@ -183,10 +215,9 @@ struct VaultSearchBar: View {
                     .textInputAutocapitalization(.never)
                     .onSubmit(onSubmit)
                     .accessibilityAddTraits(.isSearchField)
-                    // Coming back from a document, you look at what was found. The keyboard would cover it.
-                    .onAppear { isFocused = search.text.isEmpty }
+                    .onAppear { if search.takesKeyboard() { isFocused = true } }
             } else {
-                // While you pull, and under a document that is open. VoiceOver finds a text field also when it's hidden.
+                // While it moves, and under a document that is open. VoiceOver finds a text field also when it's hidden.
                 Text(search.text.isEmpty ? Self.prompt : search.text)
                     .foregroundStyle(search.text.isEmpty ? AnyShapeStyle(.placeholder) : AnyShapeStyle(.primary))
                     .frame(maxWidth: .infinity, alignment: .leading)
