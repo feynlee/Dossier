@@ -153,7 +153,7 @@ nonisolated struct KeyDocuments: Codable, Equatable, Sendable {
 enum WalletStack {
     static let cardHeight: CGFloat = 200
     /// How much of each card shows above the next one in the deck.
-    static let peek: CGFloat = 56
+    nonisolated static let peek: CGFloat = 56
 
     /// The Key documents among these, top of the screen first.
     static func cards(_ documents: [SourceDocument], keys: KeyDocuments, status: (SourceDocument) -> DocumentLifecycle.Status) -> [SourceDocument] {

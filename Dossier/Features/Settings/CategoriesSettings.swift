@@ -397,7 +397,7 @@ private struct MoveRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(move.title).lineLimit(2)
                 HStack(spacing: 6) {
-                    chip(move.from ?? "Not filed", style: move.from.map(CategoryStyle.of))
+                    chip(move.from ?? "Not filed", style: move.from.map { CategoryStyle.of($0) })
                     Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
                     chip("\(move.to.category) › \(move.to.folder)", style: to)
                 }

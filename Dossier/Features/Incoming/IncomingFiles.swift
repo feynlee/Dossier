@@ -30,7 +30,7 @@ final class IncomingFiles {
         url.standardizedFileURL.path.hasPrefix(URL.homeDirectory.standardizedFileURL.path)
     }
 
-    enum Route {
+    nonisolated enum Route {
         /// Not a PDF or photo.
         case unsupported
         /// Already in iCloud Drive: add it where it is.
