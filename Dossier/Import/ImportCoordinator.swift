@@ -231,6 +231,10 @@ final class ImportCoordinator {
             }
         }
         migrateFolderDocuments(context: context)
+        if !UserDefaults.standard.bool(forKey: Self.sealedNumbersKey), UIApplication.shared.isProtectedDataAvailable,
+           (try? await sealNumbers(context: context)) != nil {
+            UserDefaults.standard.set(true, forKey: Self.sealedNumbersKey)
+        }
 
         let all = (try? context.fetch(FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt)]))) ?? []
         await checkSources(all)
@@ -972,6 +976,35 @@ final class ImportCoordinator {
         }
         try? context.save()
         FolderAccess.forgetLegacyFolders()
+    }
+
+    private static let sealedNumbersKey = "hasSealedNumbers"
+
+    /// Earlier versions kept a number as an ordinary value when it wasn't alone in its row. Seals those, so that no
+    /// document has to be read again for it. Titles and the names of rows are plain text: there the number goes.
+    func sealNumbers(context: ModelContext) async throws {
+        var turns = ShortTurns()
+        for document in try context.fetch(FetchDescriptor<SourceDocument>()) {
+            await turns.pause()
+            // You can remove a document meanwhile.
+            guard !document.isGone else { continue }
+            let title = LibraryNaming.withoutNumbers(document.title)
+            if title != document.title { document.title = title.isEmpty ? document.kind.displayName : title }
+            let dismissed = document.dismissedFields.map(Verifier.masked)
+            if dismissed != document.dismissedFields { document.dismissedFields = dismissed }
+            for fact in document.facts {
+                if let line = VaultReader.context(of: fact), !Verifier.numbers(in: line).isEmpty {
+                    fact.sealedContext = nil
+                    fact.cropRevealsNumber = true
+                }
+                guard fact.key == .detail else { continue }
+                let label = fact.label.map(Verifier.masked), section = fact.section.map(Verifier.masked)
+                if label != fact.label { fact.label = label }
+                if section != fact.section { fact.section = section }
+                if let value = VaultReader.value(of: fact), !Verifier.numbers(in: "\(label ?? ""): \(value)").isEmpty { try sealAsNumber(fact) }
+            }
+        }
+        if context.hasChanges { try context.save() }
     }
 
     // MARK: Off the main actor

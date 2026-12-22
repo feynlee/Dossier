@@ -265,6 +265,25 @@ struct ReadingAgainTests {
         #expect(VaultReader.context(of: phone) == "Phone 206-555-0134" && !phone.cropRevealsNumber)
     }
 
+    @Test(.enabled(if: sealsNumbers)) func numbersFromAnEarlierVersionAreSealed() async throws {
+        let document = try read(reading(.other, [.surname: "OLSEN"], details: ["Ella": "Daughter", "Phone": "206-555-0134"]), as: "record")
+        document.title = "Statement for account 4821 9930 1123"
+        document.dismissedFields = [Fact.entryID(section: "Card 4111 1111 1111 1234", label: "Limit")]
+        let ella = try #require(detail("Ella", of: document)), phone = try #require(detail("Phone", of: document))
+        ella.sealedValue = try Sealer.shared.seal("987-65-4321 · Daughter", sensitive: false)
+        ella.section = "Card 4111 1111 1111 1234"
+        document.fact(.surname)?.sealedContext = try Sealer.shared.seal("OLSEN 987-65-4321", sensitive: false)
+        FactEditor.markConfirmed(ella)
+
+        try await importer.sealNumbers(context: context)
+        #expect(ella.isSensitive && VaultReader.open(ella.sealedValue) == nil && VaultReader.masked(ella) == "•••• •• 4321")
+        #expect(ella.check == .userConfirmed && ella.status == .verified)
+        #expect(!phone.isSensitive && VaultReader.value(of: phone) == "206-555-0134")
+        #expect(document.fact(.surname)?.sealedContext == nil && document.fact(.surname)?.cropNeedsFaceID == true)
+        #expect(document.title == "Statement for account" && ella.section == "Card •••• 1234")
+        #expect(document.dismissedFields == [Fact.entryID(section: "Card •••• 1234", label: "Limit")], "What you removed stays away")
+    }
+
     @Test func theDayItWasAddedStays() throws {
         let document = try read(reading(.lease, lease), as: "lease")
         let added = Date(timeIntervalSince1970: 1_700_000_000)
