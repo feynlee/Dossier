@@ -36,11 +36,15 @@ struct FolderInStack: View {
             if isMade {
                 FolderInside(folder: folder, isOpen: isOpen, style: style, metrics: metrics, stage: stage, actions: actions)
                     .clipShape(FolderOpening(height: height, lift: isOpen ? 0 : FolderOpening.closedLift))
+                    .modifier(GoesBack(stage: stage))
             } else {
                 PaperEdges(count: folder.count, metrics: metrics)
             }
             FolderFront(folder: folder, lines: lines, height: closed, isOpen: isOpen, isTargeted: isTargeted, style: style, metrics: metrics, stage: stage, actions: actions)
-            if isMade { FolderBar(category: folder.category, isOpen: isOpen, metrics: metrics, stage: stage, actions: actions) }
+            if isMade {
+                FolderBar(category: folder.category, isOpen: isOpen, metrics: metrics, stage: stage, actions: actions)
+                    .modifier(GoesBack(stage: stage))
+            }
         }
         .frame(width: metrics.folderWidth, height: height, alignment: .topLeading)
         .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
@@ -52,10 +56,20 @@ struct FolderInStack: View {
             actions.drop(hashes, on: folder.category)
             return true
         } isTargeted: { isTargeted = $0 && !isOpen && !isAside }
-        .accessibilityElement(children: .contain)
         // Also the folders in which a search found nothing: they are still there, but nobody sees them.
         .accessibilityHidden(isAside || place.opacity == 0)
-        .accessibilityAction(.escape) { stage.back() }
+    }
+}
+
+/// VoiceOver's gesture to go back, for everything in this part of an open folder. The front of the folder has its own:
+/// in one container with the papers, it would be found in their place, because it lies over them.
+private struct GoesBack: ViewModifier {
+    let stage: VaultStage
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(.escape) { stage.back() }
     }
 }
 
@@ -92,6 +106,7 @@ private struct FolderFront: View {
             .accessibilityLabel(spoken)
             .accessibilityAddTraits(isOpen ? .isHeader : [])
             .accessibilityRemoveTraits(isOpen ? .isButton : [])
+            .accessibilityAction(.escape) { stage.back() }
             .accessibilityIdentifier("category \(folder.category)")
             if !lines.isEmpty {
                 FoundLines(papers: lines, metrics: metrics) { paper in
