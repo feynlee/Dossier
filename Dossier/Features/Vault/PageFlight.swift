@@ -210,11 +210,13 @@ private struct Rising: ViewModifier {
     /// How much of a pull it follows.
     let follows: CGFloat
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func body(content: Content) -> some View {
         let isOpen = flight.isOpen, pull = isOpen ? flight.stage.pull : nil
         content
             .opacity(isOpen ? 1 - (pull?.amount(.facts) ?? 0) : 0)
-            .offset(y: isOpen ? max(pull?.offset.height ?? 0, 0) * follows : distance)
+            .offset(y: isOpen ? max(pull?.offset.height ?? 0, 0) * follows : reduceMotion ? 0 : distance)
             .moves(with: isOpen) { _ in isOpen ? comes : goes }
     }
 
