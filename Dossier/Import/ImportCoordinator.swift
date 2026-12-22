@@ -237,6 +237,8 @@ final class ImportCoordinator {
         }
 
         let all = (try? context.fetch(FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt)]))) ?? []
+        // Nobody asked to read these again. When this pass does, Dossier is newer now, or the file was edited.
+        let ready = all.filter(\.isReady)
         await checkSources(all)
         // Files waiting for Private Cloud Compute stay queued until it can be used.
         let status = preferPrivateCloud ? await DocumentExtractor.checkPrivateCloud() : nil
@@ -244,13 +246,13 @@ final class ImportCoordinator {
         // You can remove documents while their files are looked at.
         let documents = all.filter { !$0.isGone }
         stopWaitingForRemoved(documents)
-        queueOutdated(documents, canUsePrivateCloud: preferPrivateCloud && !privateCloudFailed && status == nil)
+        let outdated = outdated(documents, canUsePrivateCloud: preferPrivateCloud && !privateCloudFailed && status == nil)
         for document in documents where document.waitsForCloud && (status == nil || !preferPrivateCloud) {
             document.waitsForCloud = false
         }
         let waitingCount = documents.filter(\.waitsForCloud).count
         if waitingForCloud != waitingCount { waitingForCloud = waitingCount }
-        var queue = documents.filter { [.queued, .downloading, .reading].contains($0.state) && !$0.waitsForCloud }
+        var queue = documents.filter { [.queued, .downloading, .reading].contains($0.state) && !$0.waitsForCloud } + outdated
         var waiting = 0
 
         while !queue.isEmpty, !Task.isCancelled {
@@ -265,15 +267,12 @@ final class ImportCoordinator {
             }
             if let refreshed = resolved.refreshed { document.bookmark = refreshed }
             let info = file?.info
+            let isOwnIdea = !askedToRead.contains(document.contentHash) && ready.contains { $0 === document }
 
-            if let error = info?.downloadError {
-                fail(document, "iCloud couldn’t download it: \(error)")
-                continue
-            }
-            if info?.isDownloaded == false {
+            if info?.isDownloaded == false || info?.downloadError != nil {
                 await Self.requestDownload(resolved.url)
-                document.state = .downloading
-                waiting += 1
+                guard !document.isGone else { continue }
+                if waitForFile(of: document, isOwnIdea: isOwnIdea, error: info?.downloadError) { waiting += 1 }
                 continue
             }
 
@@ -325,7 +324,7 @@ final class ImportCoordinator {
                 // in the queue for when you open Dossier again.
                 guard UIApplication.shared.isProtectedDataAvailable else {
                     if wasAsked { askedToRead.insert(document.contentHash) }
-                    document.state = .queued
+                    document.state = isOwnIdea ? .ready : .queued
                     break
                 }
                 logger.error("Couldn't read \(document.fileName, privacy: .private): \(error.localizedDescription, privacy: .public)")
@@ -471,21 +470,38 @@ final class ImportCoordinator {
     /// Documents that couldn't be read again during this launch, by content hash.
     @ObservationIgnored private var unreadable: Set<String> = []
 
-    private func queueOutdated(_ documents: [SourceDocument], canUsePrivateCloud: Bool) {
+    private func outdated(_ documents: [SourceDocument], canUsePrivateCloud: Bool) -> [SourceDocument] {
         let wanted = canUsePrivateCloud ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
-        for document in documents where document.isReady && !document.sourceMissing && document.bookmark != nil && document.kind != .addedByYou {
-            guard document.readVersion < wanted, !unreadable.contains(document.contentHash),
-                  !document.facts.contains(where: { $0.check == .userConfirmed }) else { continue }
-            document.state = .queued
+        return documents.filter { document in
+            document.isReady && !document.sourceMissing && document.bookmark != nil && document.kind != .addedByYou
+                && document.readVersion < wanted && !unreadable.contains(document.contentHash)
+                && !document.facts.contains { $0.check == .userConfirmed }
         }
+    }
+
+    /// iCloud hasn't delivered the file. A document that Dossier reads again on its own stays in use as it is, and when
+    /// iCloud can't deliver the file now, the next pass asks for it again. Returns whether to look again soon.
+    /// Not private: tested without iCloud.
+    func waitForFile(of document: SourceDocument, isOwnIdea: Bool, error: String?) -> Bool {
+        var state: DocumentState = isOwnIdea ? .ready : .downloading
+        if let error {
+            let wasAsked = askedToRead.remove(document.contentHash) != nil
+            guard !wasAsked, !document.facts.isEmpty else {
+                fail(document, "iCloud couldn’t download it: \(error)")
+                return false
+            }
+            state = .ready
+        }
+        if document.state != state { document.state = state }
+        return error == nil
     }
 
     /// Reading a file didn't work. A document that Dossier read again on its own (with newer instructions, say)
     /// keeps what was read from the same file before, and isn't tried again during this launch.
-    /// `hash` is the file's now. Not private: tested without a model.
+    /// `hash` is the file's now, or nil when it didn't open. Not private: tested without a model.
     func couldNotRead(_ document: SourceDocument, hash: String?, wasAsked: Bool, _ reason: String) {
-        guard !wasAsked, let hash, hash == document.contentHash, !document.facts.isEmpty else { return fail(document, reason) }
-        unreadable.insert(hash)
+        guard !wasAsked, hash == nil || hash == document.contentHash, !document.facts.isEmpty else { return fail(document, reason) }
+        unreadable.insert(document.contentHash)
         document.state = .ready
     }
 

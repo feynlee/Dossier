@@ -322,6 +322,9 @@ struct ReadingAgainTests {
         importer.couldNotRead(document, hash: "lease", wasAsked: false, "Reading stopped.")
         #expect(document.state == .ready && document.facts.count == 3)
         document.state = .reading
+        importer.couldNotRead(document, hash: nil, wasAsked: false, "The file doesn’t open.")
+        #expect(document.state == .ready, "Nothing says that the file changed")
+        document.state = .reading
         importer.couldNotRead(document, hash: "lease", wasAsked: true, "Reading stopped.")
         #expect(document.state == .failed && document.failureReason == "Reading stopped.", "You asked, so you're told")
         document.state = .reading
@@ -332,6 +335,23 @@ struct ReadingAgainTests {
         context.insert(new)
         importer.couldNotRead(new, hash: "new", wasAsked: false, "Reading stopped.")
         #expect(new.state == .failed)
+    }
+
+    @Test func aDocumentStaysInUseUntilICloudDeliversItsFile() throws {
+        let document = try read(reading(.lease, lease), as: "lease")
+        #expect(importer.waitForFile(of: document, isOwnIdea: true, error: nil) && document.state == .ready)
+        #expect(!importer.waitForFile(of: document, isOwnIdea: true, error: "No connection.") && document.state == .ready, "Not again before the next pass")
+
+        importer.reread(document, context: context, preferPrivateCloud: false)
+        importer.cancel()
+        #expect(importer.waitForFile(of: document, isOwnIdea: false, error: nil) && document.state == .downloading)
+        #expect(!importer.waitForFile(of: document, isOwnIdea: false, error: "No connection.") && document.state == .failed, "You asked, so you're told")
+        #expect(document.failureReason == "iCloud couldn’t download it: No connection.")
+
+        let new = SourceDocument.pending(fileName: "New.pdf", bookmark: Data())
+        context.insert(new)
+        #expect(importer.waitForFile(of: new, isOwnIdea: false, error: nil) && new.state == .downloading)
+        #expect(!importer.waitForFile(of: new, isOwnIdea: false, error: "No connection.") && new.state == .failed)
     }
 
     // MARK: Travel history
