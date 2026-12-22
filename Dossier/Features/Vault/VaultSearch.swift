@@ -196,6 +196,8 @@ struct VaultSearchBar: View {
         .offset(y: metrics.top + (search.isOpen ? 0 : pull.distance))
         .allowsHitTesting(isOn)
         .accessibilityHidden(!isOn)
+        // The keyboard slides away. The text field is there until it has let go of it.
+        .onChange(of: isOn) { if !isOn { isFocused = false } }
         // You feel when it's far enough to let go.
         .sensoryFeedback(.impact(weight: .light), trigger: pull.isFar) { _, isFar in isFar && !search.isOpen && !stage.isOpen }
         .task(id: Request(query: query, changes: search.changes)) { if search.isOpen { await search.find(query) } }
@@ -207,7 +209,7 @@ struct VaultSearchBar: View {
     private func field(isOn: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            if isOn, search.isReady {
+            if isOn && search.isReady || isFocused {
                 TextField(Self.prompt, text: $search.text)
                     .focused($isFocused)
                     .submitLabel(.search)
