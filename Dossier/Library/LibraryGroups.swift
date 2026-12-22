@@ -72,7 +72,7 @@ nonisolated enum LibraryGroups {
         return DocumentLifecycle.ordered(byName, status: status, ended: { status($0).endedOn })
     }
 
-    /// Your categories in shelf order, any others after them, Other last.
+    /// Your categories in their order, any others after them, Other last.
     static func categoryOrder(_ category: String, in categories: CategoryList = .current) -> Int {
         categories.order(of: category)
     }

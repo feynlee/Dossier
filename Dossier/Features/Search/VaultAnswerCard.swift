@@ -207,24 +207,6 @@ private struct CardMark: View {
     }
 }
 
-/// The answer as the first section of the list of what a search found.
-struct VaultAnswerSection: View {
-    let answers: VaultAnswers
-    let onOpen: (VaultRoute) -> Void
-
-    var body: some View {
-        if let answer = answers.answer {
-            Section {
-                VaultAnswerCard(answer: answer) { fact in
-                    if let route = answers.route(to: fact) { onOpen(route) }
-                }
-            }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-        }
-    }
-}
-
 #Preview {
     let passport = KnowledgeSource(documentID: "passport", title: "Passport", kind: .passport)
     List {

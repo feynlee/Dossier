@@ -12,10 +12,7 @@ final class SearchAnswerTests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Vault"].waitForExistence(timeout: 15), "The tabs didn't come")
         app.tabBars.buttons["Vault"].tap()
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "The Vault didn't open")
-        let search = app.searchFields.firstMatch
-        if !search.waitForExistence(timeout: 3) { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 5), "No search field")
-        search.tap()
+        app.openSearch()
     }
 
     func testAQuestionIsAnswered() {
@@ -27,7 +24,10 @@ final class SearchAnswerTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Copied'")).firstMatch.waitForExistence(timeout: 3), "No sign it was copied")
 
         app.buttons["open answer"].tap()
-        XCTAssertTrue(app.navigationBars["Passport"].waitForExistence(timeout: 5), "Its document didn't open")
+        XCTAssertTrue(app.buttons["open file"].waitForExistence(timeout: 5), "Its document didn't open")
+        keepScreenshot("Document at the answer")
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Back didn't return to the answer")
     }
 
     func testADocumentsNameHasNoAnswer() {

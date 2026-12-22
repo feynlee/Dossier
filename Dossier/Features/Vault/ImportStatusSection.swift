@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// What the reader is doing, and anything it couldn't add.
-struct ImportStatusSection: View {
+/// Files that wait until Private Cloud Compute can read them.
+struct WaitingForCloud: View {
     @Environment(ImportCoordinator.self) private var importer
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
@@ -23,14 +23,14 @@ struct ImportStatusSection: View {
                 Text("Reading on this iPhone misses more on long files. Dossier reads them again with Private Cloud Compute later, unless you’ve confirmed or edited something.")
             }
         }
-        if let current = importer.current {
-            VaultGroup {
-                TileRow(
-                    symbol: "cloud", badge: .reading, title: "Reading \(current.name)",
-                    subtitle: current.remaining == 0 ? "Last one" : "\(current.remaining) more after this"
-                )
-            }
-        }
+    }
+}
+
+/// Files that couldn't be added, or that are in the vault already.
+struct ImportMessages: View {
+    @Environment(ImportCoordinator.self) private var importer
+
+    var body: some View {
         if !importer.unsupportedFiles.isEmpty || !importer.duplicates.isEmpty {
             VaultGroup {
                 if !importer.unsupportedFiles.isEmpty {

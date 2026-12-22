@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// Moves documents to another category and folder, from a drop on a shelf or Move to… on a tile. With
+/// Moves documents to another category and folder, from a drop on a folder of the Vault or from Move to…. With
 /// Remember this on, your words are saved as a rule on that category: the on-device model follows your rules
 /// before its own lines, and you can edit them in Settings › Categories.
 struct MoveDocumentSheet: View {
@@ -126,7 +126,7 @@ struct MoveDocumentSheet: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Add") { Task { await addCategory() } }
             } message: {
-                Text("A new shelf in the Vault. Dossier writes a few lines on what goes in it.")
+                Text("A new folder in the Vault. Dossier writes a few lines on what goes in it.")
             }
             .onAppear { rule = suggestedRule }
             .onChange(of: category) { _, _ in

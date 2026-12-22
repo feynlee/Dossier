@@ -1,0 +1,374 @@
+import SwiftData
+import SwiftUI
+
+/// The Vault: anything that needs you, and then your cards and folders as one stack. Pull it down to search.
+///
+/// It's laid out on the whole screen, also behind the bars and the keyboard. They come and go, and nothing moves for
+/// them.
+struct VaultHome: View {
+    let library: VaultLibrary
+    let search: VaultSearch
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var pull = SearchPull()
+    /// The pull that opened the search still goes on. Its end mustn't put the keyboard away.
+    @State private var isPullingOpen = false
+    @State private var arrivals = Arrivals()
+    @State private var isOnScreen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isOpen = stage.isOpen, isSearching = search.isOpen
+        ZStack(alignment: .topLeading) {
+            content(isOpen: isOpen, isSearching: isSearching)
+            WholeVaultButton(stage: stage, metrics: metrics)
+            VaultSearchBar(search: search, pull: pull, metrics: metrics, stage: stage, onSubmit: openOnlyResult)
+        }
+        .gesture(PullToClose(stage: stage, metrics: metrics, isOn: isOpen))
+        .frame(width: metrics.screen.width, height: metrics.screen.height)
+        .background(Color(.systemGroupedBackground))
+        .ignoresSafeArea()
+        .sensoryFeedback(.impact(weight: .light), trigger: isSearching) { _, new in new }
+        .onAppear {
+            isOnScreen = true
+            // The first frame goes to the screen right after this.
+            DispatchQueue.main.async { Speed.end(.vault) }
+        }
+        .onDisappear { isOnScreen = false }
+        .onChange(of: library) { old, new in
+            stage.follow(new)
+            arrivals.follow(from: old, to: new, stackTop: stage.stackTop, canFly: isOnScreen && !isSearching && !isOpen && !reduceMotion)
+        }
+        .onChange(of: isSearching) { _, isSearching in
+            if isSearching, !isPullingOpen { withAnimation(.snappy) { position.scrollTo(edge: .top) } }
+        }
+        // What was found starts at the top.
+        .onChange(of: search.found) { if !isOpen, isSearching { position.scrollTo(edge: .top) } }
+        .task(id: pictures) { await makePictures() }
+    }
+
+    private func content(isOpen: Bool, isSearching: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Group {
+                    if isSearching {
+                        SearchTop(search: search) { actions.open($0, in: library, stage: stage) }
+                    } else {
+                        Notices(notices: library.notices, actions: actions)
+                    }
+                    Unsorted(rows: unsorted, isSearching: isSearching, arrivals: arrivals, actions: actions)
+                }
+                .modifier(StepsAside(stage: stage))
+                VaultStack(library: library, found: search.found, isSearching: isSearching, metrics: metrics, stage: stage, actions: actions, arrivals: arrivals)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stage.stackTop = $0 }
+                    .zIndex(1)
+                if !isSearching {
+                    VStack(spacing: 22) {
+                        SiriTipSection(hasReadDocuments: library.hasReadDocuments)
+                        if library.unplaced.isEmpty { WaitingForCloud() }
+                    }
+                    .padding(.top, 22)
+                    .modifier(StepsAside(stage: stage))
+                }
+            }
+            .environment(\.vaultGroupsInScroll, true)
+            .padding(.top, metrics.contentTop)
+            // Clear of the tab bar, or of the keyboard. The tab bar goes while something is open, and the stack may
+            // not move then.
+            .padding(.bottom, isSearching ? 380 : 110)
+            .frame(width: metrics.screen.width)
+            .frame(minHeight: metrics.screen.height, alignment: .top)
+        }
+        .scrollPosition($position)
+        .scrollDisabled(isOpen)
+        .scrollIndicators(isOpen ? .hidden : .automatic)
+        .scrollDismissesKeyboard(isPullingOpen ? .never : .immediately)
+        .onScrollGeometryChange(for: CGFloat.self) { max(-($0.contentOffset.y + $0.contentInsets.top), 0) } action: { _, distance in
+            if pull.update(distance), !search.isOpen, !stage.isOpen { openSearch(pulled: true) }
+        }
+        .onScrollPhaseChange { _, phase in
+            if phase == .idle { isPullingOpen = false }
+        }
+        .accessibilityIdentifier("vault")
+    }
+
+    /// Documents without a folder. A search shows only the ones it found.
+    private var unsorted: [VaultRow] {
+        guard let found = search.found else { return library.unplaced }
+        return library.unplaced.filter { found.contains($0.id) }
+    }
+
+    // MARK: Search
+
+    private func openSearch(pulled: Bool) {
+        isPullingOpen = pulled
+        withAnimation(.snappy(duration: 0.35)) { search.begin() }
+    }
+
+    /// The return key opens the document when there is only one.
+    private func openOnlyResult() {
+        if let found = search.found, found.count == 1, let only = found.first { actions.open(.document(only), in: library, stage: stage) }
+    }
+
+    // MARK: Pictures
+
+    /// The pages that the Vault can show, by content hash. A change makes the pictures that are missing.
+    private var pictures: [String] { library.cards.map(\.hash) + library.folders.flatMap { $0.papers.map(\.hash) } }
+
+    /// Makes the pictures before you ask for them, once the Vault lies still. First what one tap can show.
+    private func makePictures() async {
+        try? await Task.sleep(for: .milliseconds(700))
+        guard !Task.isCancelled else { return }
+        await PagePictures.shared.prepare(library.cards.map(\.picture), .card)
+        await PagePictures.shared.prepare(library.folders.flatMap { $0.papers.prefix(3).map(\.picture) }, .paper)
+        await PagePictures.shared.prepare(library.folders.flatMap { $0.papers.map(\.picture) }, .paper)
+    }
+}
+
+/// What lies around the stack makes room while something is open.
+private struct StepsAside: ViewModifier {
+    let stage: VaultStage
+
+    func body(content: Content) -> some View {
+        let isOpen = stage.isOpen
+        content
+            .opacity(isOpen ? 0 : 1)
+            .moves(with: isOpen) { _ in isOpen ? .easeOut(duration: 0.15) : .easeOut(duration: 0.3).delay(0.12) }
+            .allowsHitTesting(!isOpen)
+            .accessibilityHidden(isOpen)
+    }
+}
+
+/// The thin stack at the bottom, while something is open: a tap there puts everything back. So does a paper that you
+/// drag there, and then you can drop it on another folder.
+private struct WholeVaultButton: View {
+    let stage: VaultStage
+    let metrics: VaultMetrics
+
+    @State private var isTargeted = false
+
+    var body: some View {
+        let isOpen = stage.isOpen
+        Color.clear
+            .frame(height: metrics.screen.height - metrics.tuckedY(0, underPage: stage.showsPage) + 6)
+            .contentShape(Rectangle())
+            .onTapGesture { stage.close() }
+            .dropDestination(for: String.self) { _, _ in false } isTargeted: { isTargeted = $0 }
+            .task(id: isTargeted) {
+                guard isTargeted else { return }
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled { stage.close() }
+            }
+            .allowsHitTesting(isOpen)
+            .accessibilityElement()
+            .accessibilityLabel("The whole Vault")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { stage.close() }
+            .accessibilityHidden(!isOpen)
+            .accessibilityIdentifier("whole vault")
+            .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+}
+
+// MARK: Above the stack
+
+/// Documents that need you, and files that weren't added.
+private struct Notices: View {
+    let notices: [VaultNotice]
+    let actions: VaultActions
+
+    @Environment(ImportCoordinator.self) private var importer
+
+    var body: some View {
+        if !notices.isEmpty {
+            AttentionSection(notices: notices, actions: actions).padding(.bottom, 22)
+        }
+        if !importer.unsupportedFiles.isEmpty || !importer.duplicates.isEmpty {
+            ImportMessages().padding(.bottom, 22)
+        }
+    }
+}
+
+/// Files you just added come first, so you see them arrive and get read. Each one then goes to its folder.
+private struct Unsorted: View {
+    let rows: [VaultRow]
+    let isSearching: Bool
+    let arrivals: Arrivals
+    let actions: VaultActions
+
+    var body: some View {
+        if !rows.isEmpty {
+            VaultGroup {
+                ForEach(rows) { row in
+                    Button { actions.path.append(.document(row.id)) } label: {
+                        HStack {
+                            DocumentRow(row: row)
+                            Spacer(minLength: 8)
+                            VaultChevron()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { arrivals.rows[row.id] = $0 }
+                    .accessibilityIdentifier("document \(row.name)")
+                    .contextMenu {
+                        Button("Read again", systemImage: "arrow.clockwise") { actions.reread(row.id) }
+                        Button("Remove from Vault", systemImage: "trash", role: .destructive) { actions.remove(row.id) }
+                    }
+                }
+            } header: {
+                Text("Not sorted yet")
+            } footer: {
+                if !isSearching { Text("Each goes to its folder once Dossier has read it.") }
+            }
+            .padding(.bottom, 22)
+            if !isSearching { WaitingForCloud().padding(.bottom, 22) }
+        }
+    }
+}
+
+/// Above what a search found: the answer. Before you type, questions to try.
+private struct SearchTop: View {
+    let search: VaultSearch
+    let onOpen: (VaultRoute) -> Void
+
+    var body: some View {
+        if let answer = search.answers.answer {
+            VaultAnswerCard(answer: answer) { fact in
+                if let route = search.answers.route(to: fact) { onOpen(route) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 22)
+        } else if let found = search.found {
+            if found.isEmpty { NothingFound(search: search) }
+        } else if !search.answers.examples.isEmpty {
+            examples
+        }
+    }
+
+    private var examples: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(search.answers.examples, id: \.self) { question in
+                    Button { search.text = question } label: {
+                        Text(question)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.dsTint)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(Color.dsTintSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Searches for this")
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollIndicators(.hidden)
+        .padding(.top, 2)
+        .padding(.bottom, 16)
+        .transition(.opacity)
+    }
+}
+
+private struct NothingFound: View {
+    let search: VaultSearch
+
+    var body: some View {
+        ContentUnavailableView.search(text: search.text.trimmingCharacters(in: .whitespaces))
+            .padding(.top, 40)
+    }
+}
+
+// MARK: New documents
+
+/// Documents that were just sorted. Each leaves its row as a paper and flies to its folder.
+@Observable
+final class Arrivals {
+    struct Arrival: Identifiable {
+        let id: PersistentIdentifier
+        let paper: VaultPaper
+        let category: String
+        /// Where its row was, down from the top of the stack.
+        let start: CGPoint
+    }
+
+    private(set) var flying: [Arrival] = []
+    /// How many papers landed in each folder.
+    private(set) var landed: [String: Int] = [:]
+    /// Where the rows of the documents without a folder are on the screen.
+    @ObservationIgnored var rows: [PersistentIdentifier: CGRect] = [:]
+
+    /// More at once would only be a blur.
+    private static let most = 4
+
+    func follow(from old: VaultLibrary, to new: VaultLibrary, stackTop: CGFloat, canFly: Bool) {
+        let left = Set(old.unplaced.map(\.id)).subtracting(new.unplaced.map(\.id))
+        guard !left.isEmpty else { return }
+        defer { left.forEach { rows[$0] = nil } }
+        guard canFly else { return }
+        for id in left.prefix(Self.most) {
+            guard let row = rows[id], let folder = new.folder(with: id), let paper = folder.papers.first(where: { $0.id == id }) else { continue }
+            flying.append(Arrival(id: id, paper: paper, category: folder.category, start: CGPoint(x: row.minX, y: row.minY - stackTop)))
+        }
+    }
+
+    func land(_ arrival: Arrival) {
+        landed[arrival.category, default: 0] += 1
+    }
+
+    func end(_ arrival: Arrival) {
+        flying.removeAll { $0.id == arrival.id }
+    }
+}
+
+/// A paper on its way from its row to its folder. It gets larger as you'd pick it up, and slips in behind the label.
+struct ArrivingPaper: View {
+    let arrival: Arrivals.Arrival
+    /// The label of its folder, in the stack.
+    let end: CGPoint
+    let arrivals: Arrivals
+
+    @State private var goes = false
+
+    private static let width: CGFloat = 116
+
+    var body: some View {
+        let aspect = PagePictures.shared.aspect(of: arrival.paper.hash) ?? arrival.paper.kind.likelyAspect
+        let start = Place(x: arrival.start.x, y: arrival.start.y, scale: 0.28)
+        PaperPicture(source: arrival.paper.picture, size: .paper, symbol: arrival.paper.kind.symbol, showsNumber: arrival.paper.showsNumber, cornerRadius: 5)
+            .frame(width: Self.width, height: Self.width / PaperGrid.shape(aspect))
+            .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+            .keyframeAnimator(initialValue: start, trigger: goes) { paper, place in
+                paper.scaleEffect(place.scale, anchor: .topLeading).offset(x: place.x, y: place.y).opacity(place.opacity)
+            } keyframes: { _ in
+                KeyframeTrack(\.x) {
+                    CubicKeyframe(start.x + 40, duration: 0.3)
+                    CubicKeyframe(end.x, duration: 0.42)
+                }
+                KeyframeTrack(\.y) {
+                    CubicKeyframe(start.y - 26, duration: 0.3)
+                    CubicKeyframe(end.y, duration: 0.42)
+                }
+                KeyframeTrack(\.scale) {
+                    CubicKeyframe(1, duration: 0.3)
+                    CubicKeyframe(0.36, duration: 0.42)
+                }
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(1, duration: 0.6)
+                    LinearKeyframe(0, duration: 0.12)
+                }
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .task {
+                goes = true
+                try? await Task.sleep(for: .milliseconds(600))
+                arrivals.land(arrival)
+                try? await Task.sleep(for: .milliseconds(200))
+                arrivals.end(arrival)
+            }
+    }
+}

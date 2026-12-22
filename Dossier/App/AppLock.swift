@@ -210,9 +210,16 @@ final class CoverWindow {
         window?.isHidden = false
     }
 
+    /// The cover fades, and what is behind it can be used right away. A new cover doesn't wait for the old one.
     func hide() {
-        window?.isHidden = true
-        window = nil
+        guard let window else { return }
+        self.window = nil
+        window.isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
+            window.alpha = 0
+        } completion: { _ in
+            window.isHidden = true
+        }
     }
 }
 

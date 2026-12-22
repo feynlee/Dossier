@@ -7,11 +7,9 @@ import SwiftUI
 /// it turns reminders on for the whole vault, which is when iOS asks to allow notifications.
 ///
 /// It draws nothing for a document that doesn't end, has ended, or was replaced by a newer version. So it can go on
-/// every document's page, in a list or anywhere else.
+/// every document's page, with the space under it.
 struct DocumentReminderRow: View {
     let document: SourceDocument
-    /// As a section of its own in a list.
-    var isSection = false
 
     @Environment(\.modelContext) private var modelContext
     @AppStorage(ReminderSettings.storageKey) private var json = ""
@@ -20,11 +18,7 @@ struct DocumentReminderRow: View {
 
     var body: some View {
         if !wasRenewed, let subject {
-            if isSection {
-                Section { row(subject) }
-            } else {
-                row(subject)
-            }
+            VaultGroup { row(subject) }.padding(.bottom, 22)
         }
     }
 

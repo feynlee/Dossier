@@ -2,31 +2,22 @@ import AppIntents
 import SwiftData
 import SwiftUI
 
-/// The Vault as one list: when searching, selecting, or before anything is sorted.
+/// The documents as a list: while you select, and before anything is sorted.
 struct VaultList: View {
     let library: VaultLibrary
-    /// What the search found. Nil without a search: every document shows.
-    let found: Set<PersistentIdentifier>?
-    let isSelecting: Bool
     let actions: VaultActions
     @Binding var selection: Set<PersistentIdentifier>
     @Binding var isPickingFiles: Bool
     @Binding var isScanning: Bool
-    let answers: VaultAnswers
-    let onOpen: (VaultRoute) -> Void
 
-    private var isSearching: Bool { found != nil }
+    private var isSelecting: Bool { actions.selecting != nil }
 
     var body: some View {
-        // Rows are selectable only in Select mode. A list that can select treats a tap on a row as a
-        // selection as well as the link's push, so a folder row (which has no selection tag) opened twice
-        // and the stack got out of step with the path: Back then did nothing.
+        // Rows are selectable only in Select mode. A list that can select treats a tap on a row as a selection as
+        // well as the row's own tap.
         List(selection: isSelecting ? $selection : nil) {
-            if isSearching, !isSelecting { VaultAnswerSection(answers: answers, onOpen: onOpen) }
-
-            // Rows above the documents stay put while documents are read, so a tap lands on the row you
-            // aimed at: reading progress is shown at the end of the list.
-            if !isSearching, !isSelecting {
+            // Rows above the documents stay put while documents are read, so a tap lands on the row you aimed at.
+            if !isSelecting {
                 SiriTipSection(hasReadDocuments: library.hasReadDocuments)
                 AttentionSection(notices: library.notices, actions: actions)
             }
@@ -41,33 +32,30 @@ struct VaultList: View {
             }
 
             if !isSelecting {
-                ImportStatusSection()
+                WaitingForCloud()
+                ImportMessages()
             }
         }
+        .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
     }
 
     /// Expired and renewed documents get their own section, below the current ones.
     @ViewBuilder private var documents: some View {
-        let current = library.current.filter(isShown), ended = library.ended.filter(isShown)
-        Section {
-            if current.isEmpty, ended.isEmpty {
-                Text("No matches.").foregroundStyle(.secondary)
-            } else if current.isEmpty {
-                Text("Every document here has expired or been renewed.").foregroundStyle(.secondary)
-            }
-            ForEach(current) { VaultListRow(row: $0, actions: actions).tag($0.id) }
-        } header: {
-            Text("Documents")
-        } footer: {
-            if isSelecting {
-                Text("Removing a document deletes what Dossier read from it. The file stays where it is, so you can add it again.")
-            } else if library.toCheck > 0, !isSearching {
-                Text(library.toCheck == 1
-                    ? "1 document has fields to check. Open it to compare them with the file and confirm or correct them."
-                    : "\(library.toCheck) documents have fields to check. Open one to compare them with the file and confirm or correct them.")
+        let rows = library.rows(in: actions.selecting)
+        let current = rows.filter { !$0.badge.isEnded }, ended = rows.filter(\.badge.isEnded)
+        if !current.isEmpty {
+            Section {
+                ForEach(current) { VaultListRow(row: $0, actions: actions).tag($0.id) }
+            } header: {
+                Text("Documents")
+            } footer: {
+                if isSelecting {
+                    Text("Removing a document deletes what Dossier read from it. The file stays where it is, so you can add it again.")
+                } else {
+                    Text("Each document goes to a folder once Dossier has read it.")
+                }
             }
         }
-
         if !ended.isEmpty {
             Section {
                 ForEach(ended) { VaultListRow(row: $0, actions: actions).tag($0.id) }
@@ -78,8 +66,16 @@ struct VaultList: View {
             }
         }
     }
+}
 
-    private func isShown(_ row: VaultRow) -> Bool { found?.contains(row.id) ?? true }
+extension VaultLibrary {
+    /// The documents to choose from: every one, or those of one category. In use first, then expired and renewed ones.
+    func rows(in selecting: VaultActions.Selecting?) -> [VaultRow] {
+        let rows = current + ended
+        guard case .folder(let category) = selecting else { return rows }
+        let papers = Set(folders.first { $0.category == category }?.papers.map(\.id) ?? [])
+        return rows.filter { papers.contains($0.id) }
+    }
 }
 
 /// A document in the list: a tap opens it, and a swipe or a long press reads it again or removes it.
@@ -113,8 +109,8 @@ struct DocumentRow: View {
     }
 }
 
-/// Siri's tip ("Ask Dossier…") until you close it: nobody guesses Siri phrases. In the list it's a section; in
-/// the wallet layout it goes under the Key documents.
+/// Siri's tip ("Ask Dossier…") until you close it: nobody guesses Siri phrases. In the list it's a section; in the
+/// Vault it goes under the folders.
 struct SiriTipSection: View {
     /// Documents read before count while they're read again, so the tip doesn't come and go and move the rows.
     let hasReadDocuments: Bool
@@ -145,71 +141,5 @@ struct SiriTipSection: View {
                 .listRowBackground(Color.clear)
             }
         }
-    }
-}
-
-/// The documents in one library folder: in use first, then expired and renewed ones.
-struct LibraryFolderView: View {
-    let folder: LibraryFolderRoute
-
-    @Environment(\.vaultLibrary) private var library
-
-    var body: some View {
-        let rows = library.folder(folder)?.rows ?? []
-        List {
-            ForEach(rows) { LibraryRow(row: $0) }
-        }
-        .overlay {
-            if rows.isEmpty { ContentUnavailableView("No documents here now", systemImage: "folder") }
-        }
-        .navigationTitle(folder.folder)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// Every document in one category, a section per folder.
-struct LibraryCategoryView: View {
-    let route: LibraryCategoryRoute
-
-    @Environment(\.vaultLibrary) private var library
-
-    var body: some View {
-        let shelf = library.shelf(route.category)
-        List {
-            ForEach(shelf?.folders ?? []) { folder in
-                Section(folder.name) {
-                    ForEach(folder.rows) { LibraryRow(row: $0) }
-                }
-            }
-        }
-        .overlay {
-            if shelf == nil { ContentUnavailableView("No documents here now", systemImage: "folder") }
-        }
-        .navigationTitle(route.category)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let name = CategoryList.current.resolve(route.category) {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        CategoryDetailView(name: name)
-                    } label: {
-                        Label("Edit Category", systemImage: "slider.horizontal.3")
-                    }
-                    .accessibilityIdentifier("edit category")
-                }
-            }
-        }
-    }
-}
-
-/// A document in a folder's or a category's list.
-private struct LibraryRow: View {
-    let row: VaultRow
-
-    var body: some View {
-        NavigationLink(value: VaultRoute.document(row.id)) {
-            DocumentRow(row: row)
-        }
-        .accessibilityIdentifier("document \(row.name)")
     }
 }

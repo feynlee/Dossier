@@ -47,7 +47,7 @@ nonisolated struct LibraryFacts: Equatable, Sendable {
 }
 
 nonisolated enum LibraryNaming {
-    /// Your categories, in shelf order (Settings › Library › Categories).
+    /// Your categories, in their order (Settings › Library › Categories).
     static var starterCategories: [String] { CategoryList.current.names }
 
     /// Category, folder and the type word for kinds Dossier recognises. Other kinds are placed by the model.

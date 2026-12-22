@@ -1,6 +1,6 @@
 import XCTest
 
-/// Taps through the Vault with the sample vault: folders, documents, the person switcher and back again.
+/// Taps through the Vault with the sample vault: cards, folders, papers and back again.
 final class VaultNavigationTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -15,120 +15,137 @@ final class VaultNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "The Vault didn't open")
     }
 
-    func testOpeningADocumentInAFolderAndGoingBack() {
-        tap(app.buttons["folder EAD cards"])
-        XCTAssertTrue(app.navigationBars["EAD cards"].waitForExistence(timeout: 5), "The folder didn't open")
+    private let passport = "Li · Passport · 2019-03-14 to 2029-03-14"
+    private let exam = "Li · Medical exam I-693 · 2024-02-10"
+    private let newCard = "Mei · EAD card C09 · 2024-05-01 to 2026-04-30"
+    private let oldCard = "Mei · EAD card C09 · 2022-05-01 to 2024-04-30"
+    private let lease = "Household · Lease 88 Pine Ave · 2023-06-01 to 2024-05-31"
 
-        tap(app.buttons["document Mei · EAD card C09 · 2024-05-01 to 2026-04-30"])
-        XCTAssertTrue(app.navigationBars["EAD card"].waitForExistence(timeout: 5), "The document didn't open")
+    func testOpeningADocumentInAFolderAndGoingBack() {
+        keepScreenshot("Vault")
+        openFolder("Immigration")
+        keepScreenshot("Folder open")
+        openPaper(newCard)
+        XCTAssertTrue(app.staticTexts["EAD card"].firstMatch.exists, "The page doesn't say what it is")
         keepScreenshot("Document opened from a folder")
 
         goBack()
-        XCTAssertTrue(app.navigationBars["EAD cards"].waitForExistence(timeout: 5), "Back didn't return to the folder")
-        XCTAssertFalse(app.navigationBars["EAD card"].exists, "The document is still showing")
-
-        // The other document in the same folder opens too.
-        tap(app.buttons["document Mei · EAD card C09 · 2022-05-01 to 2024-04-30"])
-        XCTAssertTrue(app.navigationBars["EAD card"].waitForExistence(timeout: 5), "The second document didn't open")
+        XCTAssertTrue(app.buttons["open file"].waitForNonExistence(timeout: 5), "The page is still showing")
+        // The other paper in the same folder opens too.
+        openPaper(oldCard)
         goBack()
         goBack()
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "Back didn't return to the Vault")
-        XCTAssertFalse(app.navigationBars["EAD cards"].exists, "The folder is still showing")
+        XCTAssertTrue(app.buttons["document \(newCard)"].waitForNonExistence(timeout: 5), "The folder is still open")
+        XCTAssertTrue(reveal(app.buttons["category Identity"]), "The other folders didn't come back")
     }
 
-    func testOpeningADocumentInTheVaultAndGoingBack() {
-        // The passport is a Key document: tapping its card brings it forward, and Open document opens its page.
-        tap(app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"])
-        let open = app.buttons["open document"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5), "The passport's card didn't come forward")
-        open.tap()
-        XCTAssertTrue(open.waitForNonExistence(timeout: 5), "The card didn't close")
-        XCTAssertTrue(app.navigationBars["Passport"].waitForExistence(timeout: 5), "The passport didn't open")
-        keepScreenshot("Document opened from the Vault")
-        goBack()
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "Back didn't return to the Vault")
-
-        tap(app.buttons["document Li · Medical exam I-693 · 2024-02-10"])
-        XCTAssertTrue(app.navigationBars["Report of medical examination"].waitForExistence(timeout: 5), "The exam didn't open")
-        // What the exam records shows under its own sections; each row is a button that shows where it was read.
-        XCTAssertTrue(reveal(app.buttons["IGRA result"]), "The exam's results are missing")
-        XCTAssertTrue(reveal(app.buttons["MMR · dose 2"]), "The exam's vaccinations are missing")
+    func testWhatADocumentSaysShowsUnderItsPage() {
+        openFolder("Health")
+        openPaper(exam)
+        // What the exam records shows under its own sections. A tap on a line shows where it was read.
+        let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'IGRA result'")).firstMatch
+        XCTAssertTrue(reveal(result), "The exam's results are missing")
+        result.tap()
+        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 3), "The field didn't open")
+        XCTAssertTrue(reveal(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'MMR · dose 2'")).firstMatch), "The exam's vaccinations are missing")
         keepScreenshot("Medical exam contents")
         goBack()
+        goBack()
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+    }
+
+    func testTheWholeFileOpensFromThePaper() {
+        openFolder("Home")
+        openPaper(lease)
+        app.buttons["open file"].tap()
+        let close = app.buttons["close file"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "The file didn't open")
+        keepScreenshot("The whole file")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "The file didn't close")
+        XCTAssertTrue(app.buttons["open file"].exists, "The page went with the file")
     }
 
     func testVaultShowsEveryonesDocumentsTogether() {
-        keepScreenshot("Vault, everyone")
         // No person switcher: Li's, Mei's and the household's documents all show.
         XCTAssertFalse(app.segmentedControls.firstMatch.exists, "The person switcher is back")
-        XCTAssertTrue(reveal(app.buttons["document Li · Passport · 2019-03-14 to 2029-03-14"]), "Li's passport is missing")
-        XCTAssertTrue(reveal(app.buttons["folder EAD cards"]), "Mei's EAD cards are missing")
-        XCTAssertTrue(reveal(app.buttons["document Household · Lease 88 Pine Ave · 2023-06-01 to 2024-05-31"]), "The shared lease is missing")
-
-        tap(app.buttons["folder EAD cards"])
-        XCTAssertTrue(app.navigationBars["EAD cards"].waitForExistence(timeout: 5))
-        tap(app.buttons["document Mei · EAD card C09 · 2024-05-01 to 2026-04-30"])
-        XCTAssertTrue(app.navigationBars["EAD card"].waitForExistence(timeout: 5))
-        goBack()
-        goBack()
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+        for (folder, document) in [("Identity", passport), ("Immigration", newCard), ("Home", lease)] {
+            openFolder(folder)
+            XCTAssertTrue(app.buttons["document \(document)"].waitForExistence(timeout: 5), "\(document) isn't in \(folder)")
+            goBack()
+            XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+        }
     }
 
-    func testShelfSeeAllListsTheCategory() {
-        tap(app.buttons["category Immigration"])
-        XCTAssertTrue(app.navigationBars["Immigration"].waitForExistence(timeout: 5), "See all didn't open the category")
-        keepScreenshot("Immigration, see all")
-        tap(app.buttons["document Mei · EAD card C09 · 2024-05-01 to 2026-04-30"])
-        XCTAssertTrue(app.navigationBars["EAD card"].waitForExistence(timeout: 5), "A document didn't open from See all")
-        goBack()
-        goBack()
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "Back didn't return to the Vault")
+    func testAPullPutsTheFolderBack() {
+        openFolder("Immigration")
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "Pulling the folder down didn't close it")
+
+        // A tap on the thin stack at the bottom does the same, from a page too.
+        openFolder("Immigration")
+        openPaper(newCard)
+        app.descendants(matching: .any)["whole vault"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "A tap on the stack didn't close everything")
+        XCTAssertFalse(app.buttons["open file"].exists)
     }
 
-    func testTappingAKeyDocumentBringsItForward() {
-        tap(app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"])
-        let done = app.buttons["Done"]
-        XCTAssertTrue(app.buttons["open document"].waitForExistence(timeout: 5), "The card didn't come forward")
-        XCTAssertTrue(app.staticTexts["Passport"].exists, "The card's title isn't its type")
-        keepScreenshot("Key document brought forward")
+    func testAFoldersMenu() {
+        openFolder("Immigration")
+        app.buttons["folder menu"].tap()
+        app.buttons["Edit Category"].tap()
+        XCTAssertTrue(app.navigationBars["Immigration"].waitForExistence(timeout: 5), "The category's settings didn't open")
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["document \(newCard)"].waitForExistence(timeout: 5), "The folder didn't stay open")
 
-        // Tapping a field copies it: the row reads "Copied" for a moment.
-        let surname = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Surname'")).firstMatch
-        XCTAssertTrue(reveal(surname), "No surname field")
-        surname.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Surname copied'")).firstMatch.waitForExistence(timeout: 3), "No sign the surname was copied")
-
-        done.tap()
-        XCTAssertTrue(app.buttons["open document"].waitForNonExistence(timeout: 5), "Done didn't close the card")
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+        app.buttons["folder menu"].tap()
+        app.buttons["Select Documents"].tap()
+        XCTAssertTrue(app.navigationBars["Select documents"].waitForExistence(timeout: 5), "Select mode didn't start")
+        XCTAssertTrue(app.buttons["document \(newCard)"].exists && !app.buttons["document \(passport)"].exists, "The list isn't of this folder")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(reveal(app.buttons["category Immigration"]), "The folders didn't come back")
     }
 
-    func testKeyDocumentsAreAWalletNotAList() {
-        // The cards sit in a scroll view, so they can fly forward; the Vault is no list in this layout.
-        let card = app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"]
+    func testAKeyDocumentGrowsIntoItsPage() {
+        let card = app.buttons["card \(passport)"]
         XCTAssertTrue(card.waitForExistence(timeout: 5), "No passport card")
-        XCTAssertFalse(app.collectionViews.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"].exists, "The card is in a list")
-
-        // A tap brings it forward over the Vault; a tap on the card puts it back.
+        XCTAssertFalse(app.collectionViews.buttons["card \(passport)"].exists, "The card is in a list")
         card.tap()
         let focused = app.buttons["focused card"]
-        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't come forward")
-        keepScreenshot("Card forward")
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't open")
+        keepScreenshot("Card open")
+
+        // The button next to a field copies it: the row reads "Copied" for a moment.
+        let copy = app.buttons["copy Surname"]
+        XCTAssertTrue(reveal(copy), "No surname field")
+        copy.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Surname copied'")).firstMatch.waitForExistence(timeout: 3), "No sign the surname was copied")
+
+        goBack()
+        XCTAssertTrue(focused.waitForNonExistence(timeout: 5), "Back didn't close the card")
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+
+        // A tap on the open card puts it back too.
+        card.tap()
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't open again")
         focused.tap()
         XCTAssertTrue(focused.waitForNonExistence(timeout: 5), "Tapping the card didn't put it back")
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "The card isn't back in the deck")
+        XCTAssertTrue(card.waitForExistence(timeout: 5) && card.isHittable, "The card isn't back in the deck")
     }
 
     func testDraggingACardReordersTheDeck() {
-        // The sample vault has one Key document in use: pin the medical exam too, from Edit.
+        // The sample vault has one Key document in use: pin the medical exam too.
+        app.buttons["More"].tap()
         tap(app.buttons["edit key documents"])
         tap(app.buttons["pin key document"])
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Medical exam'")).firstMatch)
-        while !app.navigationBars["Vault"].exists, app.navigationBars.firstMatch.buttons.firstMatch.exists { goBack() }
+        while !app.navigationBars["Vault"].exists, app.navigationBars.firstMatch.buttons.firstMatch.exists { app.navigationBars.firstMatch.buttons.firstMatch.tap() }
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
         let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card '"))
-        let pinned = app.buttons["card Li · Medical exam I-693 · 2024-02-10"]
+        let pinned = app.buttons["card \(exam)"]
         XCTAssertTrue(pinned.waitForExistence(timeout: 5), "The exam didn't join the deck")
         XCTAssertGreaterThanOrEqual(cards.count, 2)
         keepScreenshot("Deck with two cards")
@@ -144,44 +161,44 @@ final class VaultNavigationTests: XCTestCase {
         XCTAssertGreaterThan(moved.frame.minY, start + 20, "The top card didn't move down the deck")
         keepScreenshot("Deck reordered")
 
-        // A tapped card comes forward alone: the other card doesn't show.
-        let other = app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"]
+        // A card opens alone: the other card lies at the bottom.
+        let other = app.buttons["card \(passport)"]
         pinned.tap()
         let focused = app.buttons["focused card"]
-        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't come forward")
-        sleep(1)
-        XCTAssertFalse(other.exists && other.isHittable, "Another card shows with the one forward")
-        keepScreenshot("One card forward")
-        app.buttons["Done"].tap()
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The card didn't open")
+        XCTAssertTrue(other.waitForNonExistence(timeout: 3), "Another card shows with the open one")
+        keepScreenshot("One card open")
+        goBack()
         XCTAssertTrue(focused.waitForNonExistence(timeout: 5))
         XCTAssertTrue(other.waitForExistence(timeout: 5), "The other card didn't come back")
     }
 
     func testSearchIsNotInTheToolbar() {
-        // Search is on the page: pull down to open it. The toolbar has only More and +.
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
+        // Pull down to search, or use the menu. The toolbar has only More and +.
         XCTAssertFalse(app.buttons["search documents"].exists, "The toolbar still has a search button")
+        XCTAssertFalse(app.searchFields.firstMatch.exists, "The search field shows before you ask for it")
     }
 
     func testPullingDownOpensSearch() {
-        // The Vault is a scroll view in its wallet layout, not a list.
-        let list = app.windows.firstMatch
-        XCTAssertTrue(app.staticTexts["Key documents"].waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch
         // Start the pull on a card: the cards' touch-and-hold mustn't stop the Vault from scrolling.
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card '")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-            .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5), "Pulling down didn't show search")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Pulling down didn't put the keyboard up for search")
         keepScreenshot("Pulled down to search")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "Cancel didn't close the search")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "The keyboard stayed")
     }
 
-    func testPullingDownBelowTheCardsOpensSearch() {
-        let list = app.windows.firstMatch
-        XCTAssertTrue(app.staticTexts["Key documents"].waitForExistence(timeout: 5))
-        list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
-            .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+    func testPullingDownOnTheFoldersOpensSearch() {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(app.buttons["category Identity"].waitForExistence(timeout: 5))
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Pulling down didn't put the keyboard up for search")
     }
 
@@ -264,37 +281,34 @@ final class VaultNavigationTests: XCTestCase {
     }
 
     func testSearchResultsAndExpiredDocumentsOpen() {
-        let search = app.searchFields.firstMatch
-        if !search.waitForExistence(timeout: 3) { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 5), "No search field")
-        search.tap()
-        search.typeText("EAD")
-        // The 2024 card is current; the 2022 one has expired and is listed under Expired.
-        tap(app.buttons["document Mei · EAD card C09 · 2024-05-01 to 2026-04-30"])
-        XCTAssertTrue(app.navigationBars["EAD card"].waitForExistence(timeout: 5), "A search result didn't open")
-        goBack()
-        tap(app.buttons["document Mei · EAD card C09 · 2022-05-01 to 2024-04-30"])
-        XCTAssertTrue(app.navigationBars["EAD card"].waitForExistence(timeout: 5), "An expired document didn't open")
-        goBack()
-        XCTAssertTrue(app.buttons["document Mei · EAD card C09 · 2022-05-01 to 2024-04-30"].waitForExistence(timeout: 5), "Back didn't return to the results")
+        app.openSearch()
+        app.searchFields.firstMatch.typeText("EAD")
+        // The 2024 card is in use. The 2022 one was renewed, and a search finds it too.
+        let new = app.buttons["document \(newCard)"], old = app.buttons["document \(oldCard)"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5), "The search didn't find the card")
+        XCTAssertTrue(old.exists, "The search didn't find the card before it")
+        XCTAssertTrue(app.buttons["category Health"].waitForNonExistence(timeout: 3), "A folder without a match still shows")
+        keepScreenshot("Search results")
+        for card in [new, old] {
+            card.tap()
+            XCTAssertTrue(app.buttons["open file"].waitForExistence(timeout: 5), "A search result didn't open")
+            goBack()
+            XCTAssertTrue(card.waitForExistence(timeout: 5), "Back didn't return to the results")
+        }
     }
 
     func testSelectModeSelectsInsteadOfOpening() {
         app.buttons["More"].tap()
         app.buttons["Select"].tap()
         XCTAssertTrue(app.navigationBars["Select documents"].waitForExistence(timeout: 5), "Select mode didn't start")
-        app.buttons["document Li · Passport · 2019-03-14 to 2029-03-14"].tap()
+        app.buttons["document \(passport)"].tap()
         XCTAssertTrue(app.navigationBars["1 selected"].waitForExistence(timeout: 5), "Tapping a row in Select mode didn't select it")
-        XCTAssertFalse(app.navigationBars["Passport"].exists, "Tapping a row in Select mode opened it")
+        XCTAssertFalse(app.buttons["open file"].exists, "Tapping a row in Select mode opened it")
         app.buttons["Done"].tap()
         XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5))
-        // Out of Select mode, the passport is a card again: a tap brings it forward, and Open document opens it.
-        tap(app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"])
-        let open = app.buttons["open document"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5), "After Select mode, the card didn't come forward")
-        open.tap()
-        XCTAssertTrue(open.waitForNonExistence(timeout: 5), "The card didn't close")
-        XCTAssertTrue(app.navigationBars["Passport"].waitForExistence(timeout: 5), "After Select mode, the passport didn't open")
+        // Out of Select mode, the passport is a card again, and a tap opens it.
+        tap(app.buttons["card \(passport)"])
+        XCTAssertTrue(app.buttons["focused card"].waitForExistence(timeout: 5), "After Select mode, the card didn't open")
     }
 
     func testTimelineShowsOnlyYourDocuments() {
@@ -335,8 +349,20 @@ final class VaultNavigationTests: XCTestCase {
         element.tap()
     }
 
+    private func openFolder(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        tap(app.buttons["category \(name)"], file: file, line: line)
+        XCTAssertTrue(app.buttons["folder menu"].waitForExistence(timeout: 5), "\(name) didn't open", file: file, line: line)
+    }
+
+    private func openPaper(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        tap(app.buttons["document \(name)"], file: file, line: line)
+        XCTAssertTrue(app.buttons["open file"].waitForExistence(timeout: 5), "\(name) didn't open", file: file, line: line)
+    }
+
+    /// One step back in the Vault, which has its own Back button. On other screens, the one of the system.
     private func goBack() {
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        let back = app.buttons["back"].firstMatch
+        if back.exists { back.tap() } else { app.navigationBars.firstMatch.buttons.firstMatch.tap() }
     }
 
     private func keepScreenshot(_ name: String) {
@@ -344,5 +370,15 @@ final class VaultNavigationTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+extension XCUIApplication {
+    /// Opens the Vault's search from its menu.
+    func openSearch() {
+        buttons["More"].tap()
+        buttons["Search"].tap()
+        XCTAssertTrue(searchFields.firstMatch.waitForExistence(timeout: 5), "No search field")
+        XCTAssertTrue(keyboards.firstMatch.waitForExistence(timeout: 5), "The keyboard didn't come up")
     }
 }

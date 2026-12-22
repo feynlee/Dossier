@@ -63,9 +63,9 @@ final class SpeedTests: XCTestCase {
             XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 5), "The folder didn't open")
             reveal(document)
             document.tap()
-            XCTAssertTrue(app.navigationBars["Passport"].waitForExistence(timeout: 5), "The document didn't open")
+            XCTAssertTrue(app.buttons["open file"].waitForExistence(timeout: 5), "The document didn't open")
             goBack()
-            XCTAssertTrue(app.navigationBars["Passport"].waitForNonExistence(timeout: 5), "The document didn't close")
+            XCTAssertTrue(app.buttons["open file"].waitForNonExistence(timeout: 5), "The document didn't close")
             goBack()
             XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "The folder didn't close")
         }
@@ -106,5 +106,5 @@ final class SpeedTests: XCTestCase {
         XCTAssertTrue(element.isHittable, "Couldn't scroll to \(element)")
     }
 
-    private func goBack() { app.navigationBars.firstMatch.buttons.firstMatch.tap() }
+    private func goBack() { app.buttons["back"].firstMatch.tap() }
 }

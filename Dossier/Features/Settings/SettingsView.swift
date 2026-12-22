@@ -35,7 +35,7 @@ struct SettingsView: View {
                         CategoriesSettingsView()
                             .onAppear { if filingAtOpen == nil { filingAtOpen = CategoryList.current.filingSignature } }
                     } label: {
-                        TileRow(symbol: "square.stack.3d.up", badge: nil, title: "Categories", subtitle: "The Vault’s shelves and how documents are filed")
+                        TileRow(symbol: "square.stack.3d.up", badge: nil, title: "Categories", subtitle: "The Vault’s folders and how documents are filed")
                     }
                     .accessibilityIdentifier("settings categories")
                     NavigationLink {

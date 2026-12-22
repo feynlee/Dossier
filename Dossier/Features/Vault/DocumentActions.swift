@@ -15,12 +15,19 @@ extension View {
     }
 }
 
+extension EnvironmentValues {
+    /// Closes the page of a document that is open in the Vault, and then runs the action. Nil on a page that was
+    /// pushed: that one closes with `dismiss`.
+    @Entry var leavesPage: ((_ then: @escaping () -> Void) -> Void)?
+}
+
 private struct RemoveDocumentsModifier: ViewModifier {
     @Binding var documents: [SourceDocument]
     let leavingScreen: Bool
     let onRemove: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.leavesPage) private var leavesPage
     @Environment(ImportCoordinator.self) private var importer
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
@@ -46,7 +53,9 @@ private struct RemoveDocumentsModifier: ViewModifier {
                 let removed = documents
                 let everything = removesEverything
                 documents = []
-                if leavingScreen {
+                if leavingScreen, let leavesPage {
+                    leavesPage { remove(removed, everything: everything) }
+                } else if leavingScreen {
                     dismiss()
                     Task {
                         // Let the screen close first, so it never shows a removed document.
