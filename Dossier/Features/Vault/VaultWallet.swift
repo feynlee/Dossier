@@ -199,6 +199,8 @@ struct WalletCard: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(WalletColors.card(card.kind).shadow(.drop(color: .black.opacity(0.2), radius: 7, y: 3)).shadow(.inner(color: .white.opacity(0.26), radius: 0.5, y: 1)))
         }
+        // One layer that moves as a whole. Else each text and the shadow is drawn again in every frame of a movement.
+        .compositingGroup()
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
