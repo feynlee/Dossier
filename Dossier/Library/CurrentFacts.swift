@@ -13,11 +13,8 @@ struct CurrentFacts {
     /// Every detail in use, also what the document records under its own headings.
     private var allDetails: [Fact] = []
 
-    /// What `VaultFacts` read, while its `use` runs. Empty at any other time.
-    fileprivate static var readBefore: [ObjectIdentifier: CurrentFacts] = [:]
-
     init(_ document: SourceDocument) {
-        if let known = Self.readBefore[ObjectIdentifier(document)] {
+        if let known = VaultFacts.inUse?.facts[ObjectIdentifier(document)] {
             self = known
             return
         }
@@ -65,34 +62,73 @@ struct CurrentFacts {
 
 /// The facts of every document, read in short turns on the main actor.
 ///
-/// Your personal information, your timeline and the values for AutoFill are each put together from all the
-/// documents in one go. Run that inside `use`: it then finds the facts that were read here, and takes a moment
-/// in place of a read of the whole vault.
+/// Your timeline, your personal information and the values for AutoFill are each put together from all the
+/// documents in one go. Run that inside `use`: it then finds what was read and prepared here, and takes a
+/// moment in place of a read of the whole vault.
 struct VaultFacts {
-    private let facts: [ObjectIdentifier: CurrentFacts]
-    private let saves: Int
+    /// The ones that `use` runs with. Nil at any other time.
+    private(set) static var inUse: VaultFacts?
 
-    /// Nil when the task was cancelled, or when something was saved meanwhile: a fact can be gone then. What
-    /// shows the vault starts again after a save.
+    fileprivate let facts: [ObjectIdentifier: CurrentFacts]
+    private let saves: Int
+    // See `prepareProfile`.
+    private(set) var timeline: LifeTimeline?
+    private(set) var profile: Profile?
+    private(set) var details: ProfileDetails?
+
+    /// Nil when the task was cancelled, or when something was saved meanwhile.
     static func read(_ documents: [SourceDocument]) async -> VaultFacts? {
         if let context = documents.first?.modelContext { VaultStore.readAhead(in: context) }
-        let saves = VaultSaves.count
         var facts: [ObjectIdentifier: CurrentFacts] = [:]
-        var turns = ShortTurns()
+        var turns = VaultTurns()
         for document in documents {
-            await turns.pause()
-            guard !Task.isCancelled, saves == VaultSaves.count else { return nil }
+            guard await turns.pause() else { return nil }
             if !document.isGone { facts[ObjectIdentifier(document)] = CurrentFacts(document) }
         }
-        return VaultFacts(facts: facts, saves: saves)
+        return VaultFacts(facts: facts, saves: VaultSaves.count)
     }
 
     /// Runs `work` with these facts. Nil when something was saved since they were read.
     func use<Result>(_ work: () throws -> Result) rethrows -> Result? {
         guard saves == VaultSaves.count else { return nil }
-        CurrentFacts.readBefore = facts
-        defer { CurrentFacts.readBefore = [:] }
+        Self.inUse = self
+        defer { Self.inUse = nil }
         return try work()
+    }
+
+    /// One step of longer work: `use`, after a pause when it's time for one. Nil also when the task was cancelled.
+    func step<Result>(_ turns: inout ShortTurns, _ work: () -> Result) async -> Result? {
+        await turns.pause()
+        return Task.isCancelled ? nil : use(work)
+    }
+
+    /// Puts together your timeline, your personal information and your other details, step by step. Inside
+    /// `use`, `TimelineLoader`, `Profile` and `ProfileDetails` then give these at once. False when it stopped
+    /// before the end.
+    mutating func prepareProfile(of documents: [SourceDocument], overrides: [ProfileOverride]) async -> Bool {
+        var turns = ShortTurns()
+        var rows = TimelineLoader.Rows()
+        var details = ProfileDetails.Builder()
+        let owners = documents.owners.filter { !$0.isGone && $0.isReady }
+        for document in owners {
+            let isRead: Void? = await step(&turns) {
+                rows.add(document)
+                details.add(document)
+            }
+            guard isRead != nil else { return false }
+        }
+        let timeline = rows.timeline(today: .today)
+        guard let builder = await step(&turns, { Profile.Builder(owners: owners, overrides: overrides, timeline: timeline) }) else { return false }
+        var entries: [Profile.Entry] = []
+        for key in ProfileKey.allCases {
+            guard let entry = await step(&turns, { builder.entry(key) }) else { return false }
+            entries.append(entry)
+        }
+        guard let details = await step(&turns, details.details) else { return false }
+        self.timeline = timeline
+        self.details = details
+        profile = Profile(entries: entries)
+        return true
     }
 }
 

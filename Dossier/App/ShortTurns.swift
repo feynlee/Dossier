@@ -14,3 +14,16 @@ struct ShortTurns {
         start = .now
     }
 }
+
+/// Short turns for a read of the vault. The read has to stop when something is saved meanwhile: a document or a
+/// fact can be gone then. What shows the vault reads it again after a save.
+struct VaultTurns {
+    private let saves = VaultSaves.count
+    private var turns = ShortTurns()
+
+    /// Call this before each document. False when the read has to stop, also because its task was cancelled.
+    mutating func pause() async -> Bool {
+        await turns.pause()
+        return !Task.isCancelled && saves == VaultSaves.count
+    }
+}

@@ -31,12 +31,10 @@ nonisolated enum LibraryPublisher {
     /// when the task was cancelled, or when something was saved meanwhile.
     @MainActor
     static func sources(_ documents: [SourceDocument]) async -> [Source]? {
-        let saves = VaultSaves.count
         var placed: [PlacedDocument] = []
-        var turns = ShortTurns()
+        var turns = VaultTurns()
         for document in documents {
-            await turns.pause()
-            guard !Task.isCancelled, saves == VaultSaves.count else { return nil }
+            guard await turns.pause() else { return nil }
             guard !document.isGone, document.isReady, let placement = document.placement else { continue }
             placed.append(PlacedDocument(
                 hash: document.contentHash, fileName: document.fileName, placement: placement,

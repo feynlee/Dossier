@@ -6,8 +6,6 @@ import SwiftUI
 struct TripDetailView: View {
     let trip: LifeTimeline.Trip
     let timeline: LifeTimeline
-    let documents: [SourceDocument]
-    let onChange: () -> Void
 
     @Environment(\.modelContext) private var modelContext
     @State private var destination = ""
@@ -53,9 +51,8 @@ struct TripDetailView: View {
 
     private func save() {
         let value = destination.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value != (trip.destination ?? ""), let event = TimelineLoader.travelEvent(for: trip, in: documents) else { return }
+        guard value != (trip.destination ?? ""), let event = TimelineLoader.travelEvent(for: trip, in: modelContext) else { return }
         event.sealedDestination = value.isEmpty ? nil : try? Sealer.shared.seal(value, sensitive: false)
         try? modelContext.save()
-        onChange()
     }
 }

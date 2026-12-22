@@ -5,7 +5,6 @@ import SwiftUI
 /// home has a lease on file.
 struct AddAddressView: View {
     let gap: LifeTimeline.Gap
-    let onSave: () -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -70,7 +69,6 @@ struct AddAddressView: View {
                 modelContext.insert(fact)
             }
             try modelContext.save()
-            onSave()
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

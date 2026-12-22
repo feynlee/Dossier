@@ -41,19 +41,17 @@ enum KnowledgeSnapshot {
     /// Nil when the task was cancelled, or when something was saved meanwhile.
     static func prepare(in context: ModelContext, today: SimpleDate = .today) async -> Knowledge? {
         if let kept = VaultReader.knowledge, kept.isCurrent(in: context, today: today) { return kept.knowledge }
-        let saves = VaultSaves.count
         guard let sources = try? context.fetch(FetchDescriptor<SourceDocument>()),
               let overrides = try? context.fetch(FetchDescriptor<ProfileOverride>()) else { return nil }
         var documents: [KnowledgeDocument] = []
-        var turns = ShortTurns()
+        var turns = VaultTurns()
         for source in sources {
-            await turns.pause()
-            guard !Task.isCancelled, saves == VaultSaves.count else { return nil }
+            guard await turns.pause() else { return nil }
             if !source.isGone, source.isReady { documents.append(document(source)) }
         }
         if let edited = edits(overrides) { documents.append(edited) }
         let knowledge = await build(documents, today: today)
-        guard !Task.isCancelled, saves == VaultSaves.count else { return nil }
+        guard await turns.pause() else { return nil }
         keep(knowledge, of: context)
         return knowledge
     }

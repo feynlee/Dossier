@@ -1,17 +1,42 @@
 import CoreLocation
 import Foundation
 import MapKit
+import SwiftData
 
 /// Builds a `LifeTimeline` from the vault. Values are opened with the vault key (no Face ID: nothing here is
 /// a high-sensitivity number) and kept only in memory.
 enum TimelineLoader {
     static func timeline(from documents: [SourceDocument], today: SimpleDate = .today) -> LifeTimeline {
-        var homes: [LifeTimeline.Home] = []
-        var statuses: [LifeTimeline.Span] = []
-        var spans: [LifeTimeline.Span] = []
-        var travel: [LifeTimeline.TravelRow] = []
+        if let prepared = VaultFacts.inUse?.timeline { return prepared }
+        var rows = Rows()
+        for document in documents.owners { rows.add(document) }
+        return rows.timeline(today: today)
+    }
 
+    /// The same, with the documents read in short turns. Nil when the task was cancelled, or when something was
+    /// saved meanwhile.
+    static func load(from documents: [SourceDocument]) async -> LifeTimeline? {
+        var rows = Rows()
+        var turns = VaultTurns()
         for document in documents.owners {
+            guard await turns.pause() else { return nil }
+            rows.add(document)
+        }
+        return rows.timeline(today: .today)
+    }
+
+    /// The homes, statuses, papers and trips that documents show, added one document at a time.
+    struct Rows {
+        private var homes: [LifeTimeline.Home] = []
+        private var statuses: [LifeTimeline.Span] = []
+        private var spans: [LifeTimeline.Span] = []
+        private var travel: [LifeTimeline.TravelRow] = []
+
+        func timeline(today: SimpleDate) -> LifeTimeline {
+            LifeTimeline(homes: homes, statuses: statuses, documents: spans, travel: travel, today: today)
+        }
+
+        mutating func add(_ document: SourceDocument) {
             let id = document.contentHash, kind = document.kind, title = document.title
             let facts = CurrentFacts(document)
             let review = facts.toCheck > 0
@@ -51,7 +76,7 @@ enum TimelineLoader {
             }
 
             for event in document.travel {
-                guard let dateText = VaultReader.open(event.sealedDate), let day = SimpleDate(iso: dateText) else { continue }
+                guard let day = VaultReader.open(event.sealedDate).flatMap(SimpleDate.init(iso:)) else { continue }
                 travel.append(.init(
                     id: event.uuid.uuidString,
                     date: day,
@@ -62,17 +87,12 @@ enum TimelineLoader {
                 ))
             }
         }
-        return LifeTimeline(homes: homes, statuses: statuses, documents: spans, travel: travel, today: today)
     }
 
     /// Finds the stored travel event behind a trip, for editing its destination.
-    static func travelEvent(for trip: LifeTimeline.Trip, in documents: [SourceDocument]) -> TravelEvent? {
-        for document in documents {
-            for event in document.travel where event.uuid.uuidString == trip.departureID {
-                return event
-            }
-        }
-        return nil
+    static func travelEvent(for trip: LifeTimeline.Trip, in context: ModelContext) -> TravelEvent? {
+        guard let id = UUID(uuidString: trip.departureID) else { return nil }
+        return try? context.fetch(FetchDescriptor<TravelEvent>(predicate: #Predicate { $0.uuid == id })).first
     }
 }
 

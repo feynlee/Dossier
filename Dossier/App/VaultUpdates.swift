@@ -64,7 +64,8 @@ final class VaultPublisher {
         guard let signature = await signature(in: context), signature != autoFill,
               let documents = try? context.fetch(FetchDescriptor<SourceDocument>()),
               let overrides = try? context.fetch(FetchDescriptor<ProfileOverride>()),
-              let facts = await VaultFacts.read(documents),
+              var facts = await VaultFacts.read(documents),
+              await facts.prepareProfile(of: documents.filter { !$0.isGone && $0.isReady }, overrides: overrides),
               let catalog = facts.use({ FormCatalog.build(documents: documents, overrides: overrides) }),
               // Values don't open while the iPhone is locked. They aren't gone: what AutoFill has stays.
               UIApplication.shared.isProtectedDataAvailable
@@ -120,13 +121,11 @@ final class VaultPublisher {
     /// show something else. Read in short turns. Nil when the task was cancelled, or when something was saved
     /// meanwhile.
     static func signature(of documents: [SourceDocument], overrides: [ProfileOverride], day: SimpleDate = .today) async -> Int? {
-        let saves = VaultSaves.count
         // Documents and facts have no fixed order, so their numbers are added up.
         var sum = overrides.reduce(0) { $0 &+ $1.signature }
-        var turns = ShortTurns()
+        var turns = VaultTurns()
         for document in documents {
-            await turns.pause()
-            guard !Task.isCancelled, saves == VaultSaves.count else { return nil }
+            guard await turns.pause() else { return nil }
             if !document.isGone { sum = sum &+ document.signature }
         }
         var hasher = Hasher()

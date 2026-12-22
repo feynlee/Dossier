@@ -50,22 +50,34 @@ struct Profile {
     // MARK: Building
 
     static func build(documents: [SourceDocument], overrides: [ProfileOverride], timeline: LifeTimeline? = nil) -> Profile {
+        if let prepared = VaultFacts.inUse?.profile { return prepared }
         // Built in a task, so a document may have been removed since: skip those.
         let owners = documents.owners.filter { !$0.isGone && $0.isReady }
-        let ready = owners.map { (document: $0, kind: $0.kind, title: $0.title, facts: CurrentFacts($0)) }
-        let overrides = overrides.filter { !$0.isDeleted && $0.modelContext != nil }
-        let overridesByKey = Dictionary(overrides.map { ($0.keyRaw, $0) }, uniquingKeysWith: { first, _ in first })
-        var factsByID: [String: Fact] = [:]
-        var entries: [Entry] = []
+        let builder = Builder(owners: owners, overrides: overrides, timeline: timeline ?? TimelineLoader.timeline(from: owners))
+        return Profile(entries: ProfileKey.allCases.map(builder.entry))
+    }
 
-        for key in ProfileKey.allCases {
-            let override = overridesByKey[key.rawValue]
+    /// Makes the entries, one at a time, from the documents that are yours and ready.
+    struct Builder {
+        private let documents: [(document: SourceDocument, kind: DocumentKind, title: String, facts: CurrentFacts)]
+        private let overrides: [String: ProfileOverride]
+        private let timeline: LifeTimeline
+
+        init(owners: [SourceDocument], overrides: [ProfileOverride], timeline: LifeTimeline) {
+            documents = owners.map { ($0, $0.kind, $0.title, CurrentFacts($0)) }
+            let overrides = overrides.filter { !$0.isDeleted && $0.modelContext != nil }
+            self.overrides = Dictionary(overrides.map { ($0.keyRaw, $0) }, uniquingKeysWith: { first, _ in first })
+            self.timeline = timeline
+        }
+
+        func entry(_ key: ProfileKey) -> Entry {
+            let override = overrides[key.rawValue]
             var entry = Entry(key: key, status: .missing, override: override, fact: nil, value: nil, sources: [], options: [])
 
             switch key {
             case .passportNumber, .licenceNumber:
                 // The current document's number: newest expiry first.
-                let current = ready
+                let current = documents
                     .filter { key.sources.contains($0.kind) && $0.facts[.documentNumber] != nil }
                     .max { ($0.facts[.expiryDate]?.plainDate ?? .distantPast) < ($1.facts[.expiryDate]?.plainDate ?? .distantPast) }
                 if let current, let fact = current.facts[.documentNumber] {
@@ -75,89 +87,90 @@ struct Profile {
                     entry.references = [Reference(document: current.document, fact: fact)]
                 }
             case .currentAddress:
-                let timeline = timeline ?? TimelineLoader.timeline(from: owners)
                 if let home = timeline.home(on: timeline.today) ?? timeline.homes.last {
                     entry.value = home.address
                     entry.status = home.needsReview ? .uncertain : .single
                     entry.sources = [home.source]
-                    entry.references = addressReferences(home.address, source: home.source, in: ready.map { ($0.document, $0.title, $0.facts[.address]) })
+                    entry.references = addressReferences(home.address, source: home.source)
                 }
             default:
                 guard let factKey = key.factKey else { break }
-                var candidates: [ProfileCandidate] = []
-                var documentsByID: [String: SourceDocument] = [:]
-                for (document, kind, title, facts) in ready {
-                    guard let priority = key.sources.firstIndex(of: kind), let fact = facts[factKey] else { continue }
-                    let id = "\(document.contentHash)#\(factKey.rawValue)"
-                    factsByID[id] = fact
-                    documentsByID[id] = document
-                    let value = fact.isSensitive ? nil : VaultReader.value(of: fact)
-                    let matchKey: String
-                    if fact.isSensitive {
-                        // Without a fingerprint (facts read by earlier versions) the value can't be compared.
-                        guard let fingerprint = fact.fingerprint else { continue }
-                        matchKey = fingerprint.base64EncodedString()
-                    } else {
-                        guard let value else { continue }
-                        matchKey = Reconciler.normalize(value, for: key)
-                    }
-                    candidates.append(ProfileCandidate(
-                        id: id, matchKey: matchKey, value: value ?? "", sourceTitle: title, priority: priority,
-                        isChecked: [.mrz, .barcode, .userConfirmed].contains(fact.check),
-                        isCertain: fact.status != .needsReview
-                    ))
-                }
-                let result = Reconciler.reconcile(key, candidates: candidates)
-                entry.status = result.status
-                if let chosen = result.chosen {
-                    entry.fact = factsByID[chosen.id]
-                    entry.value = key.isSensitive ? nil : chosen.value
-                    entry.sources = result.groups.first?.map(\.sourceTitle) ?? []
-                }
-                // The group the value is taken from first, then documents that say something else.
-                let chosenGroup = Set(result.chosen.flatMap { chosen in result.groups.first { $0.contains(chosen) } }?.map(\.id) ?? [])
-                let ranked = result.groups.flatMap { $0 } + candidates.filter { candidate in !result.groups.contains { $0.contains(candidate) } }
-                entry.references = ranked.compactMap { candidate in
-                    documentsByID[candidate.id].map {
-                        Reference(document: $0, fact: factsByID[candidate.id], agrees: chosenGroup.isEmpty || chosenGroup.contains(candidate.id))
-                    }
-                }
-                if result.status == .conflict {
-                    entry.options = result.groups.compactMap { group in
-                        factsByID[group[0].id].map { Option(fact: $0, value: key.isSensitive ? nil : group[0].value, sources: group.map(\.sourceTitle)) }
-                    }
-                }
+                reconcile(key, factKey, into: &entry)
             }
 
             if let override, !override.isSensitive {
                 entry.value = VaultReader.open(override.sealedValue)
             }
-            entries.append(entry)
+            return entry
         }
-        return Profile(entries: entries)
-    }
 
-    /// The documents that show your current address: the one it's taken from, then others with the same
-    /// address (a licence and a lease spell it differently, so letters and digits are compared).
-    private static func addressReferences(
-        _ address: String, source: String, in documents: [(document: SourceDocument, title: String, address: Fact?)]
-    ) -> [Reference] {
-        let target = Reconciler.normalize(address, for: .currentAddress)
-        return documents
-            .compactMap { document, title, fact -> (reference: Reference, isSource: Bool, added: Date)? in
-                guard let fact, let value = VaultReader.value(of: fact) else { return nil }
-                let same = Reconciler.normalize(value, for: .currentAddress), isSource = title == source
-                guard isSource || same == target || sameStreet(same, target) else { return nil }
-                return (Reference(document: document, fact: fact), isSource, document.ingestedAt)
+        private func reconcile(_ key: ProfileKey, _ factKey: FactKey, into entry: inout Entry) {
+            var factsByID: [String: Fact] = [:]
+            var candidates: [ProfileCandidate] = []
+            var documentsByID: [String: SourceDocument] = [:]
+            for (document, kind, title, facts) in documents {
+                guard let priority = key.sources.firstIndex(of: kind), let fact = facts[factKey] else { continue }
+                let id = "\(document.contentHash)#\(factKey.rawValue)"
+                factsByID[id] = fact
+                documentsByID[id] = document
+                let value = fact.isSensitive ? nil : VaultReader.value(of: fact)
+                let matchKey: String
+                if fact.isSensitive {
+                    // Without a fingerprint (facts read by earlier versions) the value can't be compared.
+                    guard let fingerprint = fact.fingerprint else { continue }
+                    matchKey = fingerprint.base64EncodedString()
+                } else {
+                    guard let value else { continue }
+                    matchKey = Reconciler.normalize(value, for: key)
+                }
+                candidates.append(ProfileCandidate(
+                    id: id, matchKey: matchKey, value: value ?? "", sourceTitle: title, priority: priority,
+                    isChecked: [.mrz, .barcode, .userConfirmed].contains(fact.check),
+                    isCertain: fact.status != .needsReview
+                ))
             }
-            .sorted { $0.isSource != $1.isSource ? $0.isSource : $0.added > $1.added }
-            .map(\.reference)
-    }
+            let result = Reconciler.reconcile(key, candidates: candidates)
+            entry.status = result.status
+            if let chosen = result.chosen {
+                entry.fact = factsByID[chosen.id]
+                entry.value = key.isSensitive ? nil : chosen.value
+                entry.sources = result.groups.first?.map(\.sourceTitle) ?? []
+            }
+            // The group the value is taken from first, then documents that say something else.
+            let chosenGroup = Set(result.chosen.flatMap { chosen in result.groups.first { $0.contains(chosen) } }?.map(\.id) ?? [])
+            let ranked = result.groups.flatMap { $0 } + candidates.filter { candidate in !result.groups.contains { $0.contains(candidate) } }
+            entry.references = ranked.compactMap { candidate in
+                documentsByID[candidate.id].map {
+                    Reference(document: $0, fact: factsByID[candidate.id], agrees: chosenGroup.isEmpty || chosenGroup.contains(candidate.id))
+                }
+            }
+            if result.status == .conflict {
+                entry.options = result.groups.compactMap { group in
+                    factsByID[group[0].id].map { Option(fact: $0, value: key.isSensitive ? nil : group[0].value, sources: group.map(\.sourceTitle)) }
+                }
+            }
+        }
 
-    /// "1420PINESTAPT5SEATTLE…" and "1420PINEST5SEATTLE…": the same house number and street name.
-    private static func sameStreet(_ lhs: String, _ rhs: String) -> Bool {
-        let prefix = { (value: String) in String(value.prefix(8)) }
-        return lhs.count >= 8 && rhs.count >= 8 && prefix(lhs) == prefix(rhs) && lhs.first?.isNumber == true
+        /// The documents that show your current address: the one it's taken from, then others with the same
+        /// address (a licence and a lease spell it differently, so letters and digits are compared).
+        private func addressReferences(_ address: String, source: String) -> [Reference] {
+            let target = Reconciler.normalize(address, for: .currentAddress)
+            return documents
+                .compactMap { document, _, title, facts -> (reference: Reference, isSource: Bool, added: Date)? in
+                    guard let fact = facts[.address], let value = VaultReader.value(of: fact) else { return nil }
+                    let same = Reconciler.normalize(value, for: .currentAddress), isSource = title == source
+                    guard isSource || same == target || sameStreet(same, target) else { return nil }
+                    return (Reference(document: document, fact: fact), isSource, document.ingestedAt)
+                }
+                .sorted { $0.isSource != $1.isSource ? $0.isSource : $0.added > $1.added }
+                .map(\.reference)
+        }
+
+        /// "1420PINESTAPT5SEATTLE…" and "1420PINEST5SEATTLE…": the same house number and street name.
+        private func sameStreet(_ lhs: String, _ rhs: String) -> Bool {
+            let prefix = { (value: String) in String(value.prefix(8)) }
+            return lhs.count >= 8 && rhs.count >= 8 && prefix(lhs) == prefix(rhs) && lhs.first?.isNumber == true
+        }
     }
 
     // MARK: Values
