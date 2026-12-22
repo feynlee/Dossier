@@ -37,7 +37,7 @@ nonisolated enum LibraryPlanner {
 
     /// The person folder: the holder's first name as `PersonResolver` settles it across all their documents,
     /// the owner's for a document without a name, Household for a lease. Two people with the same first name
-    /// are told apart by the initial of their surname.
+    /// are told apart by their family name, and by their birth year when that's the same.
     static func person(for entry: LibraryEntry, owner: String?, among entries: [LibraryEntry], people: [String: String]? = nil) -> String {
         if LibraryNaming.isHousehold(entry.facts.kind) { return LibraryPlacement.household }
         let people = people ?? PersonResolver.names(for: PersonResolver.groups(entries))
