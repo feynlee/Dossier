@@ -41,7 +41,7 @@ struct VaultStack: View {
             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
                 let isOpen = front == .folder(index)
                 FolderInStack(
-                    folder: folder, lines: lines[index], fall: stack.fall(ofFront: index),
+                    folder: folder, lines: lines[index], fall: stack.fall(ofFront: index), restY: stack.folderYs[index],
                     place: place(folder: index, in: stack, front: front), role: role(folder: index, in: stack, front: front),
                     isOpen: isOpen, isAside: front != nil && !isOpen, delay: delay(library.cards.count + index, from: order),
                     metrics: metrics, stage: stage, actions: actions
@@ -91,8 +91,10 @@ struct VaultStack: View {
         }
     }
 
-    /// The parts next to the one you tapped leave first.
-    private func delay(_ order: Int, from front: Int) -> Double { 0.012 * Double(min(abs(order - front), 6)) }
+    /// The parts next to the one you tapped leave first, and each other one this much later.
+    static let delay = 0.012
+
+    private func delay(_ order: Int, from front: Int) -> Double { Self.delay * Double(min(abs(order - front), 6)) }
 
     private func place(card index: Int, in stack: FolderStack, front: FolderStack.Front?) -> Place {
         guard let front, front != .card(index) else { return stack.card(drag.slot(of: index)) }

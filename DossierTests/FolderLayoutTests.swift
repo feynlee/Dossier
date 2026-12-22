@@ -131,6 +131,26 @@ struct FolderLayoutTests {
         #expect(half == Place(x: 5, y: 10, scale: 0.75, angle: 1, opacity: 0.5))
     }
 
+    @Test func theFrontGoesBackWithTheOtherFoldersWhileYouPull() {
+        let stack = stack(), open = Place(x: phone.folderX, y: phone.openFolderY), fallen = stack.fall(ofFront: 1)
+        func y(_ pull: PullShape) -> CGFloat {
+            let folder = pull.isPage ? open : pull.pulled(open)
+            return folder.y + pull.front(fallen: fallen, rest: stack.folderYs[1] - open.y).y * folder.scale
+        }
+        let start = y(PullShape(isPage: false, offset: .zero))
+        #expect(start == open.y + fallen)
+        for isPage in [false, true] {
+            var last = start
+            for distance in stride(from: CGFloat(40), through: 400, by: 40) {
+                let pull = PullShape(isPage: isPage, offset: CGSize(width: 20, height: distance), anchor: CGPoint(x: 150, y: 300))
+                let front = y(pull), next = stack.tuckedFolder(2, front: .folder(1), underPage: true).mixed(with: stack.folder(2), by: pull.amount(.around)).y
+                #expect(front < last, "It goes up while the folder goes down")
+                #expect(front < next + 5, "Right behind the next folder, or above it")
+                last = front
+            }
+        }
+    }
+
     @Test func aPullClosesPastALimitOrWithAFlick() {
         #expect(!PullShape.closes(CGSize(width: 0, height: 60), velocity: .zero))
         #expect(PullShape.closes(CGSize(width: 0, height: 120), velocity: .zero))

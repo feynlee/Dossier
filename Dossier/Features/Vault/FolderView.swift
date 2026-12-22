@@ -9,6 +9,8 @@ struct FolderInStack: View {
     let lines: [VaultPaper]
     /// How far its front falls when it opens.
     let fall: CGFloat
+    /// Where it lies in the stack.
+    let restY: CGFloat
     let place: Place
     let role: Placed.Role
     let isOpen: Bool
@@ -42,7 +44,8 @@ struct FolderInStack: View {
                 PaperEdges(count: folder.count, metrics: metrics)
             }
             FolderFront(
-                folder: folder, lines: lines, height: closed, fall: fall, isOpen: isOpen, isTargeted: isTargeted,
+                folder: folder, lines: lines, height: closed, fall: FrontFall(fallen: fall, rest: restY - place.y, isOpen: isOpen, stage: stage),
+                isOpen: isOpen, isTargeted: isTargeted,
                 style: style, metrics: metrics, stage: stage, actions: actions
             )
             .accessibilityHidden(isHidden)
@@ -88,7 +91,7 @@ private struct FolderFront: View {
     let folder: VaultFolder
     let lines: [VaultPaper]
     let height: CGFloat
-    let fall: CGFloat
+    let fall: FrontFall
     let isOpen: Bool
     let isTargeted: Bool
     let style: CategoryStyle
@@ -100,7 +103,7 @@ private struct FolderFront: View {
         ZStack(alignment: .topLeading) {
             Button { stage.open(.folder(folder.category)) } label: {
                 ZStack(alignment: .topLeading) {
-                    flap.modifier(FrontFall(distance: fall, isOpen: isOpen, stage: stage))
+                    flap.modifier(fall)
                     label
                 }
             }
@@ -117,7 +120,7 @@ private struct FolderFront: View {
                     actions.open(paper, in: folder.category, stage: stage)
                 }
                 .padding(.top, metrics.pitch)
-                .modifier(FrontFall(distance: fall, isOpen: isOpen, stage: stage))
+                .modifier(fall)
                 .allowsHitTesting(!isOpen)
             }
         }
@@ -168,9 +171,6 @@ private struct FolderFront: View {
         .contentShape(Rectangle())
     }
 
-    private var spoken: String {
-        [folder.category, folder.count == 1 ? "1 document" : "\(folder.count) documents", folder.ends.map { "the next one ends \($0)" }]
-            .compactMap { $0 }.joined(separator: ", ")
     /// Only the part with its name: the next folder lies on the rest. In an open folder, the papers are below it, and a
     /// button on each side.
     private var spokenArea: some Shape {
@@ -178,19 +178,34 @@ private struct FolderFront: View {
         return Rectangle().size(width: metrics.folderWidth - 2 * side, height: isOpen ? metrics.folderBar : metrics.pitch).offset(x: side)
     }
 
+    private var spoken: String {
+        [folder.category, folder.count == 1 ? "1 document" : "\(folder.count) documents", folder.ends.map { "the next one ends \($0)" }]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 }
 
 /// The front of a folder falls away when the folder opens, with all that's on it but the name. It comes back up when
 /// the folder closes. While you pull the folder down, it's already on its way.
 private struct FrontFall: ViewModifier {
-    let distance: CGFloat
+    /// How far it falls.
+    let fallen: CGFloat
+    /// Where the folder lies in the stack, down from where it's open.
+    let rest: CGFloat
     let isOpen: Bool
     let stage: VaultStage
 
     func body(content: Content) -> some View {
-        let back = isOpen && stage.closesAll ? stage.pull?.amount(.around) ?? 0 : 0
-        content.offset(y: isOpen ? distance * (1 - back) : 0)
+        let now = now
+        content
+            .offset(x: now.x, y: now.y)
+            // It falls with the next folder. Before that one, it would come out below the last folder.
+            .moves(with: isOpen) { $0.delay(isOpen ? VaultStack.delay : 0) }
+    }
+
+    private var now: CGPoint {
+        guard isOpen else { return .zero }
+        guard stage.closesAll, let pull = stage.pull else { return CGPoint(x: 0, y: fallen) }
+        return pull.front(fallen: fallen, rest: rest)
     }
 }
 
@@ -461,6 +476,8 @@ private struct PageLife: ViewModifier {
 private struct PaperInFolder: View {
     let paper: VaultPaper
     let index: Int
+    /// How many papers are in the folder.
+    let count: Int
     /// Its page in the open folder.
     let frame: CGRect
     let category: String
@@ -476,8 +493,6 @@ private struct PaperInFolder: View {
         // The page of a paper has its own copy of it, which flies. Its place here stays empty meanwhile.
         let isAway = stage.pages.contains(paper.id), isBehind = stage.page != nil
         let open = Place(x: frame.minX, y: frame.minY), closed = PaperGrid.closed(index, width: frame.width, metrics: metrics).moved(y: scrolled)
-    /// How many papers are in the folder.
-    let count: Int
         let place = (isFolderOpen ? open : closed).showing(!isBehind)
         Button { actions.open(paper, in: category, stage: stage) } label: {
             PaperPicture(
@@ -504,6 +519,8 @@ private struct PaperInFolder: View {
         .modifier(Placed(place: place, role: role(open: open, closed: closed), stage: stage, isMoved: isFolderOpen))
         .moves(with: isFolderOpen) { _ in .spring(duration: 0.46, bounce: 0.14).delay(isFolderOpen ? 0.03 + 0.022 * Double(min(index, 12)) : 0) }
         .allowsHitTesting(isFolderOpen && !isBehind)
+        // The first one lies on top. The names lie under all the papers, so a paper on its way has no name on it.
+        .zIndex(Double(count - index))
 
         Caption(paper: paper)
             .frame(width: frame.width, alignment: .topLeading)
@@ -519,8 +536,6 @@ private struct PaperInFolder: View {
     }
 
     private var dragged: some View {
-        // The first one lies on top. The names lie under all the papers, so a paper on its way has no name on it.
-        .zIndex(Double(count - index))
         PaperPicture(source: paper.picture, size: .paper, symbol: paper.kind.symbol, showsNumber: paper.showsNumber)
             .frame(width: frame.width * 0.7, height: frame.height * 0.7)
     }
