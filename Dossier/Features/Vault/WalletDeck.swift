@@ -54,7 +54,7 @@ struct CardInStack: View {
             .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
             .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
             .allowsHitTesting(!isAside && !isAway)
-            .accessibilityHidden(isAside || isAway || place.opacity == 0)
+            .accessibilityHidden(while: isAside || isAway || place.opacity == 0)
     }
 
     /// Touch and hold, then drag. A UIKit long press, so the Vault still scrolls when you drag a card

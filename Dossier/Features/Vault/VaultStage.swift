@@ -316,6 +316,12 @@ extension View {
             if let animation = transaction.animation { transaction.animation = change(animation) }
         }
     }
+
+    /// Hides this for VoiceOver for now. `accessibilityHidden(false)` would also show what is always hidden in it, such
+    /// as the edges of the papers in a folder.
+    func accessibilityHidden(while isHidden: Bool) -> some View {
+        accessibilityHidden(true, isEnabled: isHidden)
+    }
 }
 
 // MARK: The gesture

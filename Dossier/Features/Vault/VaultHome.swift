@@ -158,7 +158,7 @@ private struct StepsAside: ViewModifier {
             .opacity(isAside ? 0 : 1)
             .moves(with: isAside) { _ in isAside ? .easeOut(duration: 0.12) : .easeOut(duration: 0.3).delay(0.12) }
             .allowsHitTesting(!isAside)
-            .accessibilityHidden(isAside)
+            .accessibilityHidden(while: isAside)
     }
 }
 
