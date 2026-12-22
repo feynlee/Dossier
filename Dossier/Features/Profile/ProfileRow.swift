@@ -98,7 +98,8 @@ private struct SourceButton: View {
             Text(item.sourceLabel).lineLimit(1)
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        // The color, not the style: in a button the style is a faint tint, too dim to read in dark mode.
+        .foregroundStyle(Color.secondary)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -149,10 +150,14 @@ private struct SourceMenuItems: View {
 /// "Copied" with a checkmark, in place of a row's source for a moment.
 private struct CopiedLabel: View {
     var body: some View {
-        Label("Copied", systemImage: "checkmark.circle.fill")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color.dsTint)
-            .frame(minHeight: 44)
-            .transition(.opacity)
+        // Not a Label: at the end of a row that one wraps, and the row jumps.
+        HStack(spacing: 4) {
+            Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+            Text("Copied").lineLimit(1)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Color.dsTint)
+        .frame(minHeight: 44)
+        .transition(.opacity)
     }
 }
