@@ -292,6 +292,9 @@ struct Placed: ViewModifier {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// What fades out also changes to its new state, and the front of a folder falls. So it goes before you see that.
+    private static let fade = AnyTransition.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.1)))
+
     func body(content: Content) -> some View {
         let place = now
         content
@@ -300,6 +303,7 @@ struct Placed: ViewModifier {
             .offset(x: place.x, y: place.y)
             .opacity(place.opacity)
             .id(reduceMotion && isMoved)
+            .transition(reduceMotion ? Self.fade : .opacity)
     }
 
     private var now: Place {
