@@ -139,8 +139,10 @@ struct FolderTreePicker: View {
 
     private func load() async {
         let folder = folder
-        let scanned = await Task.detached(priority: .userInitiated) { FolderTree.scan(folder) }.value
-        let existing = Set(documents.compactMap { $0.bookmark.flatMap(FileAccess.resolve)?.url.standardizedFileURL.path })
+        let bookmarks = documents.compactMap(\.bookmark)
+        let (scanned, existing) = await Task.detached(priority: .userInitiated) {
+            (FolderTree.scan(folder), Set(bookmarks.compactMap { FileAccess.resolve($0)?.url.standardizedFileURL.path }))
+        }.value
         selection = FolderSelection(added: Set(scanned.root.files.filter { existing.contains($0.url.standardizedFileURL.path) }.map(\.id)))
         // A small folder opens fully; a large one shows its top level.
         expanded = scanned.root.files.count <= 30 ? Set(allFolders(in: scanned.root)) : []

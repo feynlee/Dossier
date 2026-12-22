@@ -10,7 +10,7 @@ struct RootView: View {
     @Query(RootView.anyDocument) private var documents: [SourceDocument]
     @State private var incoming = IncomingFiles()
 
-    private static var anyDocument: FetchDescriptor<SourceDocument> {
+    static var anyDocument: FetchDescriptor<SourceDocument> {
         var descriptor = FetchDescriptor<SourceDocument>()
         descriptor.fetchLimit = 1
         return descriptor
@@ -32,6 +32,8 @@ struct RootView: View {
         .modifier(IncomingFilesModifier(incoming: incoming, isLocked: lock.isLocked && isSetUp))
         .environment(incoming)
         .onAppear {
+            // The first frame goes to the screen right after this.
+            DispatchQueue.main.async { Speed.end(.firstFrame) }
             if !hasOnboarded, !documents.isEmpty || FolderAccess.hasLegacyFolders { hasOnboarded = true }
             if !isSetUp { lock.release() }
             updateCover()
@@ -111,9 +113,13 @@ struct MainTabView: View {
             }
         }
         .fillSetupHost()
-        // Each time the app opens, read files that finished downloading from iCloud or changed since.
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active { importer.start(context: modelContext, preferPrivateCloud: usePrivateCloud) }
+        // Each time the app opens, read files that finished downloading from iCloud or changed since. A moment
+        // later, so that what's on screen comes first. Face ID also takes Dossier out of the front and back, and
+        // without the wait each unlock would look at every file twice.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { importer.start(context: modelContext, preferPrivateCloud: usePrivateCloud) }
         }
         // Keep what AutoFill, Files, Siri and Spotlight have of the vault up to date.
         .modifier(VaultUpdates())

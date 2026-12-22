@@ -40,6 +40,20 @@ struct AddingAgainTests {
 
     private func hashes() throws -> [String] { try context.fetch(FetchDescriptor<SourceDocument>()).map(\.contentHash) }
 
+    @Test func aFileInTheVaultIsNotAddedAgain() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let known = folder.appending(path: "Passport.pdf"), other = folder.appending(path: "Lease.pdf")
+        for file in [known, other] { try Data(file.path.utf8).write(to: file) }
+        passport.bookmark = try FileAccess.bookmark(for: known)
+
+        #expect(importer.add([known, other], context: context, preferPrivateCloud: false) == 1)
+        importer.cancel()
+        #expect(importer.duplicates.map(\.name) == ["Passport"])
+        #expect(try context.fetch(FetchDescriptor<SourceDocument>()).map(\.fileName).sorted() == ["Lease.pdf", "Passport.pdf"])
+    }
+
     @Test func aCopyIsLetGo() throws {
         let readAgain = importer.settle(try added("Copy.pdf"), sameAs: passport, info: info, context: context)
         #expect(try hashes() == ["abc"])

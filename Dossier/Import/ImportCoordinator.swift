@@ -73,7 +73,10 @@ final class ImportCoordinator {
         _ urls: [URL], within folder: URL? = nil, options: [URL: AddOptions] = [:], waitForCloud: Bool = false,
         context: ModelContext, preferPrivateCloud: Bool
     ) -> Int {
-        let existing = (try? context.fetch(FetchDescriptor<SourceDocument>())) ?? []
+        // Only a document with the same file name can have the same file. The system takes a while to find a file,
+        // above all one in iCloud, so the others aren't looked for. One that you renamed is noticed when it's read.
+        let names = urls.map(\.lastPathComponent)
+        let existing = (try? context.fetch(FetchDescriptor<SourceDocument>(predicate: #Predicate { names.contains($0.fileName) }))) ?? []
         let existingPaths = Dictionary(existing.compactMap { document in
             document.bookmark.flatMap(FileAccess.resolve).map { ($0.url.standardizedFileURL.path, document) }
         }, uniquingKeysWith: { first, _ in first })

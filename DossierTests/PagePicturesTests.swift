@@ -79,7 +79,7 @@ struct PagePicturesTests {
     @Test func aDamagedCopyIsMadeAgain() async throws {
         _ = await store(maker: Maker()).picture(of: passport, .paper)
         #expect(await eventually { pictureFiles.count == 1 })
-        try Data("damaged".utf8).write(to: pictureFiles[0])
+        try Data("damaged".utf8).write(to: try #require(pictureFiles.first))
         let maker = Maker()
         #expect(await store(maker: maker).picture(of: passport, .paper) != nil)
         #expect(maker.made.count == 1)

@@ -127,6 +127,7 @@ private struct DocumentScreen: View {
         .onChange(of: appLock.isLocked) { _, locked in
             if locked {
                 reveal.hide()
+                if page.needsFaceID { preview.close() }
                 askedToUnlock = false
             } else {
                 // Just unlocked the app: that check opens the document too, without asking again.

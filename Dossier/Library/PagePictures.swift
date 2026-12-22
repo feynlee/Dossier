@@ -230,12 +230,20 @@ nonisolated final class PagePictures: @unchecked Sendable {
 
     /// From the copy, else from the file.
     private func work(_ source: Source, _ size: Size, locks: Int, id: UUID, isAhead: Bool) async -> UIImage? {
-        if let image = copies.picture(source.hash, size) {
-            note(image, of: source.hash)
-            return image
+        if !copies.isMissing(source.hash, size) {
+            let mark = Speed.start(.storedPicture)
+            defer { mark.end() }
+            if let image = copies.picture(source.hash, size) {
+                note(image, of: source.hash)
+                return image
+            }
         }
         guard !Task.isCancelled else { return nil }
-        let image = await slots.run(id, isAhead: isAhead) { [maker] in await maker(source, size, !isAhead) }
+        let image = await slots.run(id, isAhead: isAhead) { [maker] in
+            let mark = Speed.start(.newPicture)
+            defer { mark.end() }
+            return await maker(source, size, !isAhead)
+        }
         guard let image else { return nil }
         note(image, of: source.hash)
         // The screen doesn't wait for the copy.

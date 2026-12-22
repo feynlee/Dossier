@@ -61,6 +61,21 @@ struct VaultLibraryTests {
         #expect(VaultTile.hashes(inPayload: [folder.tile.dragPayload]) == ["new", "old"])
     }
 
+    @Test func factsThatWereReadBeforeGiveTheSameLibrary() async throws {
+        let documents = [
+            try add("passport", .passport, in: ("Identity", "Passports"), dates: [.expiryDate: day(60)], text: [.surname: "LI", .documentNumber: "X1"]),
+            try add("lease", .lease, person: LibraryPlacement.household, in: ("Home", "Leases"), dates: [.leaseEndDate: day(-30)], status: .needsReview),
+        ]
+        try context.save()
+        VaultFacts.forget()
+        let alone = library(documents)
+        for _ in 0..<5 {
+            _ = await VaultFacts.read(documents)
+            #expect(library(documents) == alone)
+        }
+        #expect(alone.toCheck == 1 && alone.cards.map(\.holder) == ["LI"])
+    }
+
     @Test func aFolderWithOneDocumentShowsThatDocument() throws {
         let lease = try add("lease", .lease, person: LibraryPlacement.household, in: ("Home", "Leases"), dates: [.leaseStartDate: day(-800), .leaseEndDate: day(-430)])
         let visa = try add("visa", .visa, in: ("Immigration", "Visas"), dates: [.expiryDate: day(60)])

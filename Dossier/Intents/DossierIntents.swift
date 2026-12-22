@@ -49,7 +49,7 @@ enum VaultIntentData {
     static func entities() throws -> [DocumentEntity] {
         let documents = try documents().filter { !$0.isGone && $0.state != .awaitingDecision && ($0.isReady || !$0.facts.isEmpty) }
         // Siri asks while Dossier isn't on screen, so the vault key stays in memory only for this read.
-        let sources = VaultKeys.shared.keepingStandardKey { namingSources(documents) }
+        let sources = VaultKeys.shared.keepingStandardKey { VaultFacts.reuse(for: documents) { namingSources(documents) } }
         let kinds = Dictionary(sources.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
         return DocumentNaming.names(sources, owner: LibraryGroups.owner(documents.compactMap(\.placement)))
             .map { DocumentEntity(name: $0, kind: kinds[$0.id] ?? .other) }
