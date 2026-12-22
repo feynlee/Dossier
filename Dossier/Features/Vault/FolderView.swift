@@ -106,8 +106,7 @@ private struct FolderFront: View {
             }
             .buttonStyle(PressedFolder())
             .allowsHitTesting(!isOpen)
-            // Only the part with its name: the next folder lies on the rest, and in an open folder the papers.
-            .contentShape(.accessibility, Rectangle().size(width: metrics.folderWidth, height: isOpen ? metrics.folderBar : metrics.pitch))
+            .contentShape(.accessibility, spokenArea)
             .accessibilityLabel(spoken)
             .accessibilityAddTraits(isOpen ? .isHeader : [])
             .accessibilityRemoveTraits(isOpen ? .isButton : [])
@@ -172,6 +171,13 @@ private struct FolderFront: View {
     private var spoken: String {
         [folder.category, folder.count == 1 ? "1 document" : "\(folder.count) documents", folder.ends.map { "the next one ends \($0)" }]
             .compactMap { $0 }.joined(separator: ", ")
+    /// Only the part with its name: the next folder lies on the rest. In an open folder, the papers are below it, and a
+    /// button on each side.
+    private var spokenArea: some Shape {
+        let side: CGFloat = isOpen ? VaultMetrics.folderButtonX + 44 + 4 : 0
+        return Rectangle().size(width: metrics.folderWidth - 2 * side, height: isOpen ? metrics.folderBar : metrics.pitch).offset(x: side)
+    }
+
     }
 }
 
