@@ -35,20 +35,60 @@ struct ImportStatusSection: View {
             VaultGroup {
                 if !importer.unsupportedFiles.isEmpty {
                     let files = importer.unsupportedFiles
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label(files.count == 1 ? "1 file isn’t a PDF or photo" : "\(files.count) files aren’t PDFs or photos", systemImage: "doc.questionmark")
-                        Text("Not added: \(files.prefix(3).joined(separator: ", "))\(files.count > 3 ? " and \(files.count - 3) more" : "").")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                    ImportMessage(
+                        symbol: "doc.questionmark", title: files.count == 1 ? "1 file isn’t a PDF or photo" : "\(files.count) files aren’t PDFs or photos",
+                        text: "Not added: \(ImportMessage.list(files)).", onClose: importer.dismissUnsupported
+                    )
                 }
                 if !importer.duplicates.isEmpty {
-                    let files = importer.duplicates
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label(files.count == 1 ? "1 file was already in your vault" : "\(files.count) files were already in your vault", systemImage: "checkmark.circle")
-                        Text(files.prefix(3).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
-                    }
+                    ImportMessage(
+                        symbol: "checkmark.circle", title: "Already in your vault", text: ImportMessage.known(importer.duplicates),
+                        onClose: importer.dismissDuplicates
+                    )
                 }
             }
         }
+    }
+}
+
+/// A message about files that weren't added. It stays until you close it, or add something else.
+struct ImportMessage: View {
+    let symbol: String
+    let title: String
+    let text: String
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(title, systemImage: symbol)
+                Text(text).font(.footnote).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button { withAnimation { onClose() } } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Close")
+            .accessibilityIdentifier("close import message")
+        }
+    }
+
+    /// The first three names: "A.pdf, B.pdf, C.pdf and 2 more".
+    static func list(_ names: [String]) -> String {
+        names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
+    }
+
+    /// The files, and for a single one what to look for in the vault: "IMG_2041.pdf is Passport 2019".
+    static func known(_ files: [ImportCoordinator.KnownFile]) -> String {
+        guard files.count == 1, let only = files.first, (only.file as NSString).deletingPathExtension != only.name else {
+            return list(files.map(\.file))
+        }
+        return "\(only.file) is \(only.name)"
     }
 }
