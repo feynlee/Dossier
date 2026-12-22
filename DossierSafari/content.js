@@ -473,7 +473,10 @@
         problem = reply.error || null;
         asked = problem ? '' : now;
         matches = new Map((reply.fields || []).map((match) => [match.token, match]));
-        person = reply.person || null;
+        const whose = reply.person || null;
+        // You can choose someone else for this site in another tab too.
+        if (whose !== person) { switches += 1; refused.clear(); }
+        person = whose;
         people = reply.people || [];
         for (const name of Object.keys(settings)) if (typeof reply[name] === 'boolean') settings[name] = reply[name];
     };
@@ -507,13 +510,18 @@
     let touched = 0, entered = null;
     const isBox = (el) => Boolean(el && el.matches && el.matches(BOXES) && el.type !== 'password' && el.type !== 'file');
 
-    // Writes values into the page. Returns how many fields kept theirs.
-    const put = async (items, more = false) => {
+    // Whose values Dossier wrote here last. Undefined before the first fill.
+    let filledFor;
+    // Writes values of one person into the page. Returns how many fields kept theirs.
+    const put = async (items, whose, more = false) => {
         const focused = document.activeElement;
         isWriting = true;
         try {
             // The site can hide this frame while Face ID shows.
             if (!(await isShown())) return 0;
+            // What it wrote for the last person goes out first. What you typed stays.
+            if (filledFor !== undefined && filledFor !== whose) undoAll();
+            filledFor = whose;
             const results = await fillFields(items, more);
             for (const [token, isFilled] of Object.entries(results)) {
                 const els = find(token);
@@ -536,7 +544,7 @@
         // You chose someone else in the meantime.
         if (since !== switches) return { filled: 0, error: 'cancelled' };
         if (onValues) onValues();
-        return { filled: await put((reply.values || []).map(({ token, candidates }) => ({ token, candidates })), quiet) };
+        return { filled: await put((reply.values || []).map(({ token, candidates }) => ({ token, candidates })), whose, quiet) };
     };
 
     // Every empty field Dossier has a value for, then the ones that came up because of it, such as the state after
@@ -1096,7 +1104,7 @@
             setTimeout(async () => {
                 const total = { filled: 0, left: 0 };
                 for (const { frame, id, items } of parts) {
-                    const result = frame === 0 ? await answers.write({ items }) : await askFrame(frame, { type: 'write', target: id, items }, 20000);
+                    const result = frame === 0 ? await answers.write({ items, person: whose }) : await askFrame(frame, { type: 'write', target: id, items, person: whose }, 20000);
                     total.filled += result.filled || 0;
                     total.left += result.left || 0;
                 }
@@ -1104,8 +1112,8 @@
             }, 250);
             return { isHeard: true };
         },
-        write: async ({ items }) => {
-            const filled = await put(items);
+        write: async ({ items, person: whose = null }) => {
+            const filled = await put(items, whose);
             await refresh();
             later(0);
             return { filled, left: openFields().length };

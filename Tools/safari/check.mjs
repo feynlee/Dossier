@@ -582,6 +582,29 @@ test('Two people’s values never meet in one form', async ({ page, open }) => {
     same((await own()).filter(([, value]) => typeof value === 'string' && ANNAS.test(value)), [], 'Nothing else of Anna’s');
 });
 
+test('A choice in another tab takes your values out before it fills for someone else', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('focus.html');
+    await waitForBar(page, /^Fill 4 fields/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 4 fields/);
+    await page.fill('#d', '555 1234');
+    await page.evaluate(() => document.activeElement.blur());
+    const other = await context.newPage();
+    await other.goto(page.url() + '?other');
+    await waitForBar(other, /^Fill/);
+    await chooseFor(other, 'Jon');
+    await other.close();
+    await page.bringToFront();
+    // The next part of the form comes up.
+    await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<p><label>Date of birth <input id="f"></label></p><p><label>Street address <input id="g"></label></p>'));
+    ok(await waitForBar(page, /^Fill 2 fields for Jon/, undefined, 12000), `It’s for him now: ${await barText(page)}`);
+    same((await valuesOf(page)).slice(0, 3), [['a', 'ANNA'], ['b', 'ERIKSSON'], ['c', 'anna@example.com']], 'Yours stay until you fill it');
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 4 fields for Jon/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    same(await valuesOf(page), [['a', 'JON'], ['b', 'LINDQVIST'], ['c', ''], ['d', '555 1234'], ['e', ''], ['f', '11/23/1988'], ['g', '88 Pine Ave Apt 12']], 'Only his, and what you typed');
+});
+
 test('A new choice while Face ID shows writes nothing', async ({ page, open }) => {
     await native.test({ family: true });
     await open('Job application.html');
