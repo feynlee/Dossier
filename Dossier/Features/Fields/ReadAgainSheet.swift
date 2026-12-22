@@ -76,7 +76,7 @@ struct ReadAgainSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(Color.dsTint)
+                .tint(Color.dsTintFill)
                 .disabled(chosen.isEmpty || (choice == .own && ownFields == nil))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

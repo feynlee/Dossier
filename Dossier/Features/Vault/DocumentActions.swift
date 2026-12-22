@@ -112,6 +112,7 @@ struct EmptyVault: View {
         } actions: {
             Button("Scan Documents", systemImage: "doc.viewfinder") { isScanning = true }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.dsTintFill)
             Button("Choose Files", systemImage: "doc") { isPickingFiles = true }
         }
         .tint(.dsTint)

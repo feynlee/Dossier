@@ -75,6 +75,7 @@ struct FormFillView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
+                .tint(Color.dsTintFill)
                 .disabled(fillCount == 0 || isMatching)
                 Text("Saves a copy. The original file isn’t changed.").font(.footnote).foregroundStyle(.secondary)
             }

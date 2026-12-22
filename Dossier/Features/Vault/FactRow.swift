@@ -78,6 +78,7 @@ struct FactRow: View {
                     .buttonStyle(.bordered)
                 Button("Looks Right", systemImage: "checkmark") { onConfirm(nil) }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.dsTintFill)
             }
             .buttonBorderShape(.capsule)
             .controlSize(.small)

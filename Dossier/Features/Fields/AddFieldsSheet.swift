@@ -140,6 +140,7 @@ struct AddFieldsSheet: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .tint(Color.dsTintFill)
             // Checked files are waiting for their fields.
             .disabled(!selected.isEmpty)
         }
