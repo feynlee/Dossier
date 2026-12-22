@@ -5,8 +5,13 @@ import SwiftUI
 
 /// On the page of a document that ends: the switch for its reminders, and when the next one comes. The first time,
 /// it turns reminders on for the whole vault, which is when iOS asks to allow notifications.
-struct DocumentReminderSection: View {
+///
+/// It draws nothing for a document that doesn't end, has ended, or was replaced by a newer version. So it can go on
+/// every document's page, in a list or anywhere else.
+struct DocumentReminderRow: View {
     let document: SourceDocument
+    /// As a section of its own in a list.
+    var isSection = false
 
     @Environment(\.modelContext) private var modelContext
     @AppStorage(ReminderSettings.storageKey) private var json = ""
@@ -15,24 +20,27 @@ struct DocumentReminderSection: View {
 
     var body: some View {
         if !wasRenewed, let subject {
-            let settings = ReminderSettings(json: json)
-            let isOn = settings.isOn && !subject.isOff
-            Section {
-                Toggle(isOn: Binding(get: { isOn }, set: { set($0) })) {
-                    TileRow(
-                        symbol: "bell", badge: nil, title: "Remind me before it \(subject.kind == .lease ? "ends" : "expires")",
-                        subtitle: isOn ? ReminderText.next(for: subject, settings: settings) : nil
-                    )
-                }
-                .accessibilityIdentifier("remind before expiry")
-                .task(id: document.contentHash) { wasRenewed = ReminderScheduler.hasRenewal(document, in: modelContext) }
-                .notificationsBlocked($isBlocked)
-            } footer: {
-                if !settings.isOn {
-                    Text("This turns on reminders for every document that expires. You can choose when in Settings › Reminders.")
-                }
+            if isSection {
+                Section { row(subject) }
+            } else {
+                row(subject)
             }
         }
+    }
+
+    private func row(_ subject: ReminderSubject) -> some View {
+        let settings = ReminderSettings(json: json)
+        let isOn = settings.isOn && !subject.isOff
+        return Toggle(isOn: Binding(get: { isOn }, set: { set($0) })) {
+            TileRow(
+                symbol: "bell", badge: nil, title: "Remind me before it \(subject.kind == .lease ? "ends" : "expires")",
+                subtitle: !settings.isOn ? "Turns on reminders for every document that expires"
+                    : isOn ? ReminderText.next(for: subject, settings: settings) : nil
+            )
+        }
+        .accessibilityIdentifier("remind before expiry")
+        .task(id: document.contentHash) { wasRenewed = ReminderScheduler.hasRenewal(document, in: modelContext) }
+        .notificationsBlocked($isBlocked)
     }
 
     /// The row shows no name, so whose it is doesn't matter here.

@@ -35,6 +35,11 @@ enum KnowledgeSnapshot {
         return knowledge
     }
 
+    /// The facts, if they were put together already and nothing changed since.
+    static func ready(in context: ModelContext) -> Knowledge? {
+        VaultReader.knowledge.flatMap { $0.isCurrent(in: context, today: .today) ? $0.knowledge : nil }
+    }
+
     /// The same as `knowledge(in:)`, but the documents are read in short turns, and the facts are put together
     /// away from the main actor. Do this before something asks for them, and they are there at once.
     ///

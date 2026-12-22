@@ -56,7 +56,8 @@ private struct VaultScreen: View {
                 } else {
                     VaultList(
                         library: library, found: search.found, isSelecting: isSelecting, actions: actions,
-                        selection: $selection, isPickingFiles: $isPickingFiles, isScanning: $isScanning
+                        selection: $selection, isPickingFiles: $isPickingFiles, isScanning: $isScanning,
+                        answers: search.answers, onOpen: { path.append($0) }
                     )
                     .environment(\.editMode, $editMode)
                 }

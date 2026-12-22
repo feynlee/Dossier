@@ -1,0 +1,250 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import Dossier
+
+/// What the Vault's search answers, on the made-up household. A number is found by its fact: the answer never has it.
+struct VaultAnswerTests {
+    private let knowledge: Knowledge
+
+    init() throws {
+        knowledge = KnowledgeBuilder.build(try HouseholdFixture.groundTruth(), today: HouseholdFixture.today)
+    }
+
+    /// "Passport number · Anna = PX7204821".
+    private func answer(_ text: String) -> String? {
+        VaultAnswer.find(text, in: knowledge).map { Self.written($0.main) }
+    }
+
+    private static func written(_ fact: VaultFact) -> String { "\(fact.label) = \(fact.text ?? fact.factID ?? "")" }
+
+    private func documents(_ text: String) -> Set<String> { VaultAnswer.documents(named: text, in: knowledge) }
+
+    // MARK: Asking
+
+    @Test func answersWhatPeopleType() {
+        #expect(answer("my passport number") == "Passport number · Anna = PX7204821")
+        #expect(answer("Passport numb") == "Passport number · Anna = PX7204821", "While you type")
+        #expect(answer("when does david’s passport expire") == "Passport expires · David = 30 Jun 2027", "iOS types a curly apostrophe")
+        #expect(answer("my husband's passport number") == "Passport number · David = PY5512093")
+        #expect(answer("rent") == "Monthly rent = $2,950.00")
+        #expect(answer("rent at pine") == "Monthly rent = $2,480.00")
+        #expect(answer("lease ends") == "Lease ends = 30 Jun 2027")
+        #expect(answer("ssn") == "Social Security number · Anna = 987-65-4321")
+        #expect(answer("my social") == "Social Security number · Anna = 987-65-4321")
+        #expect(answer("old passport number") == "Passport number · Anna = PX1938457")
+        #expect(answer("my address") == "Address = 1720 NW Lovejoy St, Apt 210, Portland, OR 97209")
+        #expect(answer("where did I live in 2021") == "Address in 2021 = 412 Alder St, Apt 3B, Seattle, WA 98101")
+        #expect(answer("birth certificate number") == "Certificate number · Emma = 2021-0047182", "Not a birth date, and hers is the only one")
+        #expect(answer("david's name") == "Full name · David = DAVID LEE CHEN")
+    }
+
+    @Test func saysMoreAboutADate() throws {
+        let age = try #require(VaultAnswer.find("how old is emma", in: knowledge)).main
+        #expect(Self.written(age) == "Date of birth · Emma = 3 Nov 2021" && age.detail == "4 years old")
+        let passport = try #require(VaultAnswer.find("passport expires", in: knowledge)).main
+        #expect(passport.detail == "In 2 years" && passport.isCode && passport.ended == nil)
+        let old = try #require(VaultAnswer.find("old passport number", in: knowledge)).main
+        #expect(old.ended == "Expired 15 Mar 2019" && old.source.documentID == "anna-passport-2009")
+        let doses = try #require(VaultAnswer.find("how many hepatitis b doses have I had", in: knowledge)).main
+        #expect(doses.text == "3" && doses.detail == "15 Jan 2008, 19 Feb 2008 and 14 Jul 2008")
+    }
+
+    @Test func otherGoodFactsGoUnderIt() throws {
+        func others(_ text: String) -> [String] { VaultAnswer.find(text, in: knowledge)?.others.map(Self.written) ?? [] }
+        #expect(others("passport number") == ["Passport number · David = PY5512093"], "The same of the rest of the family")
+        #expect(others("my passport number").isEmpty, "You said whose")
+        #expect(others("birthday") == ["Date of birth · David = 5 Mar 1988", "Date of birth · Emma = 3 Nov 2021"])
+        #expect(others("my address") == ["Employer address · Anna = 500 SW Morrison St, Suite 900, Portland, OR 97204"], "An old address isn't one")
+        #expect(others("phone").isEmpty, "A passport number isn't about a phone")
+        let coming = try #require(VaultAnswer.find("what expires next", in: knowledge))
+        #expect(coming.facts.map(\.label) == ["Lease ends", "Passport expires · David", "Passport expires · Anna", "Green card expires · Anna"])
+        #expect(coming.main.text == "30 Jun 2027" && coming.main.detail == "In 7 months")
+    }
+
+    @Test func staysWhileYouTypeAWord() {
+        #expect(answer("rent at p") == answer("rent"))
+        #expect(answer("passport number d") == answer("passport number"), "On the way to David")
+        #expect(answer("passport number david") == "Passport number · David = PY5512093")
+    }
+
+    // MARK: No answer
+
+    @Test func aDocumentsNameOnlyFindsTheDocument() {
+        for text in ["passport", "my passport", "david’s passport", "green card", "driver's license", "lease", "birth certificate", "insurance", "social security", "w-2", "EAD", "i-94"] {
+            #expect(answer(text) == nil, "\(text)")
+            #expect(!documents(text).isEmpty, "\(text)")
+        }
+        #expect(documents("where is my passport") == ["anna-passport-2009", "anna-passport-2019"])
+        #expect(documents("David’s passport") == ["david-passport-2017"])
+        #expect(documents("emma") == ["emma-birth-certificate", "emma-immunizations"], "Everything of hers")
+        #expect(documents("rent").isEmpty && documents("my").isEmpty && documents("card").isEmpty)
+    }
+
+    @Test func saysNothingWhenItIsntClear() {
+        for text in ["", " ", "x", "my", "what is my", "number", "id", "date", "when", "2021", "tax", "copay", "wifi", "blood type", "rent due", "when do I pay rent"] {
+            #expect(answer(text) == nil, "\(text)")
+        }
+        #expect(answer("when does david's ead expire") == nil, "Only Anna has one")
+        #expect(answer("david's ssn") == nil)
+        #expect(answer("old lease number") == nil)
+    }
+
+    /// Every question about the household: the right answer, or none.
+    @Test func neverAnswersASampleQuestionWrong() throws {
+        var unanswered: [String] = []
+        for question in try HouseholdFixture.questions() {
+            guard let answer = VaultAnswer.find(question.question, in: knowledge) else { unanswered.append(question.question); continue }
+            let texts = answer.facts.map { "\($0.text ?? $0.factID ?? "") \($0.detail ?? "") \($0.source.title)" }
+            let isRight = question.accept.contains { accepted in
+                texts.contains { text in
+                    if let date = KnowledgeText.date(accepted) { return KnowledgeText.dates(in: text).contains(date) }
+                    return KnowledgeText.compact(text).contains(KnowledgeText.compact(accepted))
+                }
+            }
+            #expect(isRight, "\(question.question) → \(texts)")
+        }
+        #expect(unanswered == ["When did I become a permanent resident?", "Who did my immigration medical exam?", "Has Emma had her second MMR?"])
+    }
+
+    // MARK: One person
+
+    @Test func aVaultOfOnePersonNamesNobody() throws {
+        let documents = try HouseholdFixture.groundTruth().filter { $0.id == "anna-passport-2019" }
+        let alone = KnowledgeBuilder.build(documents, today: HouseholdFixture.today)
+        let answer = try #require(VaultAnswer.find("passport number", in: alone))
+        #expect(answer.main.label == "Passport number" && answer.main.sourceLabel == "Passport 2019" && answer.others.isEmpty)
+        #expect(VaultAnswer.examples(in: alone).contains("My passport number"))
+        #expect(VaultAnswer.find("passport number", in: KnowledgeBuilder.build([], today: HouseholdFixture.today)) == nil)
+    }
+
+    /// A detail of any document, by its own name.
+    @Test func answersWithADetailOfAnyDocument() throws {
+        let note = KnowledgeDocument(
+            id: "note", kind: .other, title: "House notes", person: "Li",
+            fields: [:], entries: [
+                KnowledgeEntry(section: "Internet", label: "Wi-Fi password", value: .plain("blue-kettle-42")),
+                KnowledgeEntry(section: "Internet", label: "Wi-Fi name", value: .plain("Kettle")),
+                KnowledgeEntry(section: "Alarm", label: "Alarm code", value: KnowledgeValue(text: nil, hint: "4821", isSensitive: true, factID: "note|alarm")),
+            ]
+        )
+        let knowledge = KnowledgeBuilder.build([note], today: HouseholdFixture.today)
+        #expect(VaultAnswer.find("wifi password", in: knowledge)?.main.text == "blue-kettle-42")
+        #expect(VaultAnswer.find("what's the wi-fi password?", in: knowledge)?.main.text == "blue-kettle-42")
+        let code = try #require(VaultAnswer.find("alarm code", in: knowledge)).main
+        #expect(code.isNumber && code.text == nil && code.factID == "note|alarm", "A number stays sealed")
+    }
+}
+
+/// The answers while you search: from the vault, with their numbers sealed. In the suite of what else reads the vault:
+/// they share what `VaultReader` keeps, so they take turns.
+extension VaultUpdatesTests {
+    @MainActor
+    @Suite(.serialized)
+    struct Answers {
+        private let context: ModelContext
+
+        init() throws {
+            let container = try ModelContainer(
+                for: SourceDocument.self, Fact.self, TravelEvent.self, ProfileOverride.self,
+                configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+            )
+            context = ModelContext(container)
+        }
+
+        private func addPassport(_ hash: String, of person: String, number: String) throws -> SourceDocument {
+            let document = SourceDocument(contentHash: hash, fileName: "\(hash).pdf", kind: .passport, title: "Passport", engine: .privateCloudCompute, pageCount: 1)
+            context.insert(document)
+            document.state = .ready
+            document.placement = LibraryPlacement(person: person, category: "Identity", folder: "Passports", name: "\(person) · Passport")
+            for (key, value) in [(FactKey.documentNumber, number), (.givenNames, person.uppercased()), (.expiryDate, "2031-03-14")] {
+                // Sealed with the ordinary key, numbers too: a test has no Face ID.
+                let fact = Fact(
+                    key: key, sealedValue: try Sealer.shared.seal(value, sensitive: false),
+                    sealedHint: key.isSensitive ? try Sealer.shared.seal(String(value.suffix(4)), sensitive: false) : nil, status: .verified, check: .pageText, page: 1
+                )
+                fact.document = document
+                context.insert(fact)
+            }
+            return document
+        }
+
+        /// What `query` finds, once the documents are read. Another test can save a vault of its own meanwhile, and they
+        /// are then read again.
+        private func find(_ query: String, _ answers: VaultAnswers) async -> VaultAnswers.Found {
+            while true {
+                _ = await KnowledgeSnapshot.prepare(in: context)
+                let saves = VaultSaves.count
+                guard KnowledgeSnapshot.ready(in: context) != nil else { continue }
+                let found = await answers.find(query)
+                if saves == VaultSaves.count { return found }
+            }
+        }
+
+        @Test func theNumberComesSealedAndATapOpensItsField() async throws {
+            VaultReader.startKeepingValues()
+            defer { VaultReader.stopKeepingValues() }
+            let mine = try addPassport("mine", of: "Li", number: "X1234821"), hers = try addPassport("hers", of: "Mei", number: "Y7654377")
+            let second = try addPassport("second", of: "Li", number: "X1234821")
+            try context.save()
+            let answers = VaultAnswers()
+            answers.read([mine, hers, second]) {}
+
+            let found = await find("passport number", answers)
+            let main = try #require(found.answer?.main)
+            let source = try #require([mine, second].first { $0.contentHash == main.source.documentID })
+            let fact = try #require(source.facts.first { $0.key == .documentNumber })
+            #expect(main.label == "Passport number · Li")
+            #expect(main.text == nil && main.number == SealedNumber(sealed: fact.sealedValue, hint: fact.sealedHint))
+            #expect(found.answer?.others.map(\.label) == ["Passport number · Mei"])
+            #expect(found.documents == [source.persistentModelID, hers.persistentModelID], "The list has the documents of the answer")
+            answers.show(found)
+            #expect(answers.answer == found.answer)
+            #expect(answers.route(to: main) == .field(document: source.persistentModelID, fact: fact.persistentModelID))
+
+            #expect(await find("where is mei's passport", answers) == VaultAnswers.Found(documents: [hers.persistentModelID]))
+            #expect(await find("dentist", answers) == VaultAnswers.Found())
+            answers.end()
+            #expect(answers.answer == nil && answers.examples.isEmpty)
+            #expect(await find("passport number", answers) == VaultAnswers.Found(), "Nothing stays after the search")
+        }
+
+        /// An answer never comes from what was read before a change.
+        @Test func aChangeIsReadAgain() async throws {
+            VaultReader.startKeepingValues()
+            defer { VaultReader.stopKeepingValues() }
+            let passport = try addPassport("mine", of: "Li", number: "X1234821")
+            try context.save()
+            let answers = VaultAnswers()
+            answers.read([passport]) {}
+            #expect(await find("passport expires", answers).answer?.main.text == "14 Mar 2031")
+            try #require(passport.facts.first { $0.key == .expiryDate }).sealedValue = try Sealer.shared.seal("2036-03-14", sensitive: false)
+            try context.save()
+            NotificationCenter.default.post(name: ModelContext.didSave, object: context)
+            #expect(await answers.find("passport expires") == VaultAnswers.Found(), "The old one is gone at once")
+            #expect(await find("passport expires", answers).answer?.main.text == "14 Mar 2036")
+            answers.end()
+        }
+
+        @Test func theSearchShowsTheAnswerWithItsDocument() async throws {
+            VaultReader.startKeepingValues()
+            defer { VaultReader.stopKeepingValues() }
+            let passport = try addPassport("mine", of: "Li", number: "X1234821")
+            try context.save()
+            let search = VaultSearch()
+            search.update([passport])
+            search.begin()
+            for _ in 0..<100 where search.answers.answer == nil {
+                _ = await KnowledgeSnapshot.prepare(in: context)
+                await search.find("my passport number")
+            }
+            #expect(search.found == [passport.persistentModelID], "Its text doesn't have these words")
+            #expect(search.answers.answer?.main.label == "Passport number")
+            for _ in 0..<100 where search.answers.examples.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(search.answers.examples.contains("My passport number"), "Questions to try")
+            await search.find("")
+            #expect(search.found == nil && search.answers.answer == nil)
+            search.end()
+        }
+    }
+}

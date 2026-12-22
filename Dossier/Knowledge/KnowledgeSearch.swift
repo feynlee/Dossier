@@ -38,6 +38,8 @@ nonisolated enum KnowledgeTerms {
         "deposit": ["deposit", "security"],
         "parking": ["parking", "park", "garage", "space", "spot", "car"],
         "phone": ["phone", "telephone", "cell", "mobile", "number", "call"],
+        "wi-fi": ["wi-fi", "wifi", "wireless", "internet"],
+        "wifi": ["wi-fi", "wifi", "wireless", "internet"],
         "email": ["email", "e-mail", "mail"],
         "height": ["height", "tall"],
         "eye": ["eye", "eyes", "colour", "color"],

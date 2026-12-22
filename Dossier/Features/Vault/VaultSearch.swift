@@ -10,6 +10,8 @@ final class VaultSearch {
     private(set) var found: Set<PersistentIdentifier>?
     /// Grows when documents change while you search, and the search then runs again.
     private(set) var changes = 0
+    /// The answer to what's typed, which goes on top of the documents.
+    let answers = VaultAnswers()
 
     @ObservationIgnored private var documents: [SourceDocument] = []
     @ObservationIgnored private var isOn = false
@@ -25,19 +27,27 @@ final class VaultSearch {
     func documentsChanged() {
         guard isOn else { return }
         dropText()
+        readAnswers()
         changes += 1
     }
 
     /// The search field opened. The text gets ready now, so that the first letter already finds something.
     func begin() {
         isOn = true
+        readAnswers()
         Task { _ = await text() }
+    }
+
+    /// What's typed by then is searched again when the answers are ready.
+    private func readAnswers() {
+        answers.read(documents) { [weak self] in self?.changes += 1 }
     }
 
     /// The field closed: the text of your documents goes, and the Vault shows everything again.
     func end() {
         isOn = false
         dropText()
+        answers.end()
         found = nil
     }
 
@@ -45,6 +55,7 @@ final class VaultSearch {
     func find(_ query: String) async {
         guard !query.isEmpty else {
             found = nil
+            answers.show(VaultAnswers.Found())
             return
         }
         // Letters typed one right after the other are searched once. The first one doesn't wait.
@@ -54,9 +65,11 @@ final class VaultSearch {
         defer { mark.end() }
         let text = await text()
         guard !Task.isCancelled else { return }
-        let found = await text.documents(with: query)
-        guard !Task.isCancelled, found != self.found else { return }
-        self.found = found
+        let answered = await answers.find(query)
+        let found = await text.documents(with: query).union(answered.documents)
+        guard !Task.isCancelled else { return }
+        answers.show(answered)
+        if found != self.found { self.found = found }
     }
 
     // MARK: The text
@@ -134,6 +147,9 @@ struct VaultSearchField: ViewModifier {
             .searchFocused($isFocused)
             .searchSuggestions {
                 if text.isEmpty {
+                    ForEach(search.answers.examples, id: \.self) { question in
+                        Label(question, systemImage: "text.magnifyingglass").searchCompletion(question)
+                    }
                     ForEach(suggestions, id: \.self) { name in
                         Label(name, systemImage: "folder").searchCompletion(name)
                     }
