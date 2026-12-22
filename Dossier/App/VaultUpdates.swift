@@ -12,6 +12,7 @@ struct VaultUpdates: ViewModifier {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppLock.self) private var lock
     @AppStorage(KnowledgeIndexer.settingKey) private var indexKnowledge = false
+    @AppStorage(SafariSharing.familyKey, store: SafariSharing.defaults) private var sharesFamily = false
     @State private var publisher = VaultPublisher()
     /// Grows with each save.
     @State private var saves = 0
@@ -20,16 +21,18 @@ struct VaultUpdates: ViewModifier {
         var saves: Int
         var isLocked: Bool
         var indexKnowledge = false
+        var sharesFamily = false
     }
 
     func body(content: Content) -> some View {
         let start = Start(saves: saves, isLocked: lock.isLocked)
+        let autoFillStart = Start(saves: saves, isLocked: lock.isLocked, sharesFamily: sharesFamily)
         let siriStart = Start(saves: saves, isLocked: lock.isLocked, indexKnowledge: indexKnowledge)
         content
             .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in saves += 1 }
-            .task(id: start) {
+            .task(id: autoFillStart) {
                 guard await isStill(after: .seconds(1)) else { return }
-                await publisher.updateAutoFill(in: modelContext)
+                await publisher.updateAutoFill(in: modelContext, sharesFamily: sharesFamily)
             }
             .task(id: start) {
                 guard await isStill(after: .seconds(2)) else { return }
@@ -55,23 +58,42 @@ final class VaultPublisher {
     /// Everything that AutoFill and Siri read, as one number, and when it was worked out.
     private var read: (saves: Int, day: SimpleDate, signature: Int)?
     // What each was last made from. In memory only, so each is written once after a launch.
-    private var autoFill: Int?
+    private var autoFill: (signature: Int, sharesFamily: Bool)?
     private var siri: (signature: Int, indexesKnowledge: Bool)?
     private var library: (saves: Int, sources: [LibraryPublisher.Source])?
 
-    /// AutoFill's sealed copy of your values, for other apps.
-    func updateAutoFill(in context: ModelContext) async {
-        guard let signature = await signature(in: context), signature != autoFill,
+    /// AutoFill's sealed copy of your values, for other apps and Safari, and your family's for Safari if you share them.
+    func updateAutoFill(in context: ModelContext, sharesFamily: Bool) async {
+        guard let signature = await signature(in: context),
+              // Turning it off removes your family's copy at once. Turned on again, it has to be written again.
+              autoFill?.signature != signature || autoFill?.sharesFamily != sharesFamily || (sharesFamily && AutoFillStore.loadFamily() == nil),
               let documents = try? context.fetch(FetchDescriptor<SourceDocument>()),
               let overrides = try? context.fetch(FetchDescriptor<ProfileOverride>()),
               var facts = await VaultFacts.read(documents),
               await facts.prepareProfile(of: documents.filter { !$0.isGone && $0.isReady }, overrides: overrides),
-              let catalog = facts.use({ FormCatalog.build(documents: documents, overrides: overrides) }),
-              // Values don't open while the iPhone is locked. They aren't gone: what AutoFill has stays.
-              UIApplication.shared.isProtectedDataAvailable
+              let catalog = facts.use({ FormCatalog.build(documents: documents, overrides: overrides) })
         else { return }
-        await Self.save(catalog.entries)
-        autoFill = signature
+        var family: AutoFillStore.Family?
+        if sharesFamily {
+            guard let found = await Self.family(in: documents, overrides: overrides, facts: facts) else { return }
+            family = found
+        }
+        // Values don't open while the iPhone is locked. They aren't gone: what AutoFill has stays.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        await Self.save(catalog.entries, family)
+        autoFill = (signature, sharesFamily)
+    }
+
+    /// The other people's values, one person at a time. Nil when it stopped before the end.
+    static func family(in documents: [SourceDocument], overrides: [ProfileOverride], facts: VaultFacts) async -> AutoFillStore.Family? {
+        var turns = ShortTurns()
+        guard let vault = await facts.step(&turns, { VaultPeople(documents: documents, overrides: overrides) }) else { return nil }
+        var family = AutoFillStore.Family(owner: vault.owner?.name ?? "", people: [])
+        for person in vault.people.dropFirst() {
+            guard let catalog = await facts.step(&turns, { vault.catalog(for: person.name) }) else { return nil }
+            if !catalog.entries.isEmpty { family.people.append(.init(name: person.name, entries: catalog.entries)) }
+        }
+        return family
     }
 
     /// The Dossier location in Files: the library as it is now.
@@ -101,8 +123,10 @@ final class VaultPublisher {
     }
 
     @concurrent
-    nonisolated private static func save(_ entries: [FormEntry]) async {
+    nonisolated private static func save(_ entries: [FormEntry], _ family: AutoFillStore.Family?) async {
         AutoFillStore.save(entries)
+        // You may have turned it off a moment ago.
+        AutoFillStore.save(SafariSharing.sharesFamily ? family : nil)
     }
 
     // MARK: Signature

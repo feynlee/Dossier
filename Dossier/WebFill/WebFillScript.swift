@@ -273,6 +273,7 @@ nonisolated enum WebFillScript {
     static let fill = helpers + #"""
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+        if (!more) window.__dossierPast = (window.__dossierPast || []).concat(window.__dossierUndo || []);
         const undo = window.__dossierUndo = more ? window.__dossierUndo || [] : [];
         const glow = (el) => {
             const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
@@ -366,6 +367,12 @@ nonisolated enum WebFillScript {
         return count;
         """#
 
+    /// The same for every fill on the page.
+    static let undoAll = #"""
+        window.__dossierUndo = (window.__dossierPast || []).concat(window.__dossierUndo || []);
+        window.__dossierPast = [];
+        """# + "\n" + undo
+
     /// Runs on every page from the start: remembers the upload field you tapped last, so Dossier's file
     /// picker can say what the site asks for and suggest the right document.
     static let watchUploads = #"""
@@ -424,6 +431,16 @@ nonisolated enum WebFillScript {
         const transfer = new DataTransfer();
         transfer.items.add(file);
         els[0].files = transfer.files;
+        els[0].dispatchEvent(new Event('input', { bubbles: true }));
+        els[0].dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+        """#
+
+    /// Takes the file out of an upload field again. A site that has uploaded it already keeps its copy.
+    static let detach = helpers + #"""
+        const els = find(token);
+        if (!els.length) return false;
+        els[0].value = '';
         els[0].dispatchEvent(new Event('input', { bubbles: true }));
         els[0].dispatchEvent(new Event('change', { bubbles: true }));
         return true;

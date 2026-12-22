@@ -24,11 +24,12 @@ export function startNative(command) {
             if (!message.test) native.log.push({ message, reply });
             return reply;
         },
-        // Sets the stand-ins: `faceID` pass, cancel or fail; `shared` kinds. Returns the Face ID prompts since `reset`.
+        // Sets the stand-ins: `faceID` pass, cancel or fail; `shared` kinds; `family` shares Jon's details too. Returns
+        // the Face ID prompts since `reset`.
         test: (settings = {}) => native.send({ test: settings }),
         prompts: async () => (await native.test()).prompts,
         sent: (type) => native.log.filter(({ message }) => message.type === type),
-        async reset() { [native.log.length, native.delay, native.down] = [0, 0, false]; await native.test({ faceID: 'pass', clearPrompts: true }); },
+        async reset() { [native.log.length, native.delay, native.down] = [0, 0, false]; await native.test({ faceID: 'pass', family: false, clearPrompts: true }); },
         stop: () => child.stdin.end(),
     };
     return native;

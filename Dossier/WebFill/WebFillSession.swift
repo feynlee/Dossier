@@ -36,6 +36,9 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var frames: [(id: String, info: WKFrameInfo)] = []
     /// Where the last fill wrote: the page ("") or its frames.
     @ObservationIgnored private var written: Set<String> = []
+    /// Where any fill wrote since the page loaded, and the upload fields that got a file.
+    @ObservationIgnored private var touched: Set<String> = []
+    @ObservationIgnored private var attached: Set<String> = []
     /// Fields of this page that didn't keep their value. They aren't filled again.
     @ObservationIgnored private var refused: Set<String> = []
     @ObservationIgnored private var answered = Date.distantPast
@@ -44,6 +47,8 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// The site, for remembering matches: "ceac.state.gov".
     var site: String { url?.host()?.lowercased() ?? "" }
+    /// The site of the page that's shown. `site` is the next one's while that still loads.
+    private(set) var pageSite = ""
 
     private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -136,6 +141,7 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             let kept = await run(WebFillScript.fill, ["items": items, "more": more && written.contains(frame)], in: frame) as? [String: Bool] ?? [:]
             for (token, isKept) in kept { results[frame.isEmpty ? token : "\(frame)/\(token)"] = isKept }
             written.insert(frame)
+            touched.insert(frame)
         }
         if results.values.contains(true) {
             hasFilled = true
@@ -154,10 +160,29 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         return count
     }
 
+    /// Takes back everything Dossier wrote on this page, in every fill, and the files it attached. For filling it for
+    /// someone else, so that two people's values never meet in one form. What you changed since stays.
+    func takeBack() async {
+        isFilling = true
+        defer { isFilling = false }
+        let (frames, files) = (touched, attached)
+        (touched, attached, written, refused) = ([], [], [], [])
+        hasFilled = false
+        canUndo = false
+        fillableCount = 0
+        for frame in frames { _ = await run(WebFillScript.undoAll, in: frame) }
+        for id in files {
+            let (frame, token) = Self.place(of: id)
+            _ = await run(WebFillScript.detach, ["token": token], in: frame)
+        }
+    }
+
     /// Attaches a file to an upload field.
     func attach(_ data: Data, name: String, type: String, to id: String) async -> Bool {
         let (frame, token) = Self.place(of: id)
-        return await run(WebFillScript.attach, ["token": token, "name": name, "type": type, "base64": data.base64EncodedString()], in: frame) as? Bool ?? false
+        let isAttached = await run(WebFillScript.attach, ["token": token, "name": name, "type": type, "base64": data.base64EncodedString()], in: frame) as? Bool ?? false
+        if isAttached { attached.insert(id) }
+        return isAttached
     }
 
     // MARK: Filling a form
@@ -311,8 +336,11 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Another page is there now.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        pageSite = webView.url?.host()?.lowercased() ?? ""
         frames = []
         written = []
+        touched = []
+        attached = []
         refused = []
         fillableCount = 0
         hasFilled = false
@@ -439,6 +467,27 @@ extension FieldDescriptor {
         guard inputType != "file", currentValue.isEmpty else { return false }
         guard inputType == "select", let first = options.first, !FormFieldMatcher.words(first).isEmpty else { return true }
         return first.range(of: #"^\W*(select|choose|please|pick)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+/// Whom you fill each website for, when it isn't you. Kept only while the app runs.
+enum WebFillChoice {
+    private static var names: [String: String] = [:]
+
+    /// `name` is nil for you.
+    static func choose(_ name: String?, for site: String) {
+        names[site] = name
+    }
+
+    /// Whom to fill `site` for, of `people` (you first): nil for you. `isGone` when the person chosen there is no
+    /// longer one of them. The site is yours again then.
+    static func person(for site: String, among people: [String]) -> (name: String?, isGone: Bool) {
+        guard let name = names[site] else { return (nil, false) }
+        guard people.dropFirst().contains(name) else {
+            names[site] = nil
+            return (nil, true)
+        }
+        return (name, false)
     }
 }
 

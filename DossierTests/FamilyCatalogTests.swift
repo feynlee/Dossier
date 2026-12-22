@@ -167,6 +167,50 @@ struct FamilyCatalogTests {
         for (label, value) in david.merging(emma, uniquingKeysWith: { first, _ in first }) where anna[label] == value { #expect(["City", "Nationality"].contains(label), "\(label): \(value)") }
     }
 
+    /// What Safari gets of your family: each of the others with their own catalog, and your name to choose yourself by.
+    @Test func sharesEachPersonsOwnValuesWithSafari() async throws {
+        let documents = try household(try HouseholdFixture.key())
+        var family: AutoFillStore.Family?
+        // Another test can save while the vault is being read, and the read then stops.
+        for _ in 0..<50 where family == nil {
+            guard let facts = await VaultFacts.read(documents) else { continue }
+            family = await VaultPublisher.family(in: documents, overrides: [], facts: facts)
+        }
+        let found = try #require(family)
+        #expect(found.owner == "Anna" && found.people.map(\.name) == ["David", "Emma"])
+        let vault = VaultPeople(documents: documents, overrides: [])
+        for person in found.people {
+            #expect(person.entries.map(\.id) == vault.catalog(for: person.name).entries.map(\.id))
+        }
+    }
+
+    /// A form with fields of every kind. What one person's gets is never what only another of you has.
+    @Test func noPlanHoldsAnotherPersonsValue() throws {
+        let documents = try household(try HouseholdFixture.key()), vault = people(documents)
+        let catalogs = [FormCatalog.build(documents: documents, overrides: [])] + ["David", "Emma"].map(vault.catalog(for:))
+        // A field for every value that any of the three has.
+        let labels = Set(catalogs.flatMap { $0.slots.map(\.label) })
+        let fields = labels.sorted().map { FieldDescriptor(id: $0, memoryKey: $0, label: $0, context: "", name: "", autocomplete: nil, inputType: "text", options: [], placeholder: nil, maxLength: nil) }
+        let filled = catalogs.map { catalog in
+            WebFillPlan(site: "", fields: fields, matches: FormMatcher.matches(fields, slots: Set(catalog.slots.map(\.slot)))).items(in: catalog)
+        }
+        // The address and the relatives that a form asks for by relation are about more than one of you.
+        func isOwn(_ entry: FormEntry) -> Bool { !["address.", "previousAddress.", "family."].contains { entry.slot.hasPrefix($0) } }
+        for (index, items) in filled.enumerated() {
+            #expect(!items.isEmpty)
+            let own = Set(catalogs[index].entries.map(text))
+            let others = Set(catalogs.indices.filter { $0 != index }.flatMap { catalogs[$0].entries.filter(isOwn).map(text) }).subtracting(own)
+            for item in items where isOwn(item.entry) {
+                #expect(own.contains(text(item.entry)) && !others.contains(text(item.entry)), "\(item.field.label): \(item.entry.id)")
+            }
+            // Every entry is from this person's catalog, never another's.
+            #expect(items.allSatisfy { catalogs[index].entry($0.entry.id)?.sealed == $0.entry.sealed })
+        }
+        // Numbers are never shared.
+        let numbers = filled.map { Set($0.filter(\.entry.isSensitive).map { text($0.entry) }) }
+        #expect(numbers[0].isDisjoint(with: numbers[1]) && numbers[0].isDisjoint(with: numbers[2]) && numbers[1].isDisjoint(with: numbers[2]))
+    }
+
     // MARK: When it isn't sure
 
     @Test func leavesARelativeOutWhenUnsure() throws {
