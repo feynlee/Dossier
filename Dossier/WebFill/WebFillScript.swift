@@ -25,6 +25,26 @@ nonisolated enum WebFillScript {
             doc.querySelectorAll('iframe, frame').forEach((f) => { try { if (f.contentDocument) docs.push(...frames(f.contentDocument)); } catch (e) {} });
             return docs;
         };
+        const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+        // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
+        const isFolded = (box) => Boolean(box) && box !== box.ownerDocument.body
+            && (((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
+        const visible = (el) => {
+            const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
+            if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
+            // A list the site draws itself often has the real one on top, see-through.
+            return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
+        };
+        // The frames you can see, by their place: "2" is the third one in the page, and "2/0" the first one in that. A frame
+        // from another site knows its place, but not whether you see it.
+        const placeIn = (view, frame) => { let i = 0; while (i < view.length && view[i] !== frame) i += 1; return i; };
+        const shownFrames = (doc = document, above = '') => Array.from(doc.querySelectorAll('iframe, frame')).filter((f) => f.contentWindow && visible(f)).flatMap((f) => {
+            const place = above + placeIn(doc.defaultView, f.contentWindow);
+            let inner = null;
+            try { inner = f.contentDocument; } catch (e) {}
+            return [place, ...(inner ? shownFrames(inner, place + '/') : [])];
+        });
+        const framePlace = (view = window) => view === view.parent ? '' : [framePlace(view.parent), placeIn(view.parent, view)].filter((part) => part !== '').join('/');
         // The fields read so far. They're kept here and not marked on the page, so the site sees nothing, and a row
         // it copies for "Add another" counts as new.
         const known = window.__dossierFields = window.__dossierFields || { tokens: new WeakMap(), fields: new Map(), count: 0 };
@@ -65,20 +85,6 @@ nonisolated enum WebFillScript {
     /// gets a token to fill it by, which stays the same while the page is open.
     static let scan = helpers + #"""
         const says = (text) => /[\p{L}\p{N}]/u.test(text || '');
-        const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
-        // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
-        const folded = new Map();
-        const isFolded = (box) => {
-            if (!box || box === box.ownerDocument.body) return false;
-            if (!folded.has(box)) folded.set(box, ((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
-            return folded.get(box);
-        };
-        const visible = (el) => {
-            const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
-            if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
-            // A list the site draws itself often has the real one on top, see-through.
-            return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
-        };
         // Radio buttons and uploads are often drawn by their label.
         const drawn = (el) => visible(el) || Array.from(el.labels || []).some(visible) || (el.parentElement && visible(el.parentElement));
 
@@ -319,7 +325,7 @@ nonisolated enum WebFillScript {
             const reloads = /__doPostBack/.test(change);
             return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
         }).sort((a, b) => a.rank - b.rank);
-        const gap = still ? 0 : Math.min(35, 1600 / jobs.length);
+        const gap = still || document.hidden ? 0 : Math.min(35, 1600 / jobs.length);
         for (const job of jobs) {
             if (gap && !job.reloads && job !== jobs[0]) await pause(gap);
             place(job);
@@ -378,6 +384,36 @@ nonisolated enum WebFillScript {
 
     /// The upload field tapped last in this frame: `{label, accept}`, or null.
     static let lastUpload = "return window.__dossierUpload || null;"
+
+    /// Runs on every page and in its frames: tells the app when other fields show, such as at the next step of a form
+    /// on one page, and when you've changed one.
+    static let watchFields = #"""
+        (() => {
+            // A frame from another site has a name of its own. The page's own script reads the others.
+            const isApart = (() => { try { return !window.parent.document; } catch (e) { return true; } })();
+            const id = window.__dossierFrame = isApart ? Math.random().toString(36).slice(2) : '';
+            let seen = [], timer = 0;
+            const look = () => {
+                timer = 0;
+                // Ads and counters come in frames of a few points.
+                if (isApart && (innerWidth < 200 || innerHeight < 100)) return;
+                const now = Array.from(document.querySelectorAll('input:not([type=hidden]), select, textarea')).filter((el) => el.offsetWidth > 0);
+                if (now.length === seen.length && now.every((el, i) => el === seen[i])) return;
+                seen = now;
+                webkit.messageHandlers.fields.postMessage(id);
+            };
+            const later = () => { timer = timer || setTimeout(look, 400); };
+            const again = () => { seen = []; later(); };
+            new MutationObserver(later).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+            document.addEventListener('change', (event) => { if (event.isTrusted) again(); }, true);
+            window.addEventListener('pageshow', (event) => { if (event.persisted) again(); });
+            window.addEventListener('resize', later);
+        })();
+        """#
+
+    /// The places of the frames you can see on the page, and the place of the frame this runs in: "2" or "2/0".
+    static let shownFrames = helpers + "return shownFrames();"
+    static let framePlace = helpers + "return framePlace();"
 
     /// Attaches a file to an upload field: `{token, name, type, base64}`.
     static let attach = helpers + #"""

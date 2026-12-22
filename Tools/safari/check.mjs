@@ -164,6 +164,34 @@ test('Fills a page and its frames together', async ({ page, open }) => {
     same((await valuesOf(own)).concat(await valuesOf(far)).filter(([, value]) => value), [], 'Undo in both');
 });
 
+test('Undo takes back only the last fill', async ({ page, open }) => {
+    await open('frames.html');
+    await waitForBar(page, /^Fill 7 fields/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 7 fields/, undefined, 8000);
+    const own = page.frame({ url: /frame-own/ }), far = page.frame({ url: /frame-far/ });
+    await own.fill('#street', '');
+    await own.fill('#city', '');
+    await own.evaluate(() => document.activeElement.blur());
+    ok(await waitForBar(page, /^Fill 2 fields/), `Offers what you emptied: ${await barText(page)}`);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 2 fields/), 'Fills those');
+    await tap(page, 'bar', 'undo');
+    await waitForBar(page, /^Undone/);
+    same(await valuesOf(own), [['street', ''], ['city', ''], ['zip', '97205']], 'The last fill is taken back');
+    same((await valuesOf(far)).filter(([, value]) => value).length, 4, 'The frame from elsewhere keeps the first one');
+});
+
+test('A frame you can’t see gets nothing', async ({ page, open }) => {
+    await open('trap.html');
+    ok(await waitForBar(page, /^Fill 3 fields/), `Only what you see: ${await barText(page)}`);
+    await pause(800);
+    ok(/^Fill 3 fields/.test(await barText(page)), 'Also a moment later');
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 3 fields/);
+    same((await valuesOf(page.frame({ url: /frame-far/ }))).filter(([, value]) => value), [], 'The hidden frame is empty');
+});
+
 test('A tall frame has a button of its own where Dossier may see only that', async ({ page }) => {
     await page.goto(site.url('tall.html', 'closed'));
     const far = page.frame({ url: /frame-far/ });
@@ -217,6 +245,15 @@ test('A field the site puts you in at the start doesn’t hide the button', asyn
     ok(await waitForBar(page, /^Fill 4 fields/), 'The button shows');
 });
 
+test('A site that goes to the next box by itself doesn’t bring up the keyboard', async ({ page, open }) => {
+    await open('advance.html');
+    await waitForBar(page, /^Fill 5 fields/);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 5 fields/), `Says what it did: ${await barText(page)}`);
+    same(await valuesOf(page), [['first', 'ANNA'], ['last', 'ERIKSSON'], ['a', '503'], ['b', '555'], ['c', '0134'], ['notes', '']], 'Every box');
+    same([await page.evaluate(() => document.activeElement.tagName), await layer(page, 'panel')], ['BODY', undefined], 'You’re in no field, and no list shows');
+});
+
 test('The list fills one value, all three boxes of a date, or the whole form', async ({ page, open }) => {
     await open('Clinic registration.html');
     await waitForBar(page, /^Fill/);
@@ -228,6 +265,8 @@ test('The list fills one value, all three boxes of a date, or the whole form', a
     await page.tap('#p1');
     const list = await until(async () => { const shown = await layer(page, 'panel'); return shown?.nodes.some((n) => /^••••/.test(n.text)) && shown; });
     ok(/^•••• 4567Passport number · Passport/.test(textOf(list, 'row')), `A number shows its last digits: ${textOf(list, 'row')}`);
+    await pause(1700);
+    same([await page.evaluate(() => document.activeElement.id), Boolean(await layer(page, 'panel'))], ['p1', true], 'Tapped while the date still settled, it keeps the keyboard and its list');
     await shoot(page, 'List 2');
     await tap(page, 'panel', 'all');
     ok(await waitForBar(page, /^Filled/, undefined, 8000), 'The rest of the form');

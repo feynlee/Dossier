@@ -28,6 +28,26 @@
         doc.querySelectorAll('iframe, frame').forEach((f) => { try { if (f.contentDocument) docs.push(...frames(f.contentDocument)); } catch (e) {} });
         return docs;
     };
+    const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+    // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
+    const isFolded = (box) => Boolean(box) && box !== box.ownerDocument.body
+        && (((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
+    const visible = (el) => {
+        const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
+        if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
+        // A list the site draws itself often has the real one on top, see-through.
+        return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
+    };
+    // The frames you can see, by their place: "2" is the third one in the page, and "2/0" the first one in that. A frame
+    // from another site knows its place, but not whether you see it.
+    const placeIn = (view, frame) => { let i = 0; while (i < view.length && view[i] !== frame) i += 1; return i; };
+    const shownFrames = (doc = document, above = '') => Array.from(doc.querySelectorAll('iframe, frame')).filter((f) => f.contentWindow && visible(f)).flatMap((f) => {
+        const place = above + placeIn(doc.defaultView, f.contentWindow);
+        let inner = null;
+        try { inner = f.contentDocument; } catch (e) {}
+        return [place, ...(inner ? shownFrames(inner, place + '/') : [])];
+    });
+    const framePlace = (view = window) => view === view.parent ? '' : [framePlace(view.parent), placeIn(view.parent, view)].filter((part) => part !== '').join('/');
     // The fields read so far. They're kept here and not marked on the page, so the site sees nothing, and a row
     // it copies for "Add another" counts as new.
     const known = window.__dossierFields = window.__dossierFields || { tokens: new WeakMap(), fields: new Map(), count: 0 };
@@ -65,20 +85,6 @@
     // Every visible field: what it's called, the titles above it, and its choices.
     const scanFields = () => {
         const says = (text) => /[\p{L}\p{N}]/u.test(text || '');
-        const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
-        // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
-        const folded = new Map();
-        const isFolded = (box) => {
-            if (!box || box === box.ownerDocument.body) return false;
-            if (!folded.has(box)) folded.set(box, ((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
-            return folded.get(box);
-        };
-        const visible = (el) => {
-            const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
-            if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
-            // A list the site draws itself often has the real one on top, see-through.
-            return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
-        };
         // Radio buttons and uploads are often drawn by their label.
         const drawn = (el) => visible(el) || Array.from(el.labels || []).some(visible) || (el.parentElement && visible(el.parentElement));
 
@@ -317,7 +323,7 @@
             const reloads = /__doPostBack/.test(change);
             return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
         }).sort((a, b) => a.rank - b.rank);
-        const gap = still ? 0 : Math.min(35, 1600 / jobs.length);
+        const gap = still || document.hidden ? 0 : Math.min(35, 1600 / jobs.length);
         for (const job of jobs) {
             if (gap && !job.reloads && job !== jobs[0]) await pause(gap);
             place(job);
@@ -417,6 +423,9 @@
     // MARK: Filling
 
     let isWriting = false;
+    // When you last tapped or typed on the page, and the field that put you in. Some sites go to the next box by
+    // themselves when one gets a value.
+    let touched = 0, entered = null;
     const isBox = (el) => Boolean(el && el.matches && el.matches(BOXES) && el.type !== 'password' && el.type !== 'file');
 
     // Writes values into the page. Returns how many fields kept theirs.
@@ -431,8 +440,8 @@
             }
             return Object.values(results).filter(Boolean).length;
         } finally {
-            // Some sites go to the next box by themselves, and that would bring up the keyboard.
-            if (document.activeElement !== focused && isBox(document.activeElement)) document.activeElement.blur();
+            // When the site went to the next box, that would bring up the keyboard.
+            if (![focused, entered].includes(document.activeElement) && isBox(document.activeElement)) document.activeElement.blur();
             isWriting = false;
         }
     };
@@ -478,10 +487,12 @@
     const mark = () => icon('M8 2.8h8a3 3 0 0 1 3 3v12.4a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V5.8a3 3 0 0 1 3-3z', 'M9 8.3h6', 'M9 12h6', 'M9 15.7h3');
     const cross = () => icon('M7 7l10 10', 'M17 7L7 17');
 
+    const layers = new WeakSet();
     // A layer over the page that only Dossier can read. The site can't restyle it, or make it see-through to get a
     // tap that wasn't meant for it.
     const layer = (css, ...content) => {
         const host = document.createElement('div'), root = host.attachShadow({ mode: 'closed' });
+        layers.add(host);
         try {
             const sheet = new CSSStyleSheet();
             sheet.replaceSync(css);
@@ -611,6 +622,8 @@
     // What this page offers: its own fields, and those of frames from other sites (frame → report).
     let offered = [];
     const others = new Map();
+    // Where the last fill wrote: this page (0) or its frames.
+    let written = new Set();
     let state = 'ready';
     let ending = 0;
 
@@ -663,9 +676,11 @@
         state = 'busy';
         say('Face ID…');
         const total = offered.length || !others.size ? await fillForm(() => say('Filling…')) : { filled: 0, left: 0 };
+        written = new Set(total.filled ? [0] : []);
         for (const [frame, other] of others) {
             if (!other.count || total.error) continue;
-            const reply = await askFrame(frame, { type: 'run', id: other.id }, 90000);
+            const reply = await askFrame(frame, { type: 'run', target: other.id }, 90000);
+            if (reply.filled) written.add(frame);
             if (reply.error && !total.filled) total.error = reply.error;
             if (reply.error === 'timeout') others.delete(frame);
             total.filled += reply.filled || 0;
@@ -684,10 +699,8 @@
     const undo = async () => {
         clearTimeout(ending);
         state = 'busy';
-        isWriting = true;
-        undoFill();
-        isWriting = false;
-        for (const [frame, other] of others) await askFrame(frame, { type: 'undo', id: other.id });
+        if (written.has(0)) answers.undo();
+        for (const [frame, other] of others) if (written.has(frame)) await askFrame(frame, { type: 'undo', target: other.id });
         bar.show('card', 'Undone', make('div', { class: 'main' }, mark(), bar.line('Undone')));
         finish(900);
     };
@@ -701,7 +714,7 @@
             els[0].scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
             els[0].focus({ preventScroll: true });
         } else {
-            for (const [frame, other] of others) askFrame(frame, { type: 'jump', id: other.id });
+            for (const [frame, other] of others) askFrame(frame, { type: 'jump', target: other.id });
         }
     };
 
@@ -712,7 +725,7 @@
     let isAlone = false;
     let told = '';
     const report = async () => {
-        const body = { type: 'report', id: me, count: offered.length, numbers: numbersIn(offered), isTyping: isTyping() };
+        const body = { type: 'report', id: me, place: framePlace(), count: offered.length, numbers: numbersIn(offered), isTyping: isTyping() };
         const now = JSON.stringify(body);
         if (now === told || (!told && !body.count)) return;
         told = now;
@@ -778,12 +791,11 @@
             const pieces = match.part ? Array.from(matches.values()).filter((m) => m.part && m.entry === match.entry && sectionOf(m.token) === sectionOf(match.token)) : [match];
             const pick = async (choice) => {
                 say('Face ID…');
-                const { error, detail } = await reveal(pieces.map(({ token }) => ({ token, entry: choice.entry, label: choice.label })));
+                const { error, detail } = await reveal(pieces.map(({ token }) => ({ token, entry: choice.entry, label: choice.label })), { onValues: () => { if (field === el) hide(); } });
                 if (error === 'cancelled') say('');
                 else if (error === 'faceID') say('Face ID didn’t work here: ' + (detail || 'unknown error'));
                 else if (error === 'noValues') say('Open Dossier once, so it can share your values with Safari.');
                 else if (error) say('Dossier couldn’t fill this field. ' + detail);
-                else hide();
             };
             const all = new Set(openMatches().map((m) => m.token)).add(match.token).size;
             const others = (match.alternatives || []).map((choice) => row(choice, () => pick(choice)));
@@ -870,7 +882,9 @@
     const onFocus = async ({ target: el, isTrusted }) => {
         if (!isTrusted || !el.matches || !el.matches(FIELDS)) return;
         focused = el;
-        if (isWriting) return;
+        const isYours = Date.now() - touched < 1000;
+        if (isYours) entered = el;
+        else if (isWriting) return;
         if (isBox(el) && bar.shown && state !== 'busy') {
             // The list under the field takes over, or you've gone on by yourself.
             clearTimeout(ending);
@@ -881,7 +895,7 @@
         if (['password', 'file', 'submit', 'button', 'checkbox'].includes(el.type) || isSearch(el)) { list.hide(); return; }
         if (!matches.has(known.tokens.get(el))) await refresh();
         const match = matches.get(known.tokens.get(el));
-        if (focused !== el || isWriting) return;
+        if (focused !== el) return;
         if (match && settings.showSuggestions) list.show(el, match); else list.hide();
     };
     const onBlur = ({ target: el, isTrusted }) => {
@@ -897,6 +911,7 @@
     const follow = (doc) => {
         if (followed.has(doc)) return;
         followed.add(doc);
+        ['pointerdown', 'keydown'].forEach((type) => doc.addEventListener(type, (event) => { if (event.isTrusted && !layers.has(event.target)) touched = Date.now(); }, true));
         doc.addEventListener('focusin', onFocus, true);
         doc.addEventListener('focusout', onBlur, true);
         doc.addEventListener('keydown', (event) => { if (event.key === 'Escape') list.hide(); }, true);
@@ -925,6 +940,7 @@
         fill: ({ parts }) => {
             clearTimeout(ending);
             state = 'busy';
+            written = new Set(parts.map((part) => part.frame));
             setTimeout(async () => {
                 const total = { filled: 0, left: 0 };
                 for (const { frame, id, items } of parts) {
@@ -939,20 +955,28 @@
         write: async ({ items }) => {
             const filled = await put(items);
             await refresh();
+            later(0);
             return { filled, left: openFields().length };
         },
-        run: () => fillForm(),
-        undo: () => { isWriting = true; undoFill(); isWriting = false; return {}; },
+        run: async () => {
+            const result = await fillForm();
+            later(0);
+            return result;
+        },
+        undo: () => { isWriting = true; undoFill(); isWriting = false; later(0); return {}; },
         jump: () => { jump(); return {}; },
-        // From a frame: how much of its form Dossier can fill.
-        report: ({ from, id, count, numbers, isTyping, page: around }) => {
+        // From a frame: how much of its form Dossier can fill. One you can't see doesn't count: a site could ask for more
+        // there than it shows.
+        report: ({ from, id, place, count, numbers, isTyping, page: around }) => {
             if (isFrame || around !== site) return {};
+            if (count && !shownFrames().includes(place)) { others.delete(from); offer(); return {}; }
             others.set(from, { id, count, numbers, isTyping });
             offer();
             return { isHeard: true };
         },
-        done: ({ result, page: around }) => {
+        done: ({ from, result, page: around }) => {
             if (isFrame || around !== site) return {};
+            written = new Set([from]);
             end(result);
             return { isHeard: true };
         },
