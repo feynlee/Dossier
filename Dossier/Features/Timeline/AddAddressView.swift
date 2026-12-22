@@ -51,6 +51,8 @@ struct AddAddressView: View {
     private func save() {
         do {
             let line = address.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: ", ")
+            // The picker shows the first day when you move that past the last day, and keeps the old last day.
+            let end = max(start, end)
             let document = SourceDocument(
                 contentHash: "added-\(UUID().uuidString)", fileName: "Added by you", relativePath: "",
                 kind: .addedByYou, title: "Home at \(line.components(separatedBy: ",").first ?? line)",

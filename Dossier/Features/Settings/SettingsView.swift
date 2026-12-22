@@ -17,6 +17,8 @@ struct SettingsView: View {
     @State private var requestedSummary = ""
     @State private var scanFolder: URL?
     @State private var lastScanFolder: URL?
+    /// iCloud Drive › Dossier, when there is one: scans go there unless you choose a folder.
+    @State private var libraryFolder: URL?
     @State private var isChoosingScanFolder = false
     @State private var scanFolderError: String?
     @Environment(ImportCoordinator.self) private var importer
@@ -87,14 +89,14 @@ struct SettingsView: View {
                     Menu {
                         Button("Choose Folder…", systemImage: "folder") { isChoosingScanFolder = true }
                         if scanFolder != nil {
-                            Button("Use Last Folder", systemImage: "clock.arrow.circlepath") {
+                            Button(libraryFolder == nil ? "Use Last Folder" : "Use the Dossier Folder", systemImage: libraryFolder == nil ? "clock.arrow.circlepath" : "icloud") {
                                 try? ScanFolders.setDefaultFolder(nil)
                                 scanFolder = nil
                             }
                         }
                     } label: {
                         LabeledContent("Save scans to") {
-                            Text(scanFolder.map { FolderAccess.displayPath(for: $0) } ?? "Last folder used")
+                            Text((scanFolder ?? libraryFolder).map { FolderAccess.displayPath(for: $0) } ?? "Last folder used")
                                 .multilineTextAlignment(.trailing)
                         }
                     }
@@ -102,7 +104,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Scanning")
                 } footer: {
-                    if scanFolder == nil {
+                    if scanFolder == nil, libraryFolder != nil {
+                        Text("Dossier names each scan and files it with your other documents. You can choose another folder for each scan; it must be in iCloud Drive.")
+                    } else if scanFolder == nil {
                         Text(lastScanFolder.map { "Scans go to the folder you saved to last (\(FolderAccess.displayPath(for: $0))). You can change the folder for each scan." }
                             ?? "Scans go to the folder you saved to last. You can change the folder for each scan; it must be in iCloud Drive.")
                     } else {
@@ -206,6 +210,7 @@ struct SettingsView: View {
             .task {
                 scanFolder = ScanFolders.defaultFolder
                 lastScanFolder = ScanFolders.lastFolder
+                libraryFolder = await LibraryFolder.findRoot()
                 privateCloudStatus = DocumentExtractor.privateCloudStatus()
                 lockEnabled = appLock.isEnabled
                 lockTimeout = appLock.timeout

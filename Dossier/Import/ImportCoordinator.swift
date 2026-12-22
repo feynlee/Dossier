@@ -137,16 +137,21 @@ final class ImportCoordinator {
         reread([document], context: context, preferPrivateCloud: preferPrivateCloud)
     }
 
-    /// Reads documents again from their files, replacing what was read. Facts you confirmed need confirming
-    /// again.
+    /// Reads documents again from their files, replacing what was read. What you confirmed or corrected stays, unless
+    /// the file has changed and says something else.
     func reread(_ documents: [SourceDocument], context: ModelContext, preferPrivateCloud: Bool) {
-        for document in documents where document.bookmark != nil {
+        for document in documents where Self.canReread(document) {
             askedToRead.insert(document.contentHash)
             document.state = .queued
             document.failureReason = nil
         }
         try? context.save()
         start(context: context, preferPrivateCloud: preferPrivateCloud)
+    }
+
+    /// An exact copy of another document isn't read until you choose between them: reading it would choose for you.
+    private static func canReread(_ document: SourceDocument) -> Bool {
+        document.bookmark != nil && !(document.state == .awaitingDecision && document.contentHash.hasPrefix(SourceDocument.pendingPrefix))
     }
 
     /// How Read Again chooses fields for each document.
@@ -163,7 +168,7 @@ final class ImportCoordinator {
 
     /// Reads documents again with the fields you chose.
     func reread(_ documents: [SourceDocument], fields choice: FieldChoice, context: ModelContext, preferPrivateCloud: Bool) {
-        for document in documents where document.bookmark != nil {
+        for document in documents where Self.canReread(document) {
             switch choice {
             case .same: break
             case .own(let fields): document.ownFields = fields
@@ -234,6 +239,7 @@ final class ImportCoordinator {
         if cloudStatus != status { cloudStatus = status }
         // You can remove documents while their files are looked at.
         let documents = all.filter { !$0.isGone }
+        stopWaitingForRemoved(documents)
         queueOutdated(documents, canUsePrivateCloud: preferPrivateCloud && !privateCloudFailed && status == nil)
         for document in documents where document.waitsForCloud && (status == nil || !preferPrivateCloud) {
             document.waitsForCloud = false
@@ -299,10 +305,13 @@ final class ImportCoordinator {
                         : "Private Cloud Compute is off in Settings.")
                     : nil
                 // A document already in the vault that's read again (after an update, or Read Again) stays
-                // where it is: only a newly added file is compared with the others.
-                let isNew = document.contentHash.hasPrefix(SourceDocument.pendingPrefix)
+                // where it is: only a newly added file is compared with the others, and one you haven't decided about.
+                let isOpen = document.contentHash.hasPrefix(SourceDocument.pendingPrefix) || document.decision != nil
                 try save(reading, engine: engine, pages: pages, hash: loaded.hash, info: info, into: document, context: context)
-                if isNew { classify(document, among: documents) }
+                if isOpen {
+                    finishDecision(document)
+                    classify(document, among: documents)
+                }
                 // Readings you already confirmed on another document don't need confirming again.
                 SharedConfirmation.apply(to: document, context: context)
                 try? context.save()
@@ -841,6 +850,16 @@ final class ImportCoordinator {
         for event in (try? context.fetch(FetchDescriptor<TravelEvent>())) ?? [] { context.delete(event) }
         for override in (try? context.fetch(FetchDescriptor<ProfileOverride>())) ?? [] { context.delete(override) }
         try? context.save()
+    }
+
+    /// A file that waits for you to compare it with a document that's gone has nothing left to compare. `remove`
+    /// sees to this at once; a document can also go another way. Not private: tested.
+    func stopWaitingForRemoved(_ documents: [SourceDocument]) {
+        let hashes = Set(documents.map(\.contentHash))
+        for document in documents where document.state == .awaitingDecision {
+            if let related = document.relatedHash, hashes.contains(related) { continue }
+            finishDecision(document)
+        }
     }
 
     private func finishDecision(_ document: SourceDocument) {

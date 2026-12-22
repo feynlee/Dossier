@@ -220,4 +220,41 @@ struct ReadingAgainTests {
         #expect(copy.state != .ready, "Nothing was read from it yet")
         #expect(copy.decision == nil && copy.relatedHash == nil)
     }
+
+    /// A document can also go without the importer: "Remove document" on one whose file is missing does that.
+    @Test func aFileDoesNotWaitForADocumentThatIsGone() throws {
+        let old = try lease("old lease", until: "2026-01-31"), new = try lease("new lease", until: "2026-07-31")
+        importer.classify(new, among: [old])
+        let copy = SourceDocument.pending(fileName: "Copy.pdf", bookmark: Data("copy".utf8))
+        context.insert(copy)
+        copy.state = .awaitingDecision
+        copy.decisionRaw = "duplicate"
+        copy.relatedHash = "old lease"
+        importer.stopWaitingForRemoved([old, new, copy])
+        #expect(new.state == .awaitingDecision && copy.state == .awaitingDecision, "The old one is still there")
+
+        context.delete(old)
+        try context.save()
+        importer.stopWaitingForRemoved([new, copy])
+        #expect(new.state == .ready && new.decision == nil && new.relatedHash == nil)
+        #expect(copy.state == .queued && copy.decision == nil)
+    }
+
+    /// "Read All Again" reads every document. It must not choose for you between a document and its copy.
+    @Test func readingAllAgainLeavesAnOpenQuestionOpen() throws {
+        let old = try lease("old lease", until: "2026-01-31")
+        old.bookmark = Data("old".utf8)
+        let copy = SourceDocument.pending(fileName: "Copy.pdf", bookmark: Data("copy".utf8))
+        context.insert(copy)
+        copy.state = .awaitingDecision
+        copy.decisionRaw = "duplicate"
+        copy.relatedHash = "old lease"
+        importer.reread([old, copy], context: context, preferPrivateCloud: false)
+        importer.cancel()
+        #expect(old.state == .queued)
+        #expect(copy.state == .awaitingDecision && copy.decision == .duplicate)
+        importer.reread([copy], fields: .standard, context: context, preferPrivateCloud: false)
+        importer.cancel()
+        #expect(copy.state == .awaitingDecision && copy.ownFields == nil)
+    }
 }
