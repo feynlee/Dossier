@@ -148,9 +148,12 @@ extension DocumentLifecycle {
         expiry: Date?, period: DocumentPeriod, isReady: Bool, isRead: Bool, now: Date
     ) -> Entry {
         guard isRead else { return Entry(id: id, series: nil, isExpired: false, expiredOn: nil) }
-        let isPastExpiry = isReady && (expiry.map { $0 < now } ?? false)
+        // A document is valid on its last day too, wherever you are. The dates are stored as midnight UTC, which is
+        // the afternoon before in the US, so days are compared.
+        let today = SimpleDate(local: now)
+        let isPastExpiry = isReady && (expiry.map { SimpleDate(utc: $0) < today } ?? false)
         // A lease or an EAD card can end on a date that isn't labelled an expiry date.
-        let hasEnded = period.until.map { $0.date < now } ?? false
+        let hasEnded = period.until.map { $0 < today } ?? false
         return Entry(
             id: id, series: person.flatMap { series(kind: kind, person: $0, nationality: nationality, address: address) },
             from: period.from, until: period.until,

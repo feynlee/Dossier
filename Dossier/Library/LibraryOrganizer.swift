@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import os
 import SwiftData
+import UIKit
 
 /// Keeps every document placed and named in the library: after documents are read, and once for documents
 /// that were in Dossier before the library existed. Placements you set yourself are never changed.
@@ -26,6 +27,8 @@ final class LibraryOrganizer {
         let documents = ((try? context.fetch(FetchDescriptor<SourceDocument>())) ?? [])
             .filter { $0.isReady && $0.kind != .addedByYou }
         let entries = await Self.entries(of: documents)
+        // Names don't open while the iPhone is locked. Without them every document would go to "Me".
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
 
         let categories = CategoryList.current
 
@@ -81,6 +84,7 @@ final class LibraryOrganizer {
         let documents = ((try? context.fetch(FetchDescriptor<SourceDocument>())) ?? [])
             .filter { $0.isReady && $0.kind != .addedByYou && !$0.isGone }
         let entries = await Self.entries(of: documents)
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         let categories = CategoryList.current
 
         var folders = Set(entries.compactMap(\.current).compactMap { placement -> FolderKey? in
@@ -169,6 +173,11 @@ final class LibraryOrganizer {
         guard let data = UserDefaults.standard.data(forKey: peopleReviewKey),
               let review = try? JSONDecoder().decode(PeopleReview.self, from: data), review.signature == signature else { return nil }
         return review.decisions
+    }
+
+    /// Removes the model's answer, which holds first names. For when every document is removed.
+    static func forgetPeople() {
+        UserDefaults.standard.removeObject(forKey: peopleReviewKey)
     }
 
     private static func savePeopleReview(_ decisions: [PersonDecision], for signature: String) {

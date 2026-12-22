@@ -143,7 +143,8 @@ nonisolated enum Reconciler {
 
     /// The form values are compared in. For sensitive keys this is what gets fingerprinted.
     static func normalize(_ value: String, for key: ProfileKey) -> String {
-        let folded = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US")).uppercased()
+        // A passport in two scripts ("四川/SICHUAN") and a card in one say the same.
+        let folded = TwoScripts.latin(value).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US")).uppercased()
         switch key {
         case .surname, .givenNames:
             let letters = folded.map { $0.isLetter ? $0 : " " }
@@ -151,7 +152,7 @@ nonisolated enum Reconciler {
         case .dateOfBirth:
             return SimpleDate(iso: value)?.iso ?? folded
         case .sex:
-            return String(folded.first { $0.isLetter } ?? " ")
+            return TwoScripts.sex(folded) ?? " "
         case .placeOfBirth, .nationality:
             return String(folded.filter(\.isLetter))
         case .alienNumber:
