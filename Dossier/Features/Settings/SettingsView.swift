@@ -42,6 +42,12 @@ struct SettingsView: View {
                         TileRow(symbol: "rectangle.stack", badge: nil, title: "Key documents", subtitle: "The IDs at the top of the Vault")
                     }
                     .accessibilityIdentifier("settings key documents")
+                    NavigationLink {
+                        RemindersSettingsView()
+                    } label: {
+                        TileRow(symbol: "bell", badge: nil, title: "Reminders", subtitle: "Before a document expires")
+                    }
+                    .accessibilityIdentifier("settings reminders")
                 } header: {
                     Text("Library")
                 }

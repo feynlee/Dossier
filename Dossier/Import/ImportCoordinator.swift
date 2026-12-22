@@ -691,6 +691,7 @@ final class ImportCoordinator {
         VaultKeys.shared.destroyAll()
         VaultReader.forgetAll()
         AutoFillStore.clear()
+        ReminderScheduler.shared.clear()
         Task {
             await LibraryPublisher.remove()
             await KnowledgeIndexer.clear()

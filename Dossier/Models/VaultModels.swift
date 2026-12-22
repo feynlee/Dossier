@@ -68,6 +68,8 @@ final class SourceDocument {
     var engineNote: String?
     /// You chose to wait for Private Cloud Compute instead of reading it on this iPhone now.
     var waitsForCloud: Bool = false
+    /// You don't want reminders before this document ends.
+    var remindersOff: Bool = false
 
     init(contentHash: String, fileName: String, relativePath: String = "", folderID: String = "", kind: DocumentKind, title: String, engine: ExtractionEngine, pageCount: Int) {
         self.contentHash = contentHash
