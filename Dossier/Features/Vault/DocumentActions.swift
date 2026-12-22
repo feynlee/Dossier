@@ -115,7 +115,10 @@ struct EmptyVault: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Add your documents", systemImage: "doc.badge.plus")
+            VStack(spacing: 20) {
+                StackDrawing()
+                Text("Add your documents")
+            }
         } description: {
             Text("Scan your passport, green card, visa, lease or travel records with the camera, or choose files from iCloud Drive. Dossier reads only what you add and never changes your files.")
         } actions: {

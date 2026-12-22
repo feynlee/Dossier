@@ -261,7 +261,7 @@ struct WalletCard: View {
 }
 
 /// The deck's own colors, each made once (see `CategoryStyle`).
-private enum WalletColors {
+enum WalletColors {
     static let expiringText = Color(light: 0xA84B00, dark: 0xA84B00)
     static let expiringSymbol = Color(light: 0xFFC46B, dark: 0xFFC46B)
     private static let passport = Color(light: 0x1E2A55, dark: 0x2A3A70)

@@ -17,7 +17,9 @@ struct OnboardingView: View {
                     TileRow(symbol: "faceid", badge: nil, title: "Locked with Face ID", subtitle: "Numbers stay masked until you look.")
                 } header: {
                     VStack(alignment: .leading, spacing: 12) {
-                        BadgedTile(symbol: "checkmark.shield", badge: nil, size: 64)
+                        StackDrawing()
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 8)
                         Text("Welcome to Dossier")
                             .font(.largeTitle.bold())
                         Text("Add your passport, cards, leases and notices from iCloud Drive or this iPhone. Dossier reads only the files you add, and keeps what it finds on this iPhone.")
