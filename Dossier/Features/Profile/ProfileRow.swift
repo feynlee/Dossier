@@ -12,8 +12,12 @@ struct ProfileRow: View {
     let isCopied: Bool
     let actions: ProfileActions
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 8) {
+        // Large text needs the whole width, so the source goes below the value.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
             Button { actions.tap(item) } label: {
                 value
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,6 +71,8 @@ struct ProfileRow: View {
                 Text("—").font(item.isMonospaced ? .dsFieldValue : .body)
             }
         }
+        // A button centers the lines of a long value.
+        .multilineTextAlignment(.leading)
         .padding(.vertical, 2)
     }
 }
