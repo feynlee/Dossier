@@ -15,11 +15,8 @@ nonisolated struct VaultLibrary: Equatable, Sendable {
     var notices: [VaultNotice] = []
     /// Documents with no place in the library yet.
     var unplaced: [VaultRow] = []
-    var shelves: [VaultShelf] = []
-    /// Folder names to jump to from an empty search, in shelf order.
-    var suggestions: [String] = []
-    /// Documents with fields Dossier wasn't sure about.
-    var toCheck = 0
+    /// A folder for each category, in the order of your categories.
+    var folders: [VaultFolder] = []
     var hasReadDocuments = false
 
     var count: Int { current.count + ended.count }
@@ -28,9 +25,9 @@ nonisolated struct VaultLibrary: Equatable, Sendable {
     init() {}
 
     /// The items come in the order they were added, the last one first.
-    init(_ items: [VaultItem], keys: KeyDocuments, categories: CategoryList, today: SimpleDate) {
+    init(_ items: [VaultItem], keys: KeyDocuments, categories: CategoryList, dates: VaultItem.Dates) {
         // Everything below goes by an item's index, so items aren't copied around.
-        let found = DocumentLifecycle.statuses(items.map(\.entry), today: today)
+        let found = DocumentLifecycle.statuses(items.map(\.entry), today: dates.today)
         let statuses = items.map { found[$0.hash] ?? $0.entry.status }
         let rows = zip(items, statuses).map { $0.row($1) }
 
@@ -40,7 +37,6 @@ nonisolated struct VaultLibrary: Equatable, Sendable {
         unplaced = items.indices.filter { items[$0].placement == nil }.map { rows[$0] }
         let notices = items.compactMap(\.notice)
         self.notices = notices.filter { $0.need == .decision } + notices.filter { $0.need == .file }
-        toCheck = items.count { $0.state == .ready && $0.toCheck > 0 }
         hasReadDocuments = items.contains(where: \.hasBeenRead)
 
         let placed = items.indices.compactMap { index in items[index].placement.map { (item: index, placement: $0) } }
@@ -50,91 +46,63 @@ nonisolated struct VaultLibrary: Equatable, Sendable {
         cards = keys.sorted(keyDocuments, hash: { items[$0].hash }, kind: { items[$0].kind }, person: { items[$0].person ?? "" })
             .map { VaultCard(items[$0]) }
 
-        shelves = LibraryGroups.sections(placed, person: nil, status: { statuses[$0] }, categories: categories).map { section in
-            VaultShelf(category: section.category, folders: section.folders.map { folder in
-                VaultFolder(
-                    name: folder.name, tile: VaultTile(folder.items.map { items[$0] }, statuses: folder.items.map { statuses[$0] }),
-                    rows: folder.items.map { rows[$0] }
-                )
-            })
+        let soon = dates.soonDay
+        folders = LibraryGroups.sections(placed, person: nil, status: { statuses[$0] }, categories: categories).map { section in
+            let papers = section.folders.flatMap(\.items)
+            let end = papers.compactMap { items[$0].endsSoon(statuses[$0], soon: soon) }.min()
+            return VaultFolder(category: section.category, papers: papers.compactMap { items[$0].paper(statuses[$0], soon: soon) }, ends: end?.dayAndMonth)
         }
-        var seen = Set<String>()
-        suggestions = shelves.flatMap { shelf in
-            shelf.folders.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        }.filter { seen.insert($0).inserted }
     }
 
-    /// The documents a list shows: every one, or the ones a search found.
-    func shown(_ found: Set<PersistentIdentifier>?) -> [PersistentIdentifier] {
-        let every = current.map(\.id) + ended.map(\.id)
-        return found.map { found in every.filter { found.contains($0) } } ?? every
-    }
-
-    func folder(_ route: LibraryFolderRoute) -> VaultFolder? {
-        shelf(route.category)?.folders.first { $0.name == route.folder }
-    }
-
-    func shelf(_ category: String) -> VaultShelf? {
-        shelves.first { $0.category == category }
+    /// The folder that a document is in.
+    func folder(with id: PersistentIdentifier) -> VaultFolder? {
+        folders.first { $0.papers.contains { $0.id == id } }
     }
 }
 
-/// One category: a shelf in the Vault.
-nonisolated struct VaultShelf: Identifiable, Equatable, Sendable {
-    let category: String
-    let folders: [VaultFolder]
-    var id: String { category }
-}
-
-/// One folder of a category: a tile on its shelf, and a list of its documents.
+/// One category: a folder in the Vault, with its documents as the papers in it.
 nonisolated struct VaultFolder: Identifiable, Equatable, Sendable {
-    let name: String
-    let tile: VaultTile
-    /// In use first, then expired and renewed ones.
-    let rows: [VaultRow]
-    var id: String { name }
+    /// The papers of one kind, such as "EAD cards".
+    struct Part: Identifiable, Equatable, Sendable {
+        let name: String
+        let papers: [VaultPaper]
+        var id: String { name }
+    }
 
-    /// The document to open at once, when the folder has only one.
-    var onlyDocument: VaultRow? { rows.count == 1 ? rows.first : nil }
-}
+    let category: String
+    /// Every paper, in the order they lie in the folder.
+    let papers: [VaultPaper]
+    /// The same papers under a heading for each kind. With few papers, headings only take room, so then there is
+    /// one part, without a name.
+    let parts: [Part]
+    /// "15 Jan": when the next one ends, if that's soon.
+    let ends: String?
 
-/// A folder's tile: about its one document, or about all of them together.
-nonisolated struct VaultTile: Equatable, Sendable {
-    let symbol: String
-    let badge: TileBadge
-    let subtitle: String
-    /// How many documents, when there are several.
-    let count: Int?
-    /// Its documents' content hashes.
-    let hashes: [String]
+    var id: String { category }
+    var count: Int { papers.count }
 
-    init(_ items: [VaultItem], statuses: [DocumentLifecycle.Status]) {
-        symbol = items.first?.kind.symbol ?? "folder"
-        hashes = items.map(\.hash)
-        let badges = zip(items, statuses).map { $0.badge($1) }
-        if items.count == 1 {
-            badge = badges[0]
-            subtitle = items[0].tileSubtitle(statuses[0])
-            count = nil
+    private static let mostWithoutHeadings = 6
+
+    /// The papers come kind by kind, in each kind those in use first.
+    init(category: String, papers: [VaultPaper], ends: String? = nil) {
+        self.category = category
+        self.ends = ends
+        var names: [String] = []
+        for paper in papers where names.last != paper.part { names.append(paper.part) }
+        if papers.count > Self.mostWithoutHeadings, names.count > 1 {
+            self.papers = papers
+            let grouped = Dictionary(grouping: papers, by: \.part)
+            parts = names.map { Part(name: $0, papers: grouped[$0] ?? []) }
         } else {
-            badge = Self.badge(of: badges, isRenewed: statuses.first?.isRenewed == true)
-            subtitle = LibraryGroups.years(items.flatMap(\.period.dates)) ?? "\(items.count) documents"
-            count = items.count
+            // Expired and renewed ones go last, whatever kind they are.
+            self.papers = papers.filter { !$0.badge.isEnded } + papers.filter(\.badge.isEnded)
+            parts = [Part(name: "", papers: self.papers)]
         }
     }
 
-    /// The badge of the document that most needs you. Ended ones count only when all have ended.
-    private static func badge(of badges: [TileBadge], isRenewed: Bool) -> TileBadge {
-        let inUse = badges.filter { !$0.isEnded }
-        if inUse.isEmpty { return isRenewed ? .renewed : .expired }
-        return [.review, .expiring, .reading].first { inUse.contains($0) } ?? .verified
-    }
-
-    /// What a dragged tile carries: its documents' content hashes, one per line.
-    var dragPayload: String { hashes.joined(separator: "\n") }
-
-    static func hashes(inPayload items: [String]) -> [String] {
-        items.flatMap { $0.split(separator: "\n").map(String.init) }
+    /// Only the papers that a search found.
+    func showing(_ found: Set<PersistentIdentifier>) -> VaultFolder {
+        VaultFolder(category: category, papers: papers.filter { found.contains($0.id) }, ends: ends)
     }
 }
 
@@ -154,8 +122,11 @@ nonisolated struct VaultCard: Identifiable, Equatable, Sendable {
     /// For the picture of its first page.
     let fileName: String
     let bookmark: Data?
+    let showsNumber: Bool
     /// Its name in the library, which UI tests find it by.
     let name: String
+
+    var picture: PagePictures.Source { PagePictures.Source(hash: hash, bookmark: bookmark, fileName: fileName) }
 
     init(_ item: VaultItem) {
         id = item.id
@@ -168,7 +139,8 @@ nonisolated struct VaultCard: Identifiable, Equatable, Sendable {
         expires = item.expiry?.display
         isExpiring = item.badge == .expiring
         fileName = item.fileName
-        bookmark = item.card?.bookmark
+        bookmark = item.isFileMissing ? nil : item.bookmark
+        showsNumber = item.showsNumber
         name = item.name
     }
 }
@@ -201,13 +173,8 @@ final class VaultLibraryMaker {
         }
         let source = Source(items: items, keys: keys, categories: categories, today: dates.today).hashValue
         if let made, made.source == source { return made.library }
-        let library = VaultLibrary(items, keys: keyDocuments, categories: .saved(categories), today: dates.today)
+        let library = VaultLibrary(items, keys: keyDocuments, categories: .saved(categories), dates: dates)
         made = (source, library)
         return library
     }
-}
-
-extension EnvironmentValues {
-    /// The Vault's library, for the folders and categories opened from it: they stay current while they're open.
-    @Entry var vaultLibrary: VaultLibrary = VaultLibrary()
 }

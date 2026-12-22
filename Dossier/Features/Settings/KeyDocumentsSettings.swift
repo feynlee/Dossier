@@ -49,7 +49,7 @@ struct KeyDocumentsSettingsView: View {
 
             Section {
             } footer: {
-                Text("Payment, loyalty and insurance cards stay out of the stack. Keep payment cards in Apple Wallet. Insurance cards stay on the Insurance shelf.")
+                Text("Payment, loyalty and insurance cards stay out of the stack. Keep payment cards in Apple Wallet. Insurance cards stay in the Insurance folder.")
             }
         }
         .navigationTitle("Key Documents")

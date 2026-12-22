@@ -54,11 +54,13 @@ struct VaultLibraryTests {
         #expect(library.current.map(\.hash) == ["new"] && library.ended.map(\.hash) == ["old"])
         #expect(library.ended[0].subtitle == "Renewed · ended \(day(-30).display)" && library.ended[0].tone == .renewed)
 
-        let folder = try #require(library.folder(LibraryFolderRoute(category: "Identity", folder: "Passports")))
-        #expect(folder.rows.map(\.hash) == ["new", "old"], "The one in use comes first")
-        #expect(folder.onlyDocument == nil && folder.tile.count == 2)
-        #expect(folder.tile.badge == .verified, "An ended document doesn't set the folder's badge")
-        #expect(VaultTile.hashes(inPayload: [folder.tile.dragPayload]) == ["new", "old"])
+        let folder = try #require(library.folders.first)
+        #expect(folder.category == "Identity" && folder.count == 2)
+        #expect(folder.papers.map(\.hash) == ["new", "old"], "The one in use comes first")
+        #expect(folder.papers.map(\.subtitle) == ["Li · Until \(day(3600).display)", "Li · Renewed"])
+        #expect(folder.papers.map(\.badge) == [.verified, .renewed])
+        #expect(folder.ends == nil, "The new one has years to go")
+        #expect(VaultPaper.hashes(inPayload: ["new\nold", "new"]) == ["new", "old", "new"])
     }
 
     @Test func factsThatWereReadBeforeGiveTheSameLibrary() async throws {
@@ -73,19 +75,38 @@ struct VaultLibraryTests {
             _ = await VaultFacts.read(documents)
             #expect(library(documents) == alone)
         }
-        #expect(alone.toCheck == 1 && alone.cards.map(\.holder) == ["LI"])
+        #expect(alone.cards.map(\.holder) == ["LI"])
+        #expect(alone.folders.map(\.category) == ["Identity", "Home"] && alone.folders[1].papers[0].badge == .review)
     }
 
-    @Test func aFolderWithOneDocumentShowsThatDocument() throws {
+    @Test func aFolderSaysWhenTheNextOfItsDocumentsEnds() throws {
         let lease = try add("lease", .lease, person: LibraryPlacement.household, in: ("Home", "Leases"), dates: [.leaseStartDate: day(-800), .leaseEndDate: day(-430)])
         let visa = try add("visa", .visa, in: ("Immigration", "Visas"), dates: [.expiryDate: day(60)])
-        let library = library([lease, visa])
-        #expect(library.shelves.map(\.category) == ["Immigration", "Home"], "Shelves go in the order of your categories")
-        let tile = library.shelves[0].folders[0]
-        #expect(tile.onlyDocument?.hash == "visa")
-        #expect(tile.tile.badge == .expiring && tile.tile.subtitle == "Until \(day(60).display)")
-        #expect(library.shelves[1].folders[0].tile.subtitle == "Expired")
-        #expect(library.suggestions == ["Visas", "Leases"])
+        let card = try add("card", .employmentAuthorization, in: ("Immigration", "EAD cards"), dates: [.expiryDate: day(20)])
+        let library = library([lease, visa, card])
+        #expect(library.folders.map(\.category) == ["Immigration", "Home"], "Folders go in the order of your categories")
+        #expect(library.folders.map(\.ends) == [day(20).dayAndMonth, nil], "The first one that ends. One that ended doesn't count")
+        let papers = library.folders[0].papers
+        let paper = try #require(papers.first { $0.hash == "visa" })
+        #expect(paper.badge == .expiring && paper.tone == .warning && paper.subtitle == "Li · Until \(day(60).display)")
+        #expect(library.folders[1].papers[0].subtitle == "Expired", "The household's documents don't say whose they are")
+        #expect(library.folder(with: visa.persistentModelID)?.category == "Immigration")
+    }
+
+    @Test func aFullFolderHasHeadings() throws {
+        let cards = try (0..<4).map { try add("card\($0)", .employmentAuthorization, in: ("Immigration", "EAD cards"), dates: [.expiryDate: day(400 * $0 - 500)]) }
+        let visas = try (0..<2).map { try add("visa\($0)", .visa, in: ("Immigration", "Visas"), dates: [.expiryDate: day(900 + $0)]) }
+        let few = try #require(library(cards + visas).folders.first)
+        #expect(few.parts.map(\.name) == [""], "Headings only take room when you see all papers at once")
+        let ended = few.papers.map(\.badge.isEnded)
+        #expect(ended == [false, false, false, false, true, true], "The ended ones go last, whatever kind they are")
+
+        let last = try add("visa2", .visa, in: ("Immigration", "Visas"))
+        let more = try #require(library(cards + visas + [last]).folders.first)
+        #expect(Set(more.parts.map(\.name)) == ["EAD cards", "Visas"] && more.parts.map(\.papers.count).sorted() == [3, 4])
+        #expect(more.papers == more.parts.flatMap(\.papers), "The papers go in the order of the headings")
+        let found = more.showing(Set(visas.map(\.persistentModelID)))
+        #expect(Set(found.papers.map(\.hash)) == ["visa0", "visa1"] && found.count == 2)
     }
 
     @Test func documentsThatNeedYouAreListed() throws {
@@ -101,7 +122,8 @@ struct VaultLibraryTests {
         let library = library([gone, copy, kept, unsure])
         #expect(library.notices.map(\.title) == ["Two files for the same passport", "File removed: Visa"])
         #expect(library.unplaced.map(\.hash) == ["copy"])
-        #expect(library.toCheck == 1)
+        let withoutFile = try #require(library.folder(with: gone.persistentModelID)?.papers.first { $0.hash == "gone" })
+        #expect(withoutFile.bookmark == nil && withoutFile.subtitle == "Li · File removed")
         #expect(library.current.last?.subtitle == "1 field needs a look")
     }
 

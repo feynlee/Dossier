@@ -1,0 +1,523 @@
+import SwiftData
+import SwiftUI
+
+/// A category's folder in the stack. A tap opens it right where it lies: it goes to the top of the screen, its front
+/// drops away, and its papers rise out of it.
+struct FolderInStack: View {
+    let folder: VaultFolder
+    /// The documents that a search found, listed on the folder.
+    let lines: [VaultPaper]
+    let place: Place
+    let role: Placed.Role
+    let isOpen: Bool
+    /// Another folder or a card is open.
+    let isAside: Bool
+    /// It leaves this much later than the one you tapped.
+    let delay: Double
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+
+    /// A dragged paper is over it.
+    @State private var isTargeted = false
+
+    private var front: VaultStage.Front { .folder(folder.category) }
+
+    var body: some View {
+        let style = CategoryStyle.of(folder.category)
+        let isMade = stage.fronts.contains(front)
+        let closed = max(metrics.flapHeight, metrics.pitch + FolderStack.height(ofLines: lines.count, metrics) + 40)
+        let height = isOpen ? metrics.openFolderHeight(withPage: stage.page != nil) : closed
+        ZStack(alignment: .topLeading) {
+            FolderShape(height: height)
+                .fill(style.soft)
+                .opacity(isOpen ? 1 : 0)
+                .moves(with: isOpen) { _ in isOpen ? .easeOut(duration: 0.1) : .easeIn(duration: 0.3).delay(0.14) }
+            if isMade {
+                FolderInside(folder: folder, isOpen: isOpen, style: style, metrics: metrics, stage: stage, actions: actions)
+                    .clipShape(FolderOpening(height: height, lift: isOpen ? 0 : FolderOpening.closedLift))
+            } else {
+                PaperEdges(count: folder.count, metrics: metrics)
+            }
+            FolderFront(folder: folder, lines: lines, height: closed, isOpen: isOpen, isTargeted: isTargeted, style: style, metrics: metrics, stage: stage, actions: actions)
+            if isMade { FolderBar(category: folder.category, isOpen: isOpen, metrics: metrics, stage: stage, actions: actions) }
+        }
+        .frame(width: metrics.folderWidth, height: height, alignment: .topLeading)
+        .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
+        .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
+        .dropDestination(for: String.self) { items, _ in
+            guard !isOpen, !isAside else { return false }
+            let hashes = VaultPaper.hashes(inPayload: items)
+            guard !hashes.isEmpty else { return false }
+            actions.drop(hashes, on: folder.category)
+            return true
+        } isTargeted: { isTargeted = $0 && !isOpen && !isAside }
+        .accessibilityElement(children: .contain)
+        .accessibilityHidden(isAside)
+        .accessibilityAction(.escape) { stage.back() }
+    }
+}
+
+// MARK: The closed folder
+
+/// The front of a folder: its name, how many papers are in it and when the next one ends. While you search, also the
+/// documents that were found in it.
+private struct FolderFront: View {
+    let folder: VaultFolder
+    let lines: [VaultPaper]
+    let height: CGFloat
+    let isOpen: Bool
+    let isTargeted: Bool
+    let style: CategoryStyle
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Button { stage.open(.folder(folder.category)) } label: {
+                ZStack(alignment: .topLeading) {
+                    flap
+                        .opacity(isOpen ? 0 : 1)
+                        .offset(y: isOpen ? 42 : 0)
+                        .moves(with: isOpen) { _ in isOpen ? .easeOut(duration: 0.24) : .easeOut(duration: 0.3) }
+                    label
+                }
+            }
+            .buttonStyle(PressedFolder())
+            .allowsHitTesting(!isOpen)
+            .accessibilityLabel(spoken)
+            .accessibilityAddTraits(isOpen ? .isHeader : [])
+            .accessibilityRemoveTraits(isOpen ? .isButton : [])
+            .accessibilityIdentifier("category \(folder.category)")
+            if !lines.isEmpty {
+                FoundLines(papers: lines, metrics: metrics) { paper in
+                    actions.open(paper, in: folder.category, stage: stage)
+                }
+                .padding(.top, metrics.pitch)
+                .opacity(isOpen ? 0 : 1)
+                .allowsHitTesting(!isOpen)
+            }
+        }
+    }
+
+    private var flap: some View {
+        ZStack(alignment: .topLeading) {
+            FolderShape(height: height).fill(style.flap.shadow(.drop(color: .black.opacity(0.22), radius: 2.5, y: -1)))
+            FolderEdge().stroke(.white.opacity(0.34), lineWidth: 1)
+            if isTargeted {
+                FolderShape(height: height).fill(.white.opacity(0.18))
+            }
+        }
+        .frame(width: metrics.folderWidth, height: height)
+        .animation(.easeOut(duration: 0.15), value: isTargeted)
+    }
+
+    private var label: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Image(systemName: style.symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 22)
+                Text(folder.category).font(.headline).lineLimit(1)
+            }
+            // Next to the Back button of the open folder.
+            .offset(x: isOpen ? 46 : 0)
+            Spacer(minLength: 8)
+            if isTargeted {
+                Pill("Move here", symbol: "arrow.down", color: style.flap)
+            } else if let ends = folder.ends {
+                Pill("Ends \(ends)", symbol: "clock", color: Pill.warning)
+                    .opacity(isOpen ? 0 : 1)
+            }
+            Text("\(folder.count)")
+                .font(.callout.weight(.semibold).monospacedDigit())
+                .contentTransition(.numericText(value: Double(folder.count)))
+                .padding(.leading, 10)
+                // Left of the More button.
+                .offset(x: isOpen ? -46 : 0)
+        }
+        .foregroundStyle(isOpen ? style.tint : .white)
+        .padding(.horizontal, 16)
+        .padding(.top, 23)
+        .frame(width: metrics.folderWidth, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var spoken: String {
+        [folder.category, folder.count == 1 ? "1 document" : "\(folder.count) documents", folder.ends.map { "the next one ends \($0)" }]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// A small white label on the colored front of a folder.
+private struct Pill: View {
+    static let warning = Color(light: 0xA84B00, dark: 0xA84B00)
+
+    let text: String
+    let symbol: String
+    let color: Color
+
+    init(_ text: String, symbol: String, color: Color) {
+        self.text = text
+        self.symbol = symbol
+        self.color = color
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).imageScale(.small)
+            Text(text).lineLimit(1)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(color)
+        .padding(.leading, 7)
+        .padding(.trailing, 9)
+        .frame(minHeight: 24)
+        .background(.white, in: Capsule())
+        .fixedSize()
+        .transition(.opacity)
+    }
+}
+
+/// A folder gets a little darker under your finger.
+private struct PressedFolder: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? -0.05 : 0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// The documents that a search found in a folder. A tap goes straight to the document.
+private struct FoundLines: View {
+    let papers: [VaultPaper]
+    let metrics: VaultMetrics
+    let onOpen: (VaultPaper) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(papers) { paper in
+                Button { onOpen(paper) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: paper.kind.symbol).font(.footnote.weight(.semibold)).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(paper.title).font(.subheadline.weight(.semibold))
+                            Text(paper.subtitle).font(.footnote).opacity(0.85)
+                        }
+                        .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).opacity(0.7)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: FolderStack.lineHeight(metrics))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.22)).frame(height: 0.5).padding(.leading, 47) }
+                .accessibilityIdentifier("document \(paper.name)")
+            }
+        }
+        .frame(width: metrics.folderWidth)
+    }
+}
+
+// MARK: The open folder
+
+/// The buttons in the top corners of an open folder: back, and what you can do with the folder. On the page of one of
+/// its papers, that page's own menu takes the place of the second one.
+private struct FolderBar: View {
+    let category: String
+    let isOpen: Bool
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+
+    var body: some View {
+        let hasMenu = isOpen && stage.page == nil
+        HStack {
+            BackButton { stage.back() }
+            Spacer()
+            Menu {
+                Button("Edit Category", systemImage: "slider.horizontal.3") { actions.editCategory(category) }
+                Button("Select Documents", systemImage: "checkmark.circle") { stage.close { actions.select(in: category) } }
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .glassCircle()
+            .opacity(hasMenu ? 1 : 0)
+            .allowsHitTesting(hasMenu)
+            .moves(with: hasMenu) { _ in .easeOut(duration: hasMenu ? 0.25 : 0.12) }
+            .accessibilityIdentifier("folder menu")
+            .accessibilityHidden(!hasMenu)
+        }
+        .padding(.horizontal, VaultMetrics.folderButtonX)
+        .padding(.top, VaultMetrics.folderButtonY)
+        .frame(width: metrics.folderWidth)
+        .modifier(BarFade(isOpen: isOpen, stage: stage))
+    }
+
+    /// The buttons come once the folder is nearly there, and go first when it closes.
+    private struct BarFade: ViewModifier {
+        let isOpen: Bool
+        let stage: VaultStage
+
+        func body(content: Content) -> some View {
+            // A pull on a page goes back to the folder, which has the same buttons.
+            let pull = isOpen && stage.closesAll ? stage.pull?.amount(.facts) ?? 0 : 0
+            content
+                .scaleEffect(isOpen ? 1 : 0.7)
+                .opacity(isOpen ? 1 - pull : 0)
+                .moves(with: isOpen) { _ in isOpen ? .spring(duration: 0.4, bounce: 0.2).delay(0.1) : .easeOut(duration: 0.14) }
+        }
+    }
+}
+
+/// The papers of an open folder, and the page of the one you opened. The first frame draws the papers as they stick
+/// out of the closed folder.
+private struct FolderInside: View {
+    let folder: VaultFolder
+    let isOpen: Bool
+    let style: CategoryStyle
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+
+    @State private var scroll = ScrollSpot()
+    /// The shapes of the pages that weren't known when the folder opened.
+    @State private var aspects: [String: CGFloat] = [:]
+    /// Which part of a long folder is on screen, in steps of `step` points.
+    @State private var part = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    nonisolated private static let step: CGFloat = 300
+    /// A folder with more papers than this only makes the ones near the screen.
+    private static let mostAtOnce = 24
+
+    var body: some View {
+        let grid = PaperGrid(
+            folder.parts.map { PaperGrid.Group(title: $0.name.isEmpty ? nil : $0.name, aspects: $0.papers.map(aspect)) },
+            metrics: metrics, columns: typeSize.isAccessibilitySize ? 1 : 2
+        )
+        let height = metrics.openFolderHeight(withPage: false)
+        // The start of a pull works out the places again: the papers can be scrolled by now.
+        let _ = stage.isPulling
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    ForEach(grid.headings, id: \.y) { heading in
+                        Text(heading.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.leading, PaperGrid.margin + 4)
+                            .padding(.top, 6)
+                            .modifier(CaptionFade(isShown: isOpen && stage.page == nil, stage: stage))
+                            .offset(y: heading.y)
+                    }
+                    ForEach(papers(in: grid), id: \.paper.id) { item in
+                        PaperInFolder(
+                            paper: item.paper, index: item.index, frame: grid.frames[item.index], category: folder.category, aspect: aspect(item.paper),
+                            isFolderOpen: isOpen, scrolled: scroll.y, metrics: metrics, stage: stage, actions: actions
+                        )
+                        .zIndex(Double(folder.count - item.index))
+                    }
+                }
+                .frame(width: metrics.folderWidth, height: max(grid.height, height), alignment: .topLeading)
+            }
+            .environment(\.isScrollEnabled, isOpen && stage.page == nil)
+            .scrollIndicators(.hidden)
+            .tracksScroll(scroll)
+            .onScrollGeometryChange(for: Int.self) { Int(($0.contentOffset.y / Self.step).rounded()) } action: { _, new in
+                if folder.count > Self.mostAtOnce { part = new }
+            }
+            TopShade(color: style.soft, height: metrics.folderBar)
+                .opacity(isOpen ? 1 : 0)
+                // The papers come out from under it.
+                .moves(with: isOpen) { _ in isOpen ? .easeIn(duration: 0.15).delay(0.3) : .easeOut(duration: 0.08) }
+            ForEach(pages(in: grid), id: \.paper.id) { item in
+                DocumentDetailView(document: item.document, focus: stage.focus(of: item.paper.id), flight: .paper(PaperFlight(
+                    paper: item.paper, category: folder.category, index: item.index, frame: grid.frames[item.index], aspect: aspect(item.paper),
+                    folderScroll: scroll, metrics: metrics, stage: stage
+                )))
+                .modifier(PageLife(page: item.paper.id, stage: stage))
+                .frame(width: metrics.folderWidth, height: metrics.openFolderHeight(withPage: true))
+            }
+        }
+        .frame(width: metrics.folderWidth, height: height, alignment: .topLeading)
+        .onAppear { stage.arrive() }
+        .onChange(of: isOpen, initial: true) { if isOpen { stage.folderScroll = scroll } }
+        .task(id: folder.papers.map(\.hash)) { await learnShapes() }
+    }
+
+    private struct Item {
+        let index: Int
+        let paper: VaultPaper
+    }
+
+    private struct PageItem {
+        let index: Int
+        let paper: VaultPaper
+        let document: SourceDocument
+    }
+
+    /// The papers to draw: all of them, or in a long folder the ones near the screen and the ones that stick out.
+    private func papers(in grid: PaperGrid) -> [Item] {
+        let items = folder.papers.enumerated().map { Item(index: $0.offset, paper: $0.element) }
+        guard folder.count > Self.mostAtOnce else { return items }
+        let top = CGFloat(part - 2) * Self.step, bottom = CGFloat(part + 2) * Self.step + metrics.screen.height
+        return items.filter { $0.index < 3 || (grid.frames[$0.index].maxY > top && grid.frames[$0.index].minY < bottom) }
+    }
+
+    /// The pages that are open, or on their way there or back.
+    private func pages(in grid: PaperGrid) -> [PageItem] {
+        stage.pages.compactMap { id in
+            guard let index = folder.papers.firstIndex(where: { $0.id == id }), let document = actions.document(id) else { return nil }
+            return PageItem(index: index, paper: folder.papers[index], document: document)
+        }
+    }
+
+    private func aspect(_ paper: VaultPaper) -> CGFloat {
+        aspects[paper.hash] ?? PagePictures.shared.aspect(of: paper.hash) ?? paper.kind.likelyAspect
+    }
+
+    /// The shape of a page is known once a picture of it was made. The papers then close up around it.
+    private func learnShapes() async {
+        let unknown = folder.papers.filter { PagePictures.shared.aspect(of: $0.hash) == nil && $0.bookmark != nil }
+        guard !unknown.isEmpty else { return }
+        for paper in unknown { aspects[paper.hash] = aspect(paper) }
+        await PagePictures.shared.prepare(unknown.map(\.picture), .paper)
+        withAnimation(.snappy) { aspects = [:] }
+    }
+}
+
+/// Tells the stage when a page has its first frame. Only the open page can be used.
+private struct PageLife: ViewModifier {
+    let page: PersistentIdentifier
+    let stage: VaultStage
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { stage.arrive() }
+            .allowsHitTesting(stage.page == page)
+            .accessibilityHidden(stage.page != page)
+    }
+}
+
+/// A paper in a folder: its first page, and its name below.
+private struct PaperInFolder: View {
+    let paper: VaultPaper
+    let index: Int
+    /// Its page in the open folder.
+    let frame: CGRect
+    let category: String
+    let aspect: CGFloat
+    let isFolderOpen: Bool
+    /// How far the papers are scrolled.
+    let scrolled: CGFloat
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+
+    var body: some View {
+        // The page of a paper has its own copy of it, which flies. Its place here stays empty meanwhile.
+        let isAway = stage.pages.contains(paper.id), isBehind = stage.page != nil
+        let open = Place(x: frame.minX, y: frame.minY), closed = PaperGrid.closed(index, width: frame.width, metrics: metrics).moved(y: scrolled)
+        let place = (isFolderOpen ? open : closed).showing(!isBehind)
+        Button { actions.open(paper, in: category, stage: stage) } label: {
+            PaperPicture(
+                source: paper.picture, size: .paper, symbol: paper.kind.symbol, showsNumber: paper.showsNumber,
+                cornerRadius: PaperGrid.cornerRadius(aspect: aspect, width: frame.width)
+            )
+        }
+        .buttonStyle(PressedPaper())
+        .overlay(alignment: .topTrailing) {
+            if let badge = paper.badge.onPaper {
+                BadgeDisc(badge: badge, size: 20)
+                    .offset(x: 6, y: -6)
+                    .opacity(isFolderOpen ? 1 : 0)
+            }
+        }
+        .frame(width: frame.width, height: frame.height)
+        .accessibilityLabel([paper.title, paper.subtitle, paper.badge == .review ? "needs a look" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("document \(paper.name)")
+        .draggable(paper.hash) { dragged }
+        .contextMenu { menu }
+        .opacity(isAway ? 0 : 1)
+        .animation(nil, value: isAway)
+        .modifier(Placed(place: place, role: role(open: open, closed: closed), stage: stage, isMoved: isFolderOpen))
+        .moves(with: isFolderOpen) { _ in .spring(duration: 0.46, bounce: 0.14).delay(isFolderOpen ? 0.03 + 0.022 * Double(min(index, 12)) : 0) }
+        .allowsHitTesting(isFolderOpen && !isBehind)
+
+        Caption(paper: paper)
+            .frame(width: frame.width, alignment: .topLeading)
+            .modifier(CaptionFade(isShown: isFolderOpen && !isBehind, stage: stage))
+            .offset(x: frame.minX, y: frame.maxY + PaperGrid.captionGap)
+            .accessibilityHidden(true)
+    }
+
+    private func role(open: Place, closed: Place) -> Placed.Role {
+        guard isFolderOpen else { return .still }
+        // A pull on a page brings the papers back, and one on the folder puts them in.
+        return .around(next: stage.closesAll ? closed : open)
+    }
+
+    private var dragged: some View {
+        PaperPicture(source: paper.picture, size: .paper, symbol: paper.kind.symbol, showsNumber: paper.showsNumber)
+            .frame(width: frame.width * 0.7, height: frame.height * 0.7)
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button("Move to…", systemImage: "folder") { actions.move([paper.hash]) }
+        Button("Add to Key Documents", systemImage: "rectangle.stack.badge.plus") { KeyDocuments.update { $0.add(paper.hash) } }
+        Button("Read again", systemImage: "arrow.clockwise") { actions.reread(paper.id) }
+        Divider()
+        Button("Remove from Vault", systemImage: "trash", role: .destructive) { actions.remove(paper.id) }
+    }
+}
+
+private struct Caption: View {
+    let paper: VaultPaper
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(paper.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text(paper.subtitle)
+                .font(paper.tone == .plain ? .footnote : .footnote.weight(.semibold))
+                .foregroundStyle(paper.tone.color)
+                // "Mei · Until 30 Sep 2026" is a little too wide for some papers.
+                .minimumScaleFactor(0.85)
+        }
+        .lineLimit(1)
+    }
+}
+
+/// The names come once the papers are nearly in their places, and go first.
+private struct CaptionFade: ViewModifier {
+    let isShown: Bool
+    let stage: VaultStage
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isShown ? 1 - (stage.pull?.amount(.caption) ?? 0) : back)
+            .offset(y: isShown ? 0 : -8)
+            .moves(with: isShown) { _ in isShown ? .easeOut(duration: 0.3).delay(0.16) : .easeOut(duration: 0.14) }
+    }
+
+    /// While you pull a page, the names around it come back.
+    private var back: CGFloat {
+        guard !stage.closesAll, let pull = stage.pull else { return 0 }
+        return pull.amount(.caption)
+    }
+}
+
+private extension TileBadge {
+    /// What a paper says on its corner: only what needs you, or what is going on.
+    var onPaper: TileBadge? {
+        switch self {
+        case .review, .expiring, .reading: self
+        case .verified, .expired, .renewed: nil
+        }
+    }
+}

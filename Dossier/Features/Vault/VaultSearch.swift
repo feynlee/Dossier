@@ -5,6 +5,10 @@ import SwiftUI
 /// main actor, so typing never waits for it.
 @Observable
 final class VaultSearch {
+    private(set) var isOpen = false
+    /// What you type. Only the search field reads it, so a letter draws the field and nothing else. The Vault draws
+    /// again when there are results.
+    var text = ""
     /// The documents found for what's typed. Nil when nothing is typed, and until the first results are there:
     /// what was on screen stays for that moment.
     private(set) var found: Set<PersistentIdentifier>?
@@ -14,7 +18,6 @@ final class VaultSearch {
     let answers = VaultAnswers()
 
     @ObservationIgnored private var documents: [SourceDocument] = []
-    @ObservationIgnored private var isOn = false
     @ObservationIgnored private var making: Task<SearchText, Never>?
 
     /// The documents to search.
@@ -25,7 +28,7 @@ final class VaultSearch {
 
     /// Something was saved: what the search read may be old.
     func documentsChanged() {
-        guard isOn else { return }
+        guard isOpen else { return }
         dropText()
         readAnswers()
         changes += 1
@@ -33,7 +36,7 @@ final class VaultSearch {
 
     /// The search field opened. The text gets ready now, so that the first letter already finds something.
     func begin() {
-        isOn = true
+        isOpen = true
         readAnswers()
         Task { _ = await text() }
     }
@@ -45,7 +48,8 @@ final class VaultSearch {
 
     /// The field closed: the text of your documents goes, and the Vault shows everything again.
     func end() {
-        isOn = false
+        isOpen = false
+        text = ""
         dropText()
         answers.end()
         found = nil
@@ -107,24 +111,35 @@ final class VaultSearch {
     }
 }
 
-/// The Vault's search field. It's hidden above the wallet until you tap Search or pull the Vault down.
-///
-/// What you type is state of this modifier, so a letter draws the field and nothing else. The Vault draws again
-/// when `search` has results.
-struct VaultSearchField: ViewModifier {
-    let search: VaultSearch
-    /// Folder names to jump to from an empty search.
-    let suggestions: [String]
-    /// Whether pulling the Vault down well past its top opens the field.
-    let opensWhenPulled: Bool
+// MARK: The field
 
-    @State private var text = ""
-    /// Set by the search button, or by pulling the Vault down.
-    @State private var isPresented = false
-    /// The field has the keyboard: set with `isPresented` when you pull down.
+/// How far you pulled the Vault down past its top. Only the search field follows it.
+@Observable
+final class SearchPull {
+    fileprivate(set) var distance: CGFloat = 0
+
+    /// Past this, the search opens.
+    static let toOpen: CGFloat = 70
+
+    /// Keeps the distance up to date. True when you pulled far enough.
+    func update(_ distance: CGFloat) -> Bool {
+        let distance = max(distance, 0)
+        if self.distance != distance { self.distance = distance }
+        return distance > Self.toOpen
+    }
+}
+
+/// The Vault's search field. It comes out from under the title when you pull the Vault down, and then takes the
+/// title's place, with the keyboard up.
+struct VaultSearchBar: View {
+    @Bindable var search: VaultSearch
+    let pull: SearchPull
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    /// The return key.
+    let onSubmit: () -> Void
+
     @FocusState private var isFocused: Bool
-
-    private var isSearching: Bool { isPresented || !text.isEmpty }
 
     /// Another letter, or a change to the documents, searches again.
     private struct Request: Equatable {
@@ -132,33 +147,59 @@ struct VaultSearchField: ViewModifier {
         var changes: Int
     }
 
-    func body(content: Content) -> some View {
-        let query = text.trimmingCharacters(in: .whitespaces)
-        content
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top < -70
-            } action: { _, isPulled in
-                if isPulled, opensWhenPulled, !isPresented {
-                    isPresented = true
+    var body: some View {
+        // A document that opened from the search covers it. The search is still there when you come back.
+        let isOn = search.isOpen && !stage.isOpen
+        let query = search.text.trimmingCharacters(in: .whitespaces)
+        HStack(spacing: 10) {
+            field
+            if search.isOpen {
+                Button { withAnimation(.snappy) { search.end() } } label: { Label("Cancel", systemImage: "xmark") }
+                    .glassCircle()
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(width: metrics.width, height: VaultMetrics.barHeight)
+        .frame(width: metrics.screen.width)
+        .opacity(isOn ? 1 : search.isOpen ? 0 : min(max((pull.distance - 14) / 40, 0), 1))
+        .offset(y: metrics.top + (search.isOpen ? 0 : pull.distance))
+        .allowsHitTesting(isOn)
+        .accessibilityHidden(!isOn)
+        .onChange(of: isOn) { _, isOn in
+            // Coming back from a document, you look at what was found. The keyboard would cover it.
+            isFocused = isOn && query.isEmpty
+        }
+        .task(id: Request(query: query, changes: search.changes)) { if search.isOpen { await search.find(query) } }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in search.documentsChanged() }
+    }
+
+    private var field: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Search documents and facts", text: $search.text)
+                .focused($isFocused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(onSubmit)
+                .accessibilityAddTraits(.isSearchField)
+            if !search.text.isEmpty {
+                Button {
+                    search.text = ""
                     isFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .padding(.trailing, -14)
+                .accessibilityLabel("Clear text")
             }
-            .searchable(text: $text, isPresented: $isPresented, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search documents and facts")
-            .searchFocused($isFocused)
-            .searchSuggestions {
-                if text.isEmpty {
-                    ForEach(search.answers.examples, id: \.self) { question in
-                        Label(question, systemImage: "text.magnifyingglass").searchCompletion(question)
-                    }
-                    ForEach(suggestions, id: \.self) { name in
-                        Label(name, systemImage: "folder").searchCompletion(name)
-                    }
-                }
-            }
-            .onChange(of: isSearching) { _, isSearching in
-                if isSearching { search.begin() } else { search.end() }
-            }
-            .task(id: Request(query: query, changes: search.changes)) { await search.find(query) }
-            .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in search.documentsChanged() }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .glassEffect(.regular.interactive(), in: Capsule())
     }
 }

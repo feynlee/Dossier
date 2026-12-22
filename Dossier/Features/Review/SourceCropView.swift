@@ -38,15 +38,23 @@ struct SourceCropView: View {
         guard let bookmark, let url = FileAccess.resolve(bookmark)?.url,
               let data = try? FileAccess.read(url),
               let image = try? PageReader.renderPage(page - 1, of: data, fileName: fileName) else { return nil }
-        let width = CGFloat(image.width), height = CGFloat(image.height)
-        // Pad around the line so the value is shown with a little of its surroundings.
+        return UIImage(cgImage: image).strip(rect)
+    }
+}
+
+nonisolated extension UIImage {
+    /// The part of a page around one line, which is given as a part of the page. It has a little of the line's
+    /// surroundings, so you can see where on the page it is.
+    func strip(_ rect: CGRect) -> UIImage? {
+        guard let cgImage else { return nil }
+        let width = CGFloat(cgImage.width), height = CGFloat(cgImage.height)
         let padded = CGRect(
             x: (rect.minX - 0.04) * width,
             y: (rect.minY - rect.height * 0.8) * height,
             width: (rect.width + 0.08) * width,
             height: rect.height * 2.6 * height
         ).intersection(CGRect(x: 0, y: 0, width: width, height: height))
-        guard let cropped = image.cropping(to: padded.integral) else { return nil }
-        return UIImage(cgImage: cropped)
+        guard !padded.isEmpty else { return nil }
+        return cgImage.cropping(to: padded.integral).map { UIImage(cgImage: $0) }
     }
 }

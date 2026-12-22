@@ -106,9 +106,9 @@ struct DocumentPreview: UIViewRepresentable {
     }
 }
 
-/// The file of the document on screen, opened once for the page. It stays open while the preview is folded into one
-/// line, so dragging it back out doesn't read the file again. It goes with the page, and one that shows a number also
-/// goes when Dossier locks.
+/// The file of the document on screen, opened once for its page. It stays open while the viewer is closed, so opening
+/// that again doesn't read the file again. It goes with the page, and one that shows a number also goes when Dossier
+/// locks.
 @Observable
 final class PreviewFile {
     private(set) var pdf: PDFDocument?
@@ -160,74 +160,5 @@ final class PreviewFile {
         version = nil
         pdf = nil
         errorMessage = nil
-    }
-}
-
-/// The preview pane on a document's screen. A document with a document number shows its file only after
-/// Face ID, because the file shows the number in full. The screen's Face ID unlock covers the file and the
-/// numbers together.
-struct PreviewPane: View {
-    let document: SourceDocument
-    let file: PreviewFile
-    let highlight: PageSpot?
-    let needsFaceID: Bool
-    let reveal: RevealState
-    let onUnlock: () -> Void
-
-    @Environment(AppLock.self) private var appLock
-
-    private var isUnlocked: Bool { reveal.isUnlocked }
-    /// The file to have open. Nil while Dossier is locked, if it shows a number.
-    private var version: PreviewFile.Version? {
-        needsFaceID && appLock.isLocked ? nil : PreviewFile.Version(bookmark: document.bookmark, hash: document.contentHash)
-    }
-
-    var body: some View {
-        ZStack {
-            Color(uiColor: .secondarySystemGroupedBackground)
-            if needsFaceID, !isUnlocked {
-                // The document page asks for Face ID once when it opens; the file appears when that passes.
-                // There's no separate lock here: if you cancelled, tapping runs the page's check again.
-                VStack(spacing: 6) {
-                    Image(systemName: "doc.text").font(.title2).foregroundStyle(.tertiary)
-                    if !reveal.isAuthenticating {
-                        Text("Locked · tap to unlock").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onUnlock)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Locked")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Unlocks this document with Face ID.")
-            } else if let pdf = file.pdf {
-                DocumentPreview(pdf: pdf, highlight: highlight)
-            } else if let errorMessage = file.errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.secondary).padding()
-            } else {
-                OpeningNote()
-            }
-        }
-        .task(id: version) {
-            if let version { await file.open(version, fileName: document.fileName) }
-        }
-        .animation(.easeOut(duration: 0.2), value: isUnlocked)
-    }
-}
-
-/// "Opening the file…". Most files open at once, so it comes only after a moment, and nothing flickers.
-private struct OpeningNote: View {
-    @State private var isShown = false
-
-    var body: some View {
-        ProgressView("Opening the file…")
-            .font(.footnote)
-            .opacity(isShown ? 1 : 0)
-            .task {
-                try? await Task.sleep(for: .milliseconds(300))
-                isShown = true
-            }
     }
 }

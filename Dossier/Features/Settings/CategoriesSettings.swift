@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: Categories
 
-/// Settings › Library › Categories: your categories in shelf order. Each one is a shelf in the Vault and a
+/// Settings › Library › Categories: your categories in the order of the Vault. Each one is a folder in the Vault and a
 /// top-level folder in the library. The on-device model files documents into these only.
 struct CategoriesSettingsView: View {
     @AppStorage(CategoryList.storageKey) private var json = ""
@@ -33,7 +33,7 @@ struct CategoriesSettingsView: View {
                     CategoryList.update { list in names.forEach { list.delete($0) } }
                 }
             } footer: {
-                Text("Each category is a shelf in the Vault, in this order. Tap Edit to reorder or delete. Other is always last.")
+                Text("Each category is a folder in the Vault, in this order. Tap Edit to reorder or delete. Other is always last.")
             }
 
             Section {
@@ -52,7 +52,7 @@ struct CategoriesSettingsView: View {
     }
 }
 
-/// One category in a list: its shelf color, its name and its first lines.
+/// One category in a list: its color, its name and its first lines.
 struct CategoryRow: View {
     let category: CategoryDefinition
     var count: Int?

@@ -1,5 +1,6 @@
 #if DEBUG
 import SwiftData
+import SwiftUI
 import UIKit
 
 /// A vault of made-up documents for UI tests: launched with `-SampleVault`, Dossier starts with these and
@@ -107,7 +108,7 @@ enum SampleVault {
 
         for (index, sample) in samples.enumerated() {
             let url = folder.appending(path: sample.file)
-            let pdf = page(sample.title, sample.placement.name)
+            let pdf = page(for: sample)
             try? pdf.write(to: url)
             let document = SourceDocument(
                 contentHash: FileAccess.contentHash(pdf), fileName: sample.file, kind: sample.kind, title: sample.title,
@@ -150,15 +151,35 @@ enum SampleVault {
         try? context.save()
     }
 
-    /// A one-page PDF that says what it is.
-    private static func page(_ title: String, _ subtitle: String) -> Data {
-        let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
-        return UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+    /// A one-page PDF that says what it is, in the shape of such a document: a card, or a letter.
+    private static func page(for sample: Sample) -> Data {
+        let isCard = sample.kind.likelyAspect > 1, margin: CGFloat = isCard ? 24 : 64
+        let size = isCard ? CGSize(width: 486, height: (486 / sample.kind.likelyAspect).rounded()) : CGSize(width: 612, height: 792)
+        let color = UIColor(CategoryStyle.of(sample.placement.category).flap)
+        return UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in
             context.beginPage()
-            (title as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 28)])
-            (subtitle as NSString).draw(at: CGPoint(x: 72, y: 120), withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
-            ("Sample document for testing. Not a real record." as NSString)
-                .draw(at: CGPoint(x: 72, y: 150), withAttributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: UIColor.gray])
+            func write(_ text: String, at y: CGFloat, _ font: UIFont, _ color: UIColor = .black) {
+                (text as NSString).draw(
+                    in: CGRect(x: margin, y: y, width: size.width - 2 * margin, height: 200), withAttributes: [.font: font, .foregroundColor: color]
+                )
+            }
+            func fill(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: UIColor) {
+                color.setFill()
+                UIBezierPath(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: 3).fill()
+            }
+            let lines = UIColor(white: 0.86, alpha: 1)
+            if isCard {
+                fill(0, 0, size.width, 62, color)
+                write(sample.title, at: 18, .boldSystemFont(ofSize: 22), .white)
+                fill(margin, 84, 110, 138, UIColor(white: 0.8, alpha: 1))
+                for (row, width) in [190, 260, 220, 280, 150].enumerated() { fill(margin + 130, 92 + CGFloat(row) * 27, CGFloat(width), 11, lines) }
+            } else {
+                fill(margin, 60, 44, 44, color)
+                write(sample.title, at: 124, .boldSystemFont(ofSize: 28))
+                write(sample.placement.name, at: 170, .systemFont(ofSize: 14), UIColor(white: 0.35, alpha: 1))
+                for row in 0..<16 { fill(margin, 230 + CGFloat(row) * 26, CGFloat(row % 5 == 4 ? 250 : 484 - row % 3 * 30), 9, lines) }
+            }
+            write("Sample document for testing. Not a real record.", at: size.height - (isCard ? 30 : 60), .systemFont(ofSize: 12), .gray)
         }
     }
 }

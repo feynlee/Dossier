@@ -13,6 +13,10 @@ nonisolated struct VaultItem: Identifiable, Hashable, Sendable {
     let decision: DocumentMatch?
     let title: String
     let fileName: String
+    /// Its file, for the pictures of its first page.
+    let bookmark: Data?
+    /// Its pages show a number that Face ID protects.
+    let showsNumber: Bool
     /// Whose it is, in the library.
     let person: String?
     let placement: LibraryPlacement?
@@ -39,7 +43,6 @@ nonisolated struct VaultItem: Identifiable, Hashable, Sendable {
         var number: FieldValue?
         /// Given names, then surname, as printed.
         var holder: String?
-        var bookmark: Data?
     }
 
     /// Copies a document. Each of its properties and facts is read once.
@@ -60,6 +63,8 @@ nonisolated struct VaultItem: Identifiable, Hashable, Sendable {
         decision = document.decision
         self.title = title
         fileName = document.fileName
+        bookmark = document.bookmark
+        showsNumber = facts.showsNumber
         person = document.libraryPerson
         self.placement = placement
         name = document.libraryName ?? title
@@ -90,8 +95,7 @@ nonisolated struct VaultItem: Identifiable, Hashable, Sendable {
         )
         card = keys.canContain(hash: hash, kind: kind) ? CardDetails(
             number: (facts[.documentNumber] ?? facts[.alienNumber]).flatMap(FieldValue.init),
-            holder: WalletText.name(given: facts.text(.givenNames), surname: facts.text(.surname)),
-            bookmark: document.bookmark
+            holder: WalletText.name(given: facts.text(.givenNames), surname: facts.text(.surname))
         ) : nil
     }
 
@@ -101,6 +105,7 @@ nonisolated struct VaultItem: Identifiable, Hashable, Sendable {
         /// Documents that end before this are expiring soon.
         let soon: Date
         var today: SimpleDate { SimpleDate(utc: now) }
+        var soonDay: SimpleDate { SimpleDate(utc: soon) }
 
         init(now: Date = .now) {
             self.now = now
@@ -161,15 +166,46 @@ nonisolated extension VaultItem {
         return (fileName, .plain)
     }
 
-    /// The line under its name on a shelf.
-    func tileSubtitle(_ status: DocumentLifecycle.Status) -> String {
+    /// The document as a paper in its folder, for its status in the whole vault. Nil until it has a folder.
+    func paper(_ status: DocumentLifecycle.Status, soon: SimpleDate) -> VaultPaper? {
+        guard let placement else { return nil }
+        let isSoon = endsSoon(status, soon: soon) != nil
+        let (text, tone) = paperSubtitle(status, isSoon: isSoon)
+        let own = badge(status)
+        return VaultPaper(
+            id: id, hash: hash, kind: kind, title: title,
+            subtitle: [placement.person == LibraryPlacement.household ? nil : placement.person, text].compactMap { $0 }.joined(separator: " · "),
+            tone: tone, badge: own == .verified && isSoon ? .expiring : own, fileName: fileName, bookmark: isFileMissing ? nil : bookmark,
+            showsNumber: showsNumber, name: name, part: placement.folder
+        )
+    }
+
+    /// The line under its name in a folder.
+    private func paperSubtitle(_ status: DocumentLifecycle.Status, isSoon: Bool) -> (String, SubtitleTone) {
+        guard state == .ready, !isFileMissing else {
+            return switch state {
+            case .queued: ("Waiting to be read", .plain)
+            case .downloading: ("Downloading", .plain)
+            case .reading: ("Reading…", .plain)
+            case .failed: ("Couldn’t read", .warning)
+            case .awaitingDecision: ("Needs a choice", .plain)
+            case .ready: ("File removed", .warning)
+            }
+        }
         switch status {
-        case .renewed: return "Renewed"
-        case .expired: return "Expired"
+        case .renewed: return ("Renewed", .renewed)
+        case .expired: return ("Expired", .expired)
         case .current, .renewing: break
         }
-        if let expiry { return "Until \(expiry.display)" }
-        return LibraryGroups.years(period.dates) ?? kind.displayName
+        if let until = period.until ?? expiry { return ("Until \(until.display)", isSoon ? .warning : .plain) }
+        if let day = period.single ?? period.from { return (day.display, .plain) }
+        return (kind.displayName, .plain)
+    }
+
+    /// The day it ends, when that is before `soon` and nothing takes its place yet.
+    func endsSoon(_ status: DocumentLifecycle.Status, soon: SimpleDate) -> SimpleDate? {
+        guard state == .ready, status == .current, let end = period.until ?? expiry, end < soon else { return nil }
+        return end
     }
 
     /// What it asks you to do, if anything.
@@ -196,6 +232,46 @@ nonisolated struct VaultRow: Identifiable, Equatable, Sendable {
     let tone: SubtitleTone
     /// Its name in the library, which UI tests find it by.
     let name: String
+}
+
+/// A document in its folder: a paper with its first page on it, and its name below.
+nonisolated struct VaultPaper: Identifiable, Equatable, Sendable {
+    let id: PersistentIdentifier
+    /// Its content hash, which a dragged paper carries.
+    let hash: String
+    let kind: DocumentKind
+    let title: String
+    /// "Mei · Until 30 Apr 2026": whose it is, and what matters most now.
+    let subtitle: String
+    let tone: SubtitleTone
+    let badge: TileBadge
+    let fileName: String
+    /// Nil when its file is gone.
+    let bookmark: Data?
+    /// Its pages show a number that Face ID protects.
+    let showsNumber: Bool
+    /// Its name in the library, which UI tests find it by.
+    let name: String
+    /// The kind of papers it's filed with: "EAD cards".
+    let part: String
+
+    var picture: PagePictures.Source { PagePictures.Source(hash: hash, bookmark: bookmark, fileName: fileName) }
+
+    /// The content hashes that dragged papers carry.
+    static func hashes(inPayload items: [String]) -> [String] {
+        items.flatMap { $0.split(separator: "\n").map(String.init) }
+    }
+}
+
+nonisolated extension DocumentKind {
+    /// The shape of its page before its picture is known: cards are wide, and anything else is a letter page.
+    var likelyAspect: CGFloat {
+        switch self {
+        case .driversLicense, .stateID, .greenCard, .employmentAuthorization: 1.586
+        case .passport, .visa: 1.42
+        default: 612.0 / 792
+        }
+    }
 }
 
 /// A document that needs you.

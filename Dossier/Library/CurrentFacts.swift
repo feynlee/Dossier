@@ -10,6 +10,8 @@ struct CurrentFacts {
     private(set) var isEmpty = true
     /// Fields that Dossier wasn't sure about.
     private(set) var toCheck = 0
+    /// The document's pages show a number that Face ID protects.
+    private(set) var showsNumber = false
     /// Every detail in use, also what the document records under its own headings.
     private var allDetails: [Fact] = []
 
@@ -20,6 +22,7 @@ struct CurrentFacts {
         }
         for fact in document.facts {
             isEmpty = false
+            if !showsNumber { showsNumber = fact.isSensitive || fact.cropRevealsNumber }
             let status = fact.status
             if status == .needsReview { toCheck += 1 }
             guard status != .superseded else { continue }
