@@ -34,7 +34,7 @@ struct FormsView: View {
                 } header: {
                     Text("Fill in Dossier")
                 } footer: {
-                    Text("Dossier fills in what it knows from your documents. You check every value first, and you submit the form yourself. Only the form’s field labels are sent to Private Cloud Compute to match fields. Your values never are.")
+                    Text("Dossier fills in what it knows, and you check the form and submit it yourself. Only the form’s field labels are sent to Private Cloud Compute to match fields. Your values never are.")
                 }
                 if let errorMessage {
                     Section { Label(errorMessage, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dsWarning) }
