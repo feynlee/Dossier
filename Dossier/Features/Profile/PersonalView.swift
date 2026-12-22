@@ -9,8 +9,8 @@ struct PersonalView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ProfileView(title: "Personal", subtitle: "From your documents. Tap a value to copy it.") { document, fact in
-                path.append(PersonalRoute(document: document.persistentModelID, fact: fact?.persistentModelID))
+            ProfileView(title: "Personal", subtitle: "From your documents. Tap a value to copy it.") { source in
+                path.append(PersonalRoute(document: source.id, fact: source.fact))
             }
             .overlay {
                 if documents.isEmpty {

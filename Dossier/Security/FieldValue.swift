@@ -30,6 +30,6 @@ nonisolated enum FieldValue: Hashable, Sendable {
 
 nonisolated struct SealedNumber: Hashable, Sendable {
     let sealed: Data
-    /// Its last four characters, sealed with the ordinary key.
+    /// Its last four characters, sealed with the ordinary key. Nil for a number you entered yourself.
     let hint: Data?
 }

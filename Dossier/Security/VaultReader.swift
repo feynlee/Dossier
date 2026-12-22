@@ -52,21 +52,6 @@ enum VaultReader {
         return number
     }
 
-    /// The full value of a sensitive fact while Dossier is unlocked, with no second Face ID. Nil while
-    /// locked, or when the unlock can't open numbers (see `VaultSession`).
-    static func revealIfUnlocked(_ fact: Fact) -> String? {
-        guard let context = VaultSession.shared.context else {
-            opened.want(fact.sealedValue)
-            return nil
-        }
-        return try? reveal(fact, context: context)
-    }
-
-    /// What to show for a sensitive fact: the full value while Dossier is unlocked, else `•••• •• 4821`.
-    static func shown(_ fact: Fact) -> String {
-        revealIfUnlocked(fact) ?? masked(fact)
-    }
-
     /// A number as a view draws it: in full when it's open already, else masked. It never waits for the Secure
     /// Enclave (see `NumberReader`).
     static func shown(_ number: SealedNumber) -> String {
@@ -75,16 +60,11 @@ enum VaultReader {
         } else if let value = opened.numbers[number.sealed] {
             return value
         }
-        return masked(hint: number.hint)
+        return number.hint == nil ? "•••• •• ••••" : masked(hint: number.hint)
     }
 
     /// Whether a number is open in memory.
     static func isOpen(_ number: SealedNumber) -> Bool { opened.numbers[number.sealed] != nil }
-
-    /// Any fact as a card shows it: plain values as they are, numbers in full while Dossier is unlocked.
-    static func cardValue(_ fact: Fact) -> String? {
-        fact.isSensitive ? shown(fact) : value(of: fact)
-    }
 
     static func alternate(of fact: Fact, context: LAContext?) -> String? {
         guard let sealed = fact.sealedAlternate else { return nil }
