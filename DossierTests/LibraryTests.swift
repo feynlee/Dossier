@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Dossier
 
@@ -172,6 +173,59 @@ struct LibraryTests {
         #expect(everyone.map(\.id) == ["Identity", "Immigration", "Housing"])
         #expect(everyone[1].folders.map(\.name) == ["EAD cards", "I-20s"])
         #expect(LibraryGroups.years([SimpleDate(iso: "2019-08-15")!, SimpleDate(iso: "2022-01-02")!]) == "2019 to 2022")
+    }
+}
+
+/// Sorting the documents of a vault, while you can go on with them.
+@MainActor
+struct LibraryOrganizerTests {
+    private let context: ModelContext
+    private let organizer = LibraryOrganizer()
+    private let passport: SourceDocument
+
+    init() throws {
+        let container = try ModelContainer(
+            for: SourceDocument.self, Fact.self, TravelEvent.self, ProfileOverride.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        )
+        context = ModelContext(container)
+        passport = SourceDocument(contentHash: "passport", fileName: "passport.pdf", kind: .passport, title: "Passport", engine: .privateCloudCompute, pageCount: 1)
+        context.insert(passport)
+        let name = Fact(key: .givenNames, sealedValue: try Sealer.shared.seal("LI", sensitive: false), sealedHint: nil, status: .verified, check: .mrz, page: 1)
+        name.document = passport
+        context.insert(name)
+        try context.save()
+    }
+
+    /// Starts to sort, and does something while Dossier is busy with that.
+    private func sort(meanwhile act: () async -> Void) async {
+        let sorting = Task { await organizer.organize(context: context) }
+        while !organizer.isOrganizing { await Task.yield() }
+        await act()
+        await sorting.value
+    }
+
+    private let trip = LibraryPlacement(person: "Li", category: "Travel", folder: "Trip to Oslo", name: "My passport")
+    private let byRule = LibraryPlacement(person: "Li", category: "Identity", folder: "Passports", name: "Li · Passport")
+
+    @Test func aMoveYouMakeWhileItSortsStays() async {
+        await organizer.organize(context: context)
+        #expect(passport.placement == byRule)
+        await sort { LibraryOrganizer.setYourPlacement(trip, for: passport) }
+        #expect(passport.placement == trip && passport.placementIsYours)
+        await organizer.organize(context: context)
+        #expect(passport.placement == trip)
+    }
+
+    @Test func aDocumentYouHandBackWhileItSortsIsSortedAgain() async {
+        LibraryOrganizer.setYourPlacement(trip, for: passport)
+        await organizer.organize(context: context)
+        #expect(passport.placement == trip)
+        await sort {
+            LibraryOrganizer.resetPlacement(of: passport)
+            await organizer.organize(context: context)
+        }
+        #expect(passport.placement == byRule && !passport.placementIsYours)
     }
 }
 
