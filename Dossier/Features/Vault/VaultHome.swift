@@ -57,11 +57,11 @@ struct VaultHome: View {
             VStack(alignment: .leading, spacing: 0) {
                 Group {
                     if isSearching {
-                        SearchTop(search: search) { actions.open($0, in: library, stage: stage) }
+                        SearchTop(search: search, left: metrics.left) { actions.open($0, in: library, stage: stage) }
                     } else {
-                        Notices(notices: library.notices, actions: actions)
+                        Notices(notices: library.notices, actions: actions).padding(.horizontal, metrics.left)
                     }
-                    Unsorted(rows: unsorted, isSearching: isSearching, arrivals: arrivals, actions: actions)
+                    Unsorted(rows: unsorted, isSearching: isSearching, arrivals: arrivals, actions: actions).padding(.horizontal, metrics.left)
                 }
                 .modifier(StepsAside(isAside: isOpen))
                 VaultStack(library: library, found: search.found, isSearching: isSearching, metrics: metrics, stage: stage, actions: actions, arrivals: arrivals)
@@ -73,6 +73,7 @@ struct VaultHome: View {
                     if library.unplaced.isEmpty { WaitingForCloud() }
                 }
                 .padding(.top, 22)
+                .padding(.horizontal, metrics.left)
                 // Siri's tip moved a little when the bars left.
                 .geometryGroup()
                 .modifier(StepsAside(isAside: isOpen || isSearching))
@@ -259,6 +260,8 @@ private struct Unsorted: View {
 /// Above what a search found: the answer. Before you type, questions to try.
 private struct SearchTop: View {
     let search: VaultSearch
+    /// Where the stack starts.
+    let left: CGFloat
     let onOpen: (VaultRoute) -> Void
 
     var body: some View {
@@ -266,7 +269,7 @@ private struct SearchTop: View {
             VaultAnswerCard(answer: answer) { fact in
                 if let route = search.answers.route(to: fact) { onOpen(route) }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, left + 16)
             .padding(.bottom, 22)
         } else if let found = search.found {
             if found.isEmpty { NothingFound(search: search) }
@@ -290,7 +293,7 @@ private struct SearchTop: View {
                     Self.label(" ").hidden()
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, left + 16)
         }
         .scrollIndicators(.hidden)
         .padding(.top, 2)
