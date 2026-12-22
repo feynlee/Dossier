@@ -804,9 +804,13 @@ final class ImportCoordinator {
         VaultReader.forgetAll()
         AutoFillStore.clear()
         ReminderScheduler.shared.clear()
+        // Names, content hashes and copies of files that aren't in the vault itself.
+        LibraryOrganizer.forgetPeople()
+        UserDefaults.standard.removeObject(forKey: KeyDocuments.storageKey)
         Task {
             await LibraryPublisher.remove()
             await KnowledgeIndexer.clear()
+            await Task.detached(priority: .utility) { UploadFiles.clear() }.value
         }
         FolderAccess.forgetLegacyFolders()
         dismissUnsupported()

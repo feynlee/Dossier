@@ -171,6 +171,11 @@ final class LibraryOrganizer {
         return review.decisions
     }
 
+    /// Removes the model's answer, which holds first names. For when every document is removed.
+    static func forgetPeople() {
+        UserDefaults.standard.removeObject(forKey: peopleReviewKey)
+    }
+
     private static func savePeopleReview(_ decisions: [PersonDecision], for signature: String) {
         guard let data = try? JSONEncoder().encode(PeopleReview(signature: signature, decisions: decisions)) else { return }
         UserDefaults.standard.set(data, forKey: peopleReviewKey)
