@@ -131,7 +131,7 @@ struct FillSetupStatus: View {
                 Button(action: closeOffer) {
                     Image(systemName: "xmark")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
@@ -144,6 +144,7 @@ struct FillSetupStatus: View {
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
+            .tint(Color.dsTintFill)
             .accessibilityIdentifier("open fill setup")
         }
         .padding(.vertical, 6)
