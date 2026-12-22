@@ -131,7 +131,7 @@ final class LibraryOrganizer {
     }
 
     /// Drops the reviewed plan. Renamed categories and ones you deleted are still sorted out, as on any pass.
-    func keepCurrentShelves(context: ModelContext) async {
+    func keepCurrentFolders(context: ModelContext) async {
         refileMoves = nil
         refilePlan = [:]
         await organize(context: context)

@@ -143,6 +143,12 @@ private struct DocumentScreen: View {
         }
         .sensoryFeedback(.success, trigger: copies)
         .task(id: document.bookmark) { source = await SourceFile.load(document.bookmark) }
+        // The file is open before you tap the paper. Only after the page landed: what moves comes first.
+        .task(id: PreviewFile.Version(document)) {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, canShowFile, document.bookmark != nil else { return }
+            await file.open(PreviewFile.Version(document), fileName: document.fileName)
+        }
         // Only the note on a document that was read on this iPhone needs it.
         .task(id: document.engine) {
             if document.engine == .onDevice { cloudStatus = await DocumentExtractor.checkPrivateCloud() }
