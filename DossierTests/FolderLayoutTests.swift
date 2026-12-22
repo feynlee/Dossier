@@ -45,6 +45,10 @@ struct FolderLayoutTests {
         let end: CGFloat = phone.openFolderY + phone.openFolderHeight(withPage: false)
         #expect(end < tucked[0], "The open folder ends above them")
 
+        let many = self.stack(cards: Array(repeating: true, count: 16))
+        #expect(many.tuckedCard(5, front: front, underPage: false).y == tucked[5], "Six edges show at most")
+        #expect(many.tuckedCard(6, front: front, underPage: false).y > phone.screen.height, "The others go out of the screen")
+
         let found = self.stack(cards: [true, false, true], folders: [0, nil])
         #expect(found.tuckedCard(1, front: .card(0), underPage: true).opacity == 0, "What the search didn't find stays away")
         #expect(found.tuckedCard(2, front: .card(0), underPage: true).y == phone.tuckedY(0, underPage: true))
