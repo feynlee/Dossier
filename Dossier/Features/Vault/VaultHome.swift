@@ -30,7 +30,8 @@ struct VaultHome: View {
         .gesture(PullToClose(stage: stage, metrics: metrics, isOn: isOpen))
         .frame(width: metrics.screen.width, height: metrics.screen.height)
         // The keyboard makes the space smaller. The Vault keeps its size, and stays at the top.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Without a smallest size, this frame would be as high as the Vault.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .background(Color(.systemGroupedBackground))
         .ignoresSafeArea()
         .sensoryFeedback(.impact(weight: .light), trigger: isSearching) { _, new in new }
