@@ -120,6 +120,30 @@ struct VaultSearchTests {
         #expect(pull.distance == 0 && !pull.opensSearch)
     }
 
+    @Test func aFastScrollToTheTopOpensNothing() {
+        let pull = SearchPull()
+        pull.update(-1)
+        pull.update(90)
+        #expect(!pull.isFar && !pull.opensSearch, "The Vault goes past its top by itself")
+        pull.isHeld = true
+        pull.update(95)
+        pull.isHeld = false
+        #expect(pull.opensSearch, "You caught it there and let go")
+    }
+
+    @Test func aQuickPullOpensTheSearch() {
+        let pull = SearchPull()
+        pull.update(-1)
+        pull.update(0)
+        pull.rest()
+        pull.isHeld = true
+        pull.update(40)
+        pull.isHeld = false
+        #expect(!pull.opensSearch)
+        pull.update(80)
+        #expect(pull.opensSearch, "Your finger is gone, but it gave the Vault this speed")
+    }
+
     @Test func whatASearchReadGoesWithTheSearch() async throws {
         let record = add("record", .other, title: "Health record")
         let search = VaultSearch()

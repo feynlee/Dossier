@@ -90,14 +90,21 @@ struct VaultHome: View {
         .scrollDisabled(isOpen)
         .scrollIndicators(isOpen ? .hidden : .automatic)
         .scrollDismissesKeyboard(isSpringingBack ? .never : .immediately)
-        .onScrollGeometryChange(for: CGFloat.self) { max(-($0.contentOffset.y + $0.contentInsets.top), 0) } action: { _, distance in
+        .onScrollGeometryChange(for: CGFloat.self) {
+            let distance = -($0.contentOffset.y + $0.contentInsets.top)
+            // The same number while it's scrolled down: nothing here has to follow each step of a scroll.
+            return distance < -1 ? -1 : max(distance, 0)
+        } action: { _, distance in
             pull.update(distance)
             openPulledSearch()
         }
         .onScrollPhaseChange { _, phase in
             pull.isHeld = phase == .tracking || phase == .interacting
             openPulledSearch()
-            if phase == .idle { isSpringingBack = false }
+            if phase == .idle {
+                isSpringingBack = false
+                pull.rest()
+            }
         }
         .accessibilityIdentifier("vault")
     }
