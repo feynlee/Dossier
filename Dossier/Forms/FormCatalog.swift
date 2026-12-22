@@ -4,18 +4,43 @@ import LocalAuthentication
 // MARK: Building
 
 extension FormCatalog {
-    /// Builds the catalog from the vault. Values are sealed again as they're copied, so the catalog can be
-    /// kept (for AutoFill) without anything in the clear.
+    /// Builds your catalog from the vault. Values are sealed again as they're copied, so the catalog can be
+    /// kept (for AutoFill) without anything in the clear. For a family member, see `build(for:documents:overrides:)`.
     @MainActor
     static func build(documents: [SourceDocument], overrides: [ProfileOverride]) -> FormCatalog {
         let ready = documents.filter { !$0.isGone && $0.isReady }
         let timeline = TimelineLoader.timeline(from: ready)
         let profile = Profile.build(documents: ready, overrides: overrides, timeline: timeline)
-        let details = ProfileDetails.build(documents: ready)
+        let home = timeline.home(on: timeline.today) ?? timeline.homes.last
+        return FormCatalog(entries: entries(of: Holder(
+            // Yours, and never a family member's.
+            group: "You", documents: ready.owners, profile: profile, details: ProfileDetails.build(documents: ready), timeline: timeline,
+            address: profile.value(.currentAddress, context: nil) ?? home?.address, addressSince: home?.start,
+            previousHomes: timeline.homes.filter { $0.id != home?.id }
+        )))
+    }
+
+    /// The person a catalog is for, with what their documents say. Every value in the catalog comes from here.
+    struct Holder {
+        /// Where the values show in lists: "You", or a family member's name.
+        var group: String
+        var documents: [SourceDocument]
+        var profile: Profile
+        var details: ProfileDetails
+        var timeline: LifeTimeline
+        /// Where they live now, since when, and where they lived before.
+        var address: String?
+        var addressSince: SimpleDate?
+        var previousHomes: [LifeTimeline.Home]
+    }
+
+    /// The entries for one person, named as in every form: "you" is the person the form is for.
+    @MainActor
+    static func entries(of holder: Holder) -> [FormEntry] {
+        let profile = holder.profile, you = holder.group
         var builder = Builder()
 
         // You.
-        let you = "You"
         let surname = profile.value(.surname, context: nil)
         let givenNames = profile.value(.givenNames, context: nil)
         let given = givenNames?.split(separator: " ").map(String.init) ?? []
@@ -32,7 +57,7 @@ extension FormCatalog {
         builder.add("you.sex", "Sex", group: you, profile.value(.sex, context: nil), kind: .sex)
         builder.add("you.nationality", "Nationality", group: you, profile.value(.nationality, context: nil), kind: .country)
         builder.addSensitive("you.alienNumber", "A-Number", group: you, profile: profile, key: .alienNumber)
-        for detail in details.you {
+        for detail in holder.details.you {
             builder.addDetail("you.detail.\(Self.slugify(detail.label))", detail.label, group: you, detail: detail)
         }
 
@@ -47,22 +72,19 @@ extension FormCatalog {
         if let licence = profile.entry(.licenceNumber)?.fact?.document {
             builder.add("licence.expiryDate", "Driver’s licence expiry date", group: "Driver’s licence", licence.fact(.expiryDate).flatMap { VaultReader.value(of: $0) }, kind: .date)
         }
-        // Yours, and never a family member's. Each entry to the US gets a new number, and a travel history doesn't
-        // print one: it's the number on the last record you added that has one.
-        let records = ready.owners.filter { $0.kind == .i94 }.sorted { $0.ingestedAt > $1.ingestedAt }
+        // Each entry to the US gets a new number, and a travel history doesn't print one: it's the number on the
+        // last record you added that has one.
+        let records = holder.documents.filter { $0.kind == .i94 }.sorted { $0.ingestedAt > $1.ingestedAt }
         if let fact = records.lazy.compactMap({ $0.fact(.i94Number) }).first {
             builder.addSealed("i94.number", "I-94 number", group: "I-94", fact: fact)
         }
 
         // Where you live, then where you lived.
-        let current = timeline.home(on: timeline.today) ?? timeline.homes.last
-        let address = profile.value(.currentAddress, context: nil) ?? current?.address
-        if let address {
+        if let address = holder.address {
             builder.addAddress(prefix: "address", label: "", group: "Current address", address: address, row: nil)
-            builder.add("address.from", "Lived at the current address since", group: "Current address", current?.start.iso, kind: .date)
+            builder.add("address.from", "Lived at the current address since", group: "Current address", holder.addressSince?.iso, kind: .date)
         }
-        let previous = timeline.homes.filter { $0.id != current?.id }.sorted { $0.start > $1.start }
-        for (row, home) in previous.enumerated() {
+        for (row, home) in holder.previousHomes.sorted(by: { $0.start > $1.start }).enumerated() {
             let group = "Previous address \(row + 1)"
             builder.addAddress(prefix: "previousAddress", label: "Previous address", group: group, address: home.address, row: row)
             builder.add("previousAddress.from", "Previous address · from", group: group, home.start.iso, kind: .date, row: row)
@@ -70,6 +92,7 @@ extension FormCatalog {
         }
 
         // Trips outside the US (from I-94 records), newest first, and arrivals into the US.
+        let timeline = holder.timeline
         let trips = timeline.trips.sorted { $0.departure > $1.departure }
         for (row, trip) in trips.enumerated() {
             let group = "Trip \(row + 1)"
@@ -86,7 +109,7 @@ extension FormCatalog {
 
         // Family. Children and siblings repeat; the others are one person each.
         var counts: [Relation: Int] = [:]
-        for person in details.family {
+        for person in holder.details.family {
             let row: Int?
             if person.relation == .child || person.relation == .sibling {
                 row = counts[person.relation, default: 0]
@@ -111,7 +134,7 @@ extension FormCatalog {
                 builder.addDetail("\(prefix).\(Self.knownSlug(slug))", "\(who)’s \(detail.label.lowercased())", group: group, detail: detail, kind: kind, row: row)
             }
         }
-        return FormCatalog(entries: builder.entries)
+        return builder.entries
     }
 
     /// "STOCKHOLM, SWEDEN" → "STOCKHOLM".
@@ -143,7 +166,7 @@ extension FormCatalog {
         }
     }
 
-    private struct Builder {
+    struct Builder {
         var entries: [FormEntry] = []
 
         mutating func add(_ slot: String, _ label: String, group: String, _ value: String?, kind: FormValueKind = .text, row: Int? = nil) {
