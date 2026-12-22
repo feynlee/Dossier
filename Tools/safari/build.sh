@@ -9,6 +9,6 @@ for module in LocalAuthentication SafariServices os; do
 done
 swiftc -swift-version 5 -default-isolation MainActor -enable-upcoming-feature NonisolatedNonsendingByDefault -parse-as-library \
     -I "$out" -L "$out" -lLocalAuthentication -lSafariServices -los -o "$out/native" \
-    $here/native.swift DossierSafari/SafariWebExtensionHandler.swift \
+    $here/native.swift DossierTests/SamplePerson.swift DossierSafari/SafariWebExtensionHandler.swift \
     Dossier/Forms/FormCatalogCore.swift Dossier/Forms/FormMatching.swift Dossier/Forms/FormField.swift \
     Dossier/Shared/FormEntry.swift Dossier/Shared/SafariSharing.swift Dossier/Models/Relation.swift Dossier/Parsing/SimpleDate.swift
