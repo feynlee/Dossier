@@ -137,7 +137,7 @@ final class VaultSearch {
 
 /// How far you pulled the Vault down past its top. Only the search field follows it.
 ///
-/// The search opens when you let go. Then it's one movement: the field goes on to its place while the Vault springs
+/// The search opens when you let go. Then it's one movement: the field goes to its place with the Vault, which springs
 /// back.
 @Observable
 final class SearchPull {
@@ -164,6 +164,8 @@ final class SearchPull {
 struct VaultSearchBar: View {
     @Bindable var search: VaultSearch
     let pull: SearchPull
+    /// The Vault springs back from the pull that opened the search. The field goes with it, always the same way above it.
+    let isSpringingBack: Bool
     let metrics: VaultMetrics
     let stage: VaultStage
     /// The return key.
@@ -193,7 +195,7 @@ struct VaultSearchBar: View {
         .frame(width: metrics.width, height: VaultMetrics.barHeight)
         .frame(width: metrics.screen.width)
         .opacity(isOn ? 1 : search.isOpen ? 0 : min(max((pull.distance - 14) / 40, 0), 1))
-        .offset(y: metrics.top + (search.isOpen ? 0 : pull.distance))
+        .offset(y: metrics.top + (search.isOpen && !isSpringingBack ? 0 : pull.distance))
         .allowsHitTesting(isOn)
         .accessibilityHidden(!isOn)
         // The keyboard slides away. The text field is there until it has let go of it.

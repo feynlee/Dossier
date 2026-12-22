@@ -25,7 +25,7 @@ struct VaultHome: View {
         ZStack(alignment: .topLeading) {
             content(isOpen: isOpen, isSearching: isSearching)
             WholeVaultButton(stage: stage, metrics: metrics)
-            VaultSearchBar(search: search, pull: pull, metrics: metrics, stage: stage, onSubmit: openOnlyResult)
+            VaultSearchBar(search: search, pull: pull, isSpringingBack: isSpringingBack, metrics: metrics, stage: stage, onSubmit: openOnlyResult)
         }
         .gesture(PullToClose(stage: stage, metrics: metrics, isOn: isOpen))
         .frame(width: metrics.screen.width, height: metrics.screen.height)
