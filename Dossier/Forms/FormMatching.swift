@@ -227,7 +227,11 @@ nonisolated enum FormMatcher {
 
     // MARK: Whose value
 
-    enum Owner: Equatable { case you, relative(Relation), someoneElse }
+    enum Owner: Equatable {
+        case you, relative(Relation), someoneElse
+        /// Your work, or a company or a place.
+        case something
+    }
 
     /// People with names, phones and addresses of their own. Fields about them never get yours.
     private static let others = [
@@ -235,7 +239,8 @@ nonisolated enum FormMatcher {
         "preparer", "interpreter", "translator", "sponsor", "guarantor", "cosigner", "co signer", "co applicant", "coapplicant", "joint applicant",
         "co borrower", "roommate", "occupant", "physician", "point of contact", "poc", "contact person", "witness", "notary", "travel companion",
         "assisting you", "other person", "card holder", "cardholder", "account holder", "policy holder", "policyholder", "subscriber", "insured", "representative",
-        "inviting", "inviter", "invited by", "next of kin", "caregiver", "recipient",
+        "inviting", "inviter", "invited by", "next of kin", "caregiver", "recipient", "household member", "responsible party", "deceased", "decedent",
+        "secondary contact", "alternate contact", "alternative contact",
         // Not the name you go by.
         "other name", "name used", "alias", "aliases", "also known as", "maiden name", "former name", "previous name",
         // Homes before and after a move. Which one Dossier knows depends on the day.
@@ -252,33 +257,36 @@ nonisolated enum FormMatcher {
     /// Also about someone else in a field's own words, but not in a heading, which can be the site's own name.
     private static let places = [
         "school", "university", "college", "hospital", "clinic", "doctor", "dentist", "pharmacy", "hotel", "agency", "agent", "insur*", "host", "airline", "accountant",
-        "broker", "realtor",
+        "broker", "realtor", "provider", "pcp", "vet", "veterinarian", "coach",
     ]
     private static let placeWords = filler.union([
-        "high", "middle", "elementary", "graduate", "undergraduate", "last", "current", "attended", "primary", "secondary", "care", "health", "medical", "name", "address",
-        "information", "details", "contact", "1", "2", "3",
+        "high", "middle", "elementary", "graduate", "undergraduate", "last", "current", "attended", "primary", "secondary", "care", "health", "healthcare", "medical", "name",
+        "address", "information", "details", "contact", "preferred", "referring", "1", "2", "3",
     ])
 
     private static func owner(of reading: Reading) -> Owner {
         if let relation = relation(in: reading.all) { return .relative(relation) }
-        if [others, things, kin, places].contains(where: reading.all.hasAny) || isAnother(reading.all) { return .someoneElse }
+        if reading.all.hasAny(others + kin) || isAnother(reading.all) { return .someoneElse }
+        var isSomething = reading.all.hasAny(things + places)
         // "Your email", also when it's under "Refer a friend".
-        if Words(reading.field.label).hasAny(["your", "my"]) { return .you }
+        if !isSomething, Words(reading.field.label).hasAny(["your", "my"]) { return .you }
         // The nearest title that says so: "Name" under "Emergency contact".
         for title in reading.titles {
             if title.hasAny(others) || isAnother(title) { return .someoneElse }
             if isFormTitle(title) {
                 // Above it is only the site's name. In "Spouse visa application" you're the spouse; in "Child
                 // enrollment form", who knows.
-                return (relation(in: title) == nil && !title.hasAny(kin)) || title.has("visa") ? .you : .someoneElse
+                guard (relation(in: title) == nil && !title.hasAny(kin)) || title.has("visa") else { return .someoneElse }
+                break
             }
-            if title.hasAny(things) || title.hasAny(past) || isPlace(title) { return .someoneElse }
-            if let relation = relation(in: title) { return .relative(relation) }
+            // The titles above it can still say whose: "Employment — Co-applicant".
+            if title.hasAny(things + past) || isPlace(title) { isSomething = true; continue }
+            if let relation = relation(in: title) { return isSomething ? .someoneElse : .relative(relation) }
             // Some forms ask how you see yourself. Those answers are yours to give.
             if title.hasAny(kin + ["voluntary", "self identification", "equal opportunity"]) { return .someoneElse }
-            if title.hasAny(["you", "your", "yourself", "applicant", "personal", "my"]) { return .you }
+            if title.hasAny(["you", "your", "yourself", "applicant", "personal", "my"]) { break }
         }
-        return .you
+        return isSomething ? .something : .you
     }
 
     /// "Rental application", "Pet registration": what the form is for, and not whose details it asks.
@@ -517,13 +525,15 @@ nonisolated enum FormMatcher {
 
     /// The slot for a kind of value, given whose and which list.
     private static func ruleSlot(_ field: FieldDescriptor, reading: Reading, slots: Set<String>) -> String? {
-        let owner = owner(of: reading)
+        let owner = owner(of: reading), kind = kind(of: reading)
         // Your employer or emergency contact may be among your details, named as the field names it.
-        if owner == .someoneElse {
-            return reading.asked.has("current company") ? known("you.detail.employer", in: slots)
-                : detailSlot(reading.asked, prefix: "you.detail.", slots: slots.filter { SafariSharing.kind(ofSlot: $0) != .address })
+        if owner == .something || owner == .someoneElse {
+            let details = slots.filter { SafariSharing.kind(ofSlot: $0) != .address }
+            if owner == .someoneElse { return detailSlot(reading.asked, prefix: "you.detail.", slots: details, isTheirs: true) }
+            // Under "Insurance", the Social Security number can be the policy holder's.
+            if kind == "ssn" { return nil }
+            return reading.asked.has("current company") ? known("you.detail.employer", in: slots) : detailSlot(reading.asked, prefix: "you.detail.", slots: details)
         }
-        let kind = kind(of: reading)
         let stay = kind == nil ? stay(reading.label) : nil
         if case .relative(let relation) = owner {
             let prefix = "family.\(relation.rawValue)"
@@ -602,8 +612,9 @@ nonisolated enum FormMatcher {
         return names.map { slot[..<dot.upperBound] + $0 }.first(where: slots.contains)
     }
 
-    /// A detail you or a relative has, such as "Height" or "Occupation", named by the field.
-    private static func detailSlot(_ words: Words, prefix: String, slots: Set<String>) -> String? {
+    /// A detail you or a relative has, such as "Height" or "Occupation", named by the field. In a field about someone
+    /// else (`isTheirs`) only one about them, such as "Emergency contact".
+    private static func detailSlot(_ words: Words, prefix: String, slots: Set<String>, isTheirs: Bool = false) -> String? {
         // "Employer address" isn't your employer, and "Work phone" isn't your phone.
         let more: Set<String> = [
             "address", "street", "city", "state", "zip", "postal", "country", "phone", "telephone", "mobile", "fax", "email", "date", "from", "to", "start", "end", "since",
@@ -615,8 +626,10 @@ nonisolated enum FormMatcher {
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }
             .first { slot in
                 let named = slot.dropFirst(prefix.count).split(separator: "-").map(String.init)
-                guard !named.isEmpty, named.allSatisfy({ words.has($0 + "*") }) else { return false }
+                guard !named.isEmpty, named.allSatisfy({ words.has($0 + "*") }), !isTheirs || Words(named.joined(separator: " ")).hasAny(others + kin) else { return false }
                 let rest = words.list.filter { word in !named.contains { word.hasPrefix($0) } }
+                // "Emergency contact’s occupation" isn't your emergency contact.
+                if isTheirs { return rest.allSatisfy(filler.union(["name", "full", "person"]).contains) }
                 // A phone or email is yours only when the field says nothing more.
                 return SafariSharing.kind(ofSlot: slot) == .address ? rest.allSatisfy(filler.union(["number", "no", "address"]).contains) : !rest.contains(where: more.contains)
             }

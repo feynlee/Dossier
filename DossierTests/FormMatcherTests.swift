@@ -81,6 +81,32 @@ struct FormMatcherTests {
         ])
     }
 
+    /// Your number and your details go only into fields about you. What you have about someone else, such as your
+    /// emergency contact, goes where the field names them, and your employer where it's your own work.
+    @Test func leavesDetailsThatArentYours() {
+        for title in ["Co-applicant", "Beneficiary", "Guarantor", "Emergency contact", "Household member 1", "Dependent 2", "Applicant 2", "Alternate contact", "Employment — Co-applicant", "Employment — Spouse"] {
+            for label in ["Social Security number", "Occupation", "Employer", "Current company", "Marital status", "Height"] { #expect(slot(field(label, in: title)) == nil, "\(label) [\(title)]") }
+        }
+        expect([
+            (field("Dependent’s Social Security number"), nil), (field("Social Security number of the deceased"), nil), (field("Social Security number", in: "Insurance information"), nil),
+            (field("Provider phone"), nil), (field("PCP phone"), nil), (field("Vet phone"), nil), (field("Coach email"), nil), (field("Phone", in: "Secondary contact"), nil), (field("Name", in: "Alternate contact"), nil),
+            (field("Name", in: "Primary care provider"), nil), (field("City", in: "Preferred pharmacy"), nil),
+            // A form as a PDF has its titles in the fields' own words.
+            (field("Part 4. Information About Beneficiary. 3. Enter U. S. Social Security Number (if any)."), nil),
+            (field("Part 2. Information About You (Petitioner). 3. Enter U. S. Social Security Number (if any)."), "you.detail.social-security-number"),
+            // But these are yours.
+            (field("Employer", in: "Employment — Your details"), "you.detail.employer"), (field("Current company", in: "Employment"), "you.detail.employer"), (field("Occupation", in: "Employment"), "you.detail.occupation"),
+        ])
+        let more: Set<String> = ["you.detail.employer-address", "you.detail.emergency-contact", "you.detail.emergency-contact-phone", "you.detail.insurance-member-id"]
+        for (field, wanted) in [
+            (field("Employer address", in: "Employment"), "you.detail.employer-address"), (field("Emergency contact name"), "you.detail.emergency-contact"), (field("Emergency contact phone"), "you.detail.emergency-contact-phone"),
+            (field("Emergency contact relationship"), nil), (field("Emergency contact’s occupation"), nil), (field("Insurance member ID", in: "Insurance information"), "you.detail.insurance-member-id"),
+        ] {
+            let found = FormMatcher.match(field, slots: Self.slots.union(more))?.slot
+            #expect(found == wanted, "\(field.label): \(found ?? "nothing"), not \(wanted ?? "nothing")")
+        }
+    }
+
     @Test func knowsParentsFromOthers() {
         expect([
             (field("Surnames", in: "Mother's Full Name and Date of Birth", name: "tbxMOTHER_SURNAME"), "family.mother.familyName"), (field("Given Names", in: "Mother's Full Name", name: "tbxMOTHER_GIVEN_NAME"), "family.mother.givenName"),
