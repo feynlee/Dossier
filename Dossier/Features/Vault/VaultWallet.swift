@@ -151,9 +151,11 @@ nonisolated struct KeyDocuments: Codable, Equatable, Sendable {
 /// Which Key documents are in the wallet, and the size of its cards. The deck draws them (`WalletDeck`).
 /// IDs that expired or were renewed leave the wallet and stay on the shelves.
 enum WalletStack {
-    static let cardHeight: CGFloat = 200
+    nonisolated static let cardHeight: CGFloat = 200
     /// How much of each card shows above the next one in the deck.
     nonisolated static let peek: CGFloat = 56
+    /// How far the other cards sink while one is in front.
+    nonisolated static let sink: CGFloat = 60
 
     /// The Key documents among these, top of the screen first.
     static func cards(_ documents: [SourceDocument], keys: KeyDocuments, status: (SourceDocument) -> DocumentLifecycle.Status) -> [SourceDocument] {

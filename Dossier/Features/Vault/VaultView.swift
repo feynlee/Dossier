@@ -32,8 +32,6 @@ private struct VaultScreen: View {
     @Environment(IncomingFiles.self) private var incoming
     @State private var actions = VaultActions()
     @State private var search = VaultSearch()
-    /// Shared by the deck and the card brought forward, so a card flies between them.
-    @Namespace private var walletSpace
     @State private var isPickingFiles = false
     /// A folder dropped on the Vault, to choose files from.
     @State private var pickedFolder: URL?
@@ -54,7 +52,7 @@ private struct VaultScreen: View {
                 if showsLibrary {
                     // Wallet first, then Siri's tip and anything that needs you, then the shelves. A scroll view,
                     // not a list: the cards fly out of it when one comes forward, and you can drag them to reorder.
-                    VaultShelves(library: library, actions: actions, namespace: walletSpace)
+                    VaultShelves(library: library, actions: actions)
                 } else {
                     VaultList(
                         library: library, found: search.found, isSelecting: isSelecting, actions: actions,
@@ -109,7 +107,7 @@ private struct VaultScreen: View {
                     }
                 }
             }
-            .toolbar(isSelecting || actions.focused != nil ? .hidden : .automatic, for: .tabBar)
+            .toolbar(isSelecting || actions.isForward ? .hidden : .automatic, for: .tabBar)
             .addDocuments(choosingFiles: $isPickingFiles, folder: $pickedFolder)
             .onDrop(of: [.item], isTargeted: nil) { providers in
                 Task { await receive(providers) }
@@ -124,11 +122,15 @@ private struct VaultScreen: View {
                 if count == 0 { endSelecting() }
             }
         }
+        // The card in front covers the Vault, so VoiceOver doesn't read what is behind it.
+        .accessibilityHidden(actions.isForward)
         // A tapped card comes forward over the whole Vault, its title bar too, like a card in Apple Wallet.
         .overlay {
-            let card = showsLibrary ? focusedCard : nil
+            let card = showsLibrary ? liftedCard : nil
             WalletFocusView(
-                focused: card, document: card.flatMap { document($0.id) }, namespace: walletSpace,
+                card: card, isForward: actions.isForward, document: card.flatMap { document($0.id) },
+                deck: { card in WalletDeck.place(of: card, in: library.cards, deck: actions.deckFrame) },
+                onSelect: { actions.bringForward($0) },
                 onClose: { then in actions.putCardsBack(then: then) },
                 onOpen: { path.append(.document($0.id)) }
             )
@@ -154,9 +156,9 @@ private struct VaultScreen: View {
         }
     }
 
-    /// The card brought forward, with what its document shows now.
-    private var focusedCard: VaultCard? {
-        actions.focused.map { focused in library.cards.first { $0.id == focused.id } ?? focused }
+    /// The card out of the deck, with what its document shows now.
+    private var liftedCard: VaultCard? {
+        actions.lifted.map { lifted in library.cards.first { $0.id == lifted.id } ?? lifted }
     }
 
     /// Files dropped on the Vault are added where they are; a folder opens so you can choose files in it.

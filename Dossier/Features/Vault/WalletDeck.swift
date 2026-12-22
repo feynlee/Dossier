@@ -4,18 +4,18 @@ import UIKit
 /// The Key documents as a deck of cards at the top of the Vault, like Apple Wallet. Each card shows its top
 /// edge over the next one; the last card shows whole.
 ///
-/// - Tap a card: it comes forward (`WalletFocusView`). The same card view moves from here to there with
-///   `matchedGeometryEffect`, so it flies into place, and the other cards drop to the bottom.
+/// - Tap a card: it comes forward, and the other cards fade and sink. `WalletFocusView` draws it on its way there
+///   and back, with the cards that lie on top of it here.
 /// - Touch and hold a card, then drag it up or down: the other cards make room, and the new order is saved
 ///   when you let go.
 struct WalletDeck: View {
     /// Top of the screen first.
     let cards: [VaultCard]
-    /// The namespace the deck and the focus view share, so a card can fly between them.
-    let namespace: Namespace.ID
-    /// The card brought forward, by content hash: the focus view draws it, and the deck keeps its place.
-    /// The other cards fade and sink while it's forward, so only that card shows.
+    /// The card that is out of the deck, by content hash. Its place here stays empty until it's back, and so do the
+    /// places of the cards on top of it.
     let lifted: String?
+    /// Whether a card is in front, or on its way there. Only that card shows: the others fade and sink.
+    let isForward: Bool
     let onSelect: (VaultCard) -> Void
     /// The new order, top of the screen first, as content hashes.
     let onReorder: ([String]) -> Void
@@ -24,20 +24,26 @@ struct WalletDeck: View {
     @State private var dragged: String?
     /// How far you've moved it, up or down.
     @State private var dragOffset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var height: CGFloat {
         WalletStack.cardHeight + CGFloat(max(cards.count - 1, 0)) * WalletStack.peek
     }
 
     var body: some View {
+        // With Reduce Motion the deck stays as it is, and the page of the card in front fades over it.
+        let firstLifted = reduceMotion ? nil : cards.firstIndex { $0.hash == lifted }
+        let isSunk = isForward && !reduceMotion
         ZStack(alignment: .top) {
             ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
-                if card.hash != lifted {
-                    cardView(card, index: index)
-                        .opacity(lifted == nil ? 1 : 0)
-                        .offset(y: lifted == nil ? 0 : 60)
-                        .allowsHitTesting(lifted == nil)
-                }
+                let isLifted = firstLifted.map { index >= $0 } ?? false
+                cardView(card, index: index)
+                    .opacity(isLifted ? 0 : 1)
+                    // `WalletFocusView` starts and ends with the same picture, so these go and come at once.
+                    .animation(nil, value: isLifted)
+                    .opacity(isSunk ? 0 : 1)
+                    .offset(y: isSunk ? WalletStack.sink : 0)
+                    .allowsHitTesting(!isForward)
             }
         }
         .frame(maxWidth: .infinity)
@@ -52,9 +58,6 @@ struct WalletDeck: View {
         let isFront = slot == cards.count - 1 && dragged == nil
         return WalletCard(card: card, isFront: isFront)
             .frame(height: WalletStack.cardHeight)
-            .matchedGeometryEffect(id: card.hash, in: namespace)
-            // `transition(.identity)`: the card doesn't fade; matchedGeometryEffect moves it.
-            .transition(.identity)
             .scaleEffect(isDragged ? 1.03 : 1)
             .shadow(color: .black.opacity(isDragged ? 0.25 : 0), radius: 16, y: 10)
             .offset(y: isDragged ? dragOffset : 0)
@@ -75,6 +78,15 @@ struct WalletDeck: View {
                     Button("Move down") { move(index, to: index + 1) }
                 }
             }
+    }
+
+    /// Where a card is drawn in the window, for a deck with this frame. Nil when the deck doesn't have the card.
+    static func place(of card: VaultCard, in cards: [VaultCard], deck: CGRect) -> WalletPlace? {
+        guard let index = cards.firstIndex(where: { $0.id == card.id }) else { return nil }
+        return WalletPlace(
+            origin: CGPoint(x: deck.minX, y: deck.minY + CGFloat(index) * WalletStack.peek),
+            covering: Array(cards.dropFirst(index + 1))
+        )
     }
 
     // MARK: Reorder
@@ -131,6 +143,14 @@ struct WalletDeck: View {
         result.insert(item, at: to)
         return result
     }
+}
+
+/// A card's place in the deck.
+nonisolated struct WalletPlace: Equatable, Sendable {
+    /// Its top left corner, in the window.
+    var origin: CGPoint
+    /// The cards on top of it, each `WalletStack.peek` lower than the one before: they cover all but its top edge.
+    var covering: [VaultCard]
 }
 
 /// Touch and hold, then drag up or down: reports how far the finger moved since the hold began. A scroll view
