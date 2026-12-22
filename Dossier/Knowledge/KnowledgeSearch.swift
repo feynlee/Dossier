@@ -11,7 +11,7 @@ nonisolated enum KnowledgeTerms {
         "birth": ["born", "birthday", "dob", "age", "old", "birth"],
         "place": ["where", "born", "birthplace", "city", "country"],
         "address": ["address", "live", "lived", "living", "home", "house", "reside", "residence", "moved", "move", "apartment", "where"],
-        "lease": ["lease", "rent", "rental", "renting", "apartment", "landlord", "tenancy", "tenant", "flat"],
+        "lease": ["lease", "rent", "rental", "renting", "apartment", "tenancy", "flat"],
         "rent": ["rent", "pay", "monthly", "cost"],
         "doctor": ["doctor", "physician", "dr", "pcp", "provider", "md"],
         "allergy": ["allergy", "allergies", "allergic", "allergen", "allergens"],
@@ -100,10 +100,23 @@ nonisolated enum KnowledgeTerms {
         case .mother: ["mother", "mom", "mum", "mama"]
         case .father: ["father", "dad", "papa"]
         case .spouse: ["spouse", "husband", "wife", "partner"]
-        case .child: ["child", "son", "daughter", "kid", "baby"]
+        case .child: ["child", "children", "son", "daughter", "kid", "baby"]
         case .sibling: ["sibling", "brother", "sister"]
         case .other: ["family"]
         }
+    }
+
+    /// The relative a word is for: "wife", or "wifes" without its apostrophe.
+    static func relation(_ word: String) -> Relation? {
+        Relation.allCases.first { $0 != .other && relationWords($0).contains { word == $0 || word == $0 + "s" } }
+    }
+}
+
+nonisolated extension KnowledgeTopic {
+    /// The relative that a detail on someone's document is about: "Anna|detail|spouse|DAVID|phone".
+    var relative: Relation? {
+        let parts = id.components(separatedBy: "|")
+        return parts.count >= 5 && parts[1] == "detail" ? Relation(rawValue: parts[2]) : nil
     }
 }
 
@@ -112,9 +125,21 @@ nonisolated struct KnowledgeQuestion: Sendable {
     var text: String
     /// Whose information: one person, or everyone (for "our", "we", "whose").
     var people: [String]
+    /// The people it names: "Mei's passport", "my wife's passport". Empty when it doesn't say whose.
+    var named: [String] = []
+    /// The relatives of yours among them: what your documents say about them can answer too.
+    var relatives: [Relation] = []
+    /// Relatives without documents of their own here: only what is said about them on another's can answer.
+    var missingRelatives: [Relation] = []
+    /// Words that say whose in another way: "employer's", or a name that nobody here has.
+    var possessives: Set<String> = []
+    /// Somebody the documents can't tell: "her passport", or "my son's" when your only child here is a girl.
+    var isAboutSomeoneElse = false
     /// People who may be the owner under another name, for questions about "my" anything.
     var maybeOwner: [String]
     var isEveryone: Bool
+    /// It says that it's about you: "my passport".
+    var isMine: Bool
     var words: [String]
     var year: Int?
     var sinceYear: Int?
@@ -130,7 +155,11 @@ nonisolated struct KnowledgeQuestion: Sendable {
                                          "was", "were", "are", "am", "have", "has", "had", "and", "it", "its", "it's", "at", "be", "been", "from", "with",
                                          "tell", "please", "dossier", "our", "we", "us", "you", "your", "which", "that", "this", "by", "how", "much", "many",
                                          "still", "there", "any", "can", "could", "would", "will", "shall", "ever", "her", "his", "their", "they", "she", "he",
-                                         "who's", "whose", "get", "got", "find", "look", "up", "search", "show", "know", "see", "check", "?"]
+                                         "who's", "whose", "get", "got", "find", "look", "up", "search", "show", "know", "see", "check", "?",
+                                         "i'm", "looking", "give", "say", "says", "want", "should", "must", "each", "every", "again", "already", "yet",
+                                         "exactly", "currently", "about", "against", "if", "or"]
+
+    private static let pastWords: Set<String> = ["old", "previous", "former", "earlier"]
 
     /// Ways of saying the same thing that word matching can't see: "blood group" is the blood type.
     static let phrases: [(String, String)] = [("blood group", "blood type"), ("abo group", "blood type"), ("rh factor", "blood type")]
@@ -140,31 +169,46 @@ nonisolated struct KnowledgeQuestion: Sendable {
         var lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
         for (phrase, meaning) in Self.phrases { lower = lower.replacingOccurrences(of: phrase, with: meaning) }
         let raw = KnowledgeText.words(lower)
-        var people: [String] = []
-        for person in knowledge.people {
-            let name = person.name.lowercased()
-            if raw.contains(name) || raw.contains(name + "'s") || raw.contains(name + "s") { people.append(person.name) }
+        let bare = raw.map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 }
+        var content: [String] = []
+        var index = 0
+        // After "David's", "mother" is his and not yours.
+        var isTheirs = false
+        while index < raw.count {
+            let (people, count) = Self.names(from: index, in: raw, knowledge.people)
+            let relation = count == 0 ? KnowledgeTerms.relation(bare[index]) : nil
+            if count > 0 {
+                named += people
+            } else if let relation {
+                // In "my wife Mei", the name that comes next says who she is.
+                let isNamed = Self.names(from: index + 1, in: raw, knowledge.people).count > 0
+                let relatives = knowledge.people.filter { !isTheirs && $0.relation == relation }
+                let known = relatives.filter { Self.canBe($0, bare[index], knowledge) }.map(\.name)
+                if !isNamed, known.isEmpty {
+                    missingRelatives.append(relation)
+                    content.append(bare[index])
+                    if !relatives.isEmpty { isAboutSomeoneElse = true }
+                } else if !isNamed {
+                    self.relatives.append(relation)
+                    named += known
+                }
+            } else {
+                content.append(bare[index])
+                if raw[index] != bare[index], !["year", "month", "week"].contains(bare[index]) { possessives.insert(bare[index]) }
+            }
+            index += max(count, 1)
+            isTheirs = (count > 0 || relation != nil) && raw[index - 1].hasSuffix("s")
         }
-        let relationMention: [Relation: [String]] = [.spouse: ["husband", "wife", "spouse", "partner", "husband's", "wife's", "spouse's", "partner's"],
-                                                     .child: ["son", "daughter", "kid", "child", "baby", "son's", "daughter's", "kid's", "child's", "baby's"]]
-        for (relation, mentions) in relationMention where mentions.contains(where: { raw.contains($0) }) {
-            people += knowledge.people.filter { $0.relation == relation }.map(\.name)
-        }
-        let everyone = raw.contains("our") || raw.contains("we") || raw.contains("whose") || raw.contains("everyone") || raw.contains("family")
-        if people.isEmpty, let owner = knowledge.owner {
-            people = [owner]
-            // Someone Dossier can't relate to you may be you under another name (a document filed under
-            // "Ziyue" when the rest are under "Li"): searched too, after your own documents.
-            maybeOwner = knowledge.people.filter { !$0.isOwner && $0.relation == .other }.map(\.name)
-        } else {
-            maybeOwner = []
-        }
-        self.people = Array(Set(people))
-        self.isEveryone = everyone && people.count <= 1
-        let names = Set(knowledge.people.flatMap { [$0.name.lowercased(), $0.name.lowercased() + "'s"] })
-        let content = raw.map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 }
-            .filter { !Self.stopWords.contains($0) && !names.contains($0) }
-        words = content
+        let everyone = !Set(bare).isDisjoint(with: ["our", "we", "whose", "everyone", "family"])
+        isMine = !Set(bare).isDisjoint(with: ["my", "i", "mine", "am", "i'm"])
+        people = named.isEmpty ? [knowledge.owner].compactMap { $0 } : Array(Set(named))
+        // Someone Dossier can't relate to you may be you under another name (a document filed under
+        // "Ziyue" when the rest are under "Li"): searched too, after your own documents.
+        maybeOwner = named.isEmpty ? knowledge.people.filter { !$0.isOwner && $0.relation == .other }.map(\.name) : []
+        isEveryone = everyone && named.isEmpty && missingRelatives.isEmpty
+        if named.isEmpty, !everyone, !isMine, !Set(bare).isDisjoint(with: ["her", "his", "their", "they", "she", "he"]) { isAboutSomeoneElse = true }
+        words = content.filter { !Self.stopWords.contains($0) }
+        possessives.formIntersection(words)
         let years = raw.compactMap { Int($0) }.filter { (1900...2100).contains($0) }
         if let index = raw.firstIndex(of: "since"), index + 1 < raw.count, let year = Int(raw[index + 1]) {
             sinceYear = year
@@ -175,11 +219,43 @@ nonisolated struct KnowledgeQuestion: Sendable {
         }
         wantsCount = lower.contains("how many")
         wantsDays = raw.contains("days")
-        wantsPast = raw.contains("old") || raw.contains("previous") || raw.contains("former") || raw.contains("earlier") || raw.contains("first")
+        let isOld = !lower.contains("how old") && !Set(bare).isDisjoint(with: Self.pastWords)
+        // They say which one, not what.
+        if isOld { words.removeAll(where: Self.pastWords.contains) }
+        wantsPast = isOld || raw.contains("first")
         wantsExpiries = (raw.contains("expire") || raw.contains("expires") || raw.contains("expiring")) && (everyone || raw.contains("documents") || raw.contains("next") || raw.contains("before"))
         asksYesNo = ["is", "was", "has", "have", "did", "does", "do", "are"].contains(raw.first ?? "")
         asksWhen = raw.first == "when" || lower.contains("what date") || lower.contains("what day")
         asksWhere = raw.first == "where"
+    }
+
+    /// Whether a word for a relative can be for this one: your daughter isn't "my son".
+    private static func canBe(_ person: KnowledgePerson, _ word: String, _ knowledge: Knowledge) -> Bool {
+        let sexes = ["husband": "M", "son": "M", "brother": "M", "wife": "F", "daughter": "F", "sister": "F"]
+        guard let sex = knowledge.topic("\(person.name)|identity|sex")?.current?.value.text.flatMap(TwoScripts.sex), ["M", "F"].contains(sex),
+              let wanted = sexes[word] ?? sexes[String(word.dropLast())] else { return true }
+        return sex == wanted
+    }
+
+    /// The people whose name is at `index`, and how many words it takes. The longest one counts: "Anna C's" isn't
+    /// Anna E's, and "Anna" can be both.
+    private static func names(from index: Int, in raw: [String], _ people: [KnowledgePerson]) -> (people: [String], count: Int) {
+        let counts = people.map { person in
+            let first = KnowledgeText.words(person.name).first
+            // The family name can be before it or after it.
+            let parts = Set(KnowledgeText.words(person.name) + KnowledgeText.words(person.fullName ?? ""))
+            var count = 0, hasFirst = false
+            for word in raw[index...] {
+                guard let part = parts.contains(word) ? word : parts.first(where: { word == $0 + "'s" || word == $0 + "s" }) else { break }
+                count += 1
+                if part == first { hasFirst = true }
+                if word != part { break }
+            }
+            // "When will" isn't about Will, but "Will's" and "Will Chen" are.
+            return hasFirst && (count > 1 || !stopWords.contains(raw[index])) ? count : 0
+        }
+        let longest = counts.max() ?? 0
+        return longest > 0 ? (zip(people, counts).filter { $0.1 == longest }.map(\.0.name), longest) : ([], 0)
     }
 }
 
@@ -229,9 +305,11 @@ nonisolated enum KnowledgeSearch {
         let words = KnowledgeTerms.expand(question.words)
         let asked = Set(question.words)
         // Household documents (leases, the marriage certificate) are everyone's.
-        let pool = question.isEveryone ? knowledge.topics : knowledge.topics.filter {
+        var pool = question.isEveryone ? knowledge.topics : knowledge.topics.filter {
             question.people.contains($0.person) || $0.person == KnowledgeBuilder.household || question.maybeOwner.contains($0.person)
+                || $0.person == knowledge.owner && $0.relative.map(question.relatives.contains) == true
         }
+        if !question.missingRelatives.isEmpty { pool = pool.filter { $0.relative.map(question.missingRelatives.contains) == true } }
         var matches: [KnowledgeMatch] = []
         for topic in pool {
             let terms = Set(topic.terms)

@@ -120,6 +120,52 @@ struct KnowledgeTests {
         #expect(ask("When did we move out of Pine Ave?").contains("30 June 2026"))
     }
 
+    /// Someone whose documents aren't here, or a word for a relative that nobody here is: yours don't answer instead.
+    @Test func aQuestionAboutSomeoneElseGetsNoAnswer() {
+        for text in ["When does my sister's passport expire?", "When does my wife's passport expire?", "When was my son born?", "When does Erik's passport expire?",
+                     "When does Annabel's passport expire?", "When was Erik born?", "When does her passport expire?", "When is my friend's birthday?",
+                     "Where did Erik live in 2021?", "When did Erik move out of Pine Ave?", "What expires next for Erik?", "How many trips abroad has Erik taken?"] {
+            let answer = RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)
+            #expect(answer == nil, "\(text) → \(answer?.text ?? "")")
+        }
+    }
+
+    @Test func aRelativesOwnDocumentsAnswerForThem() {
+        func ask(_ text: String) -> String { RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)?.text ?? "" }
+        #expect(ask("When does my husband's passport expire?") == "David’s passport expires 30 June 2027, from Passport 2017.")
+        #expect(ask("When was my daughter born?").contains("3 November 2021"))
+        #expect(ask("What expires next for my husband?").contains("30 June 2027"))
+        #expect(ask("What's my mother's name?").contains("Ingrid"), "She has no documents here, but yours name her")
+    }
+
+    @Test func aNameCountsAsAWholeAndTheLongestOneWins() {
+        let names = [("Li", "WANG"), ("Li", "WANG"), ("Anna C", "CHEN"), ("Anna E", "ERIKSSON"), ("Will", "CHEN")]
+        let knowledge = KnowledgeBuilder.build(names.enumerated().map { index, name in
+            KnowledgeDocument(id: "\(index)", kind: .passport, title: "Passport", person: name.0, fields: [.givenNames: .plain(String(name.0.prefix(4))), .surname: .plain(name.1)])
+        }, today: HouseholdFixture.today)
+        func named(_ text: String) -> [String] { KnowledgeQuestion(text, knowledge: knowledge).named.sorted() }
+        #expect(named("Anna's passport") == ["Anna C", "Anna E"])
+        #expect(named("Anna C's passport") == ["Anna C"])
+        #expect(named("the passport of Anna Eriksson") == ["Anna E"])
+        #expect(named("Annabel's passport") == [])
+        #expect(named("When will my passport expire?") == [], "Will is a name too")
+        #expect(named("Will's passport") == ["Will"])
+    }
+
+    /// Words that find a topic together with others, and don't say the same.
+    @Test func aWordThatDoesNotFitGetsNoAnswer() {
+        func ask(_ text: String, _ knowledge: Knowledge) -> String? { RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)?.text }
+        #expect(ask("What's my landlord's phone number?", knowledge) == nil, "Yours is on the lease")
+        #expect(ask("What's my doctor's phone number?", knowledge) == nil)
+        let card = KnowledgeDocument(id: "entry", kind: .other, title: "Global Entry card", person: "Li", fields: [.expiryDate: .plain("2028-03-01")])
+        let lease = KnowledgeDocument(id: "lease", kind: .lease, title: "Rental agreement", person: "Li", fields: [.leaseEndDate: .plain("2027-06-30")])
+        let other = KnowledgeBuilder.build([card, lease], today: HouseholdFixture.today)
+        #expect(ask("When does my Global Entry card expire?", other)?.contains("1 March 2028") == true)
+        #expect(ask("When does my green card expire?", other) == nil)
+        #expect(ask("When does my I-94 expire?", other) == nil)
+        #expect(ask("Who is my landlord?", other) == nil)
+    }
+
     @Test func rulesLeaveQuestionsTheyDoNotCoverToTheModel() {
         let question = KnowledgeQuestion("When was my I-485 approved?", knowledge: knowledge)
         let answer = RuleAnswerer.answer(question, in: knowledge)
@@ -147,6 +193,11 @@ struct KnowledgeTests {
         #expect(!ModelAnswerer.fitsRelation(spouse, question))
         let other = KnowledgeQuestion("When does my passport expire?", knowledge: knowledge)
         #expect(ModelAnswerer.fitsRelation(spouse, other))
+        let husband = KnowledgeQuestion("When does my husband's passport expire?", knowledge: knowledge), mine = try topic("Anna", "passport|expiryDate")
+        #expect(ModelAnswerer.fitsRelation(spouse, husband) && !ModelAnswerer.fitsRelation([mine], husband))
+        for text in ["When does my sister's passport expire?", "When does Erik's passport expire?", "When does her passport expire?"] {
+            #expect(!ModelAnswerer.fitsRelation([mine], KnowledgeQuestion(text, knowledge: knowledge)), "\(text)")
+        }
     }
 
     @Test func daysAbroadCountsWholeDaysAway() {

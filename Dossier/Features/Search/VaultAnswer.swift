@@ -76,6 +76,8 @@ nonisolated extension VaultAnswer {
         let words = text.split(separator: " ")
         guard words.count > 1, let last = words.last, text.hasSuffix(last) else { return nil }
         let start = last.lowercased()
+        // "The passport number of my son" isn't yours.
+        guard KnowledgeTerms.relation(start) == nil else { return nil }
         let isName = knowledge.people.contains { $0.name.lowercased().hasPrefix(start) }
         // From four letters on, the start of a word finds it already.
         let isWord = start.count < 4 && (KnowledgeQuestion.stopWords.contains { $0.hasPrefix(start) } || knowledge.topics.contains { $0.terms.contains { $0.hasPrefix(start) } })
@@ -88,12 +90,7 @@ private nonisolated struct VaultQuestion {
     let knowledge: Knowledge
     /// Its words as you typed them.
     private let raw: Set<String>
-    private let typed: KnowledgeQuestion
-    /// Without the words that only say whose: "my wife's birthday" is Mei's birthday.
     private let question: KnowledgeQuestion
-    /// The people it names. Empty when it doesn't say whose.
-    private let named: [String]
-    private let isMine: Bool
 
     init(_ text: String, _ knowledge: Knowledge) {
         self.knowledge = knowledge
@@ -102,24 +99,17 @@ private nonisolated struct VaultQuestion {
         let text = text.lowercased().replacingOccurrences(of: "’", with: "'")
             .replacing(#/\bhow old\b/#, with: "birthday")
             .replacing(#/\b(ssn|ss#|social(?!\s+s))/#, with: "social security number")
-        let typed = KnowledgeQuestion(text, knowledge: knowledge)
-        let raw = Set(KnowledgeText.words(text))
-        let owner = knowledge.owner?.lowercased() ?? ""
-        let isOwnerNamed = raw.contains(owner) || raw.contains(owner + "'s") || raw.contains(owner + "s")
-        // Without a name in it, the question is about the owner.
-        let named = typed.people != [knowledge.owner].compactMap { $0 } || isOwnerNamed ? typed.people : []
-        var question = typed
-        let relations = Set(knowledge.people.filter { named.contains($0.name) }.compactMap(\.relation).flatMap(KnowledgeTerms.relationWords))
-        // "Old" says which one, not what: `wantsPast` has it.
-        question.words.removeAll { relations.contains($0) || question.wantsPast && ["old", "previous", "former", "earlier"].contains($0) }
-        isMine = !raw.isDisjoint(with: ["my", "i", "mine", "me", "am", "i'm"])
+        var question = KnowledgeQuestion(text, knowledge: knowledge)
         // "Mei's name": all of it.
-        if question.words == ["name"], isMine || !named.isEmpty { question.words = ["full", "name"] }
-        (self.raw, self.typed, self.question, self.named) = (raw, typed, question, named)
+        if question.words == ["name"], question.isMine || !question.named.isEmpty { question.words = ["full", "name"] }
+        (self.raw, self.question) = (Set(KnowledgeText.words(text)), question)
     }
 
+    private var named: [String] { question.named }
+    private var isMine: Bool { question.isMine }
+
     var answer: VaultAnswer? {
-        guard !question.words.isEmpty, !isDocumentName else { return nil }
+        guard !question.words.isEmpty, !question.isAboutSomeoneElse, !isDocumentName else { return nil }
         return comingUp ?? trips ?? home ?? move ?? fact
     }
 
@@ -201,9 +191,9 @@ private nonisolated struct VaultQuestion {
             topics.append(topic)
             others.append(fact)
         }
-        // The same for the rest of the family, when you didn't say whose.
-        if named.isEmpty, !isMine {
-            for topic in knowledge.topics where topic.person != top.topic.person && Self.kind(of: topic) == Self.kind(of: top.topic) { add(topic) }
+        // The same for the others you named, or for the rest of the family when you didn't say whose.
+        for topic in knowledge.topics where topic.person != top.topic.person && Self.kind(of: topic) == Self.kind(of: top.topic) {
+            if named.isEmpty ? !isMine : named.contains(topic.person) { add(topic) }
         }
         for match in matches.dropFirst() where match.score > top.score * 0.5 && isAlsoNamed(match.topic) { add(match.topic) }
         return VaultAnswer(main: main, others: others)
@@ -213,9 +203,9 @@ private nonisolated struct VaultQuestion {
     private var matches: [KnowledgeMatch] {
         let found = fitting(question)
         guard found.isEmpty else { return found }
-        // "Passport number" when only Mei has one, or a fact about your wife in a document of yours.
-        guard (named.isEmpty && !isMine) || question.words != typed.words else { return [] }
-        var everyone = typed
+        // "Passport number" when only Mei has one.
+        guard named.isEmpty, !isMine else { return [] }
+        var everyone = question
         everyone.isEveryone = true
         return fitting(everyone)
     }
@@ -232,8 +222,7 @@ private nonisolated struct VaultQuestion {
         let asked = Set(question.words), generic = RuleAnswerer.genericWords.subtracting(["valid", "until"])
         guard !asked.isSubset(of: generic) else { return false }
         let field = Self.fieldWords(of: topic)
-        // A date isn't the answer to "birth certificate number", nor an amount to "when do I pay the rent".
-        if !asked.isDisjoint(with: Self.numberWords), topic.current?.value.isSensitive != true, field.all.isDisjoint(with: Self.numberWords.union(["id", "phone"])) { return false }
+        // An amount isn't the answer to "when do I pay the rent".
         if question.asksWhen, topic.behavior != .event, topic.current?.value.text.flatMap(KnowledgeText.date) == nil { return false }
         let name = Self.nameWords(of: topic)
         return asked.contains { word in
@@ -246,8 +235,6 @@ private nonisolated struct VaultQuestion {
             )
         }
     }
-
-    private static let numberWords: Set<String> = ["number", "numbers", "no", "num"]
 
     /// Whether another fact is about what you typed too, in these very words: "employer address" for "employer". A
     /// word like "number" isn't enough, and every other word has to be in it or in the name of its document.
@@ -308,14 +295,8 @@ private nonisolated struct VaultQuestion {
 
     /// "What expires next", "expiring": the documents that end, the next one first.
     private var comingUp: VaultAnswer? {
-        let ending: Set = ["expire", "expires", "expiring", "expiry", "expiration", "ends", "ending", "renew", "renewal"]
-        let filler: Set = ["next", "soon", "first", "end", "before", "need", "document", "documents", "card", "cards", "anything", "something", "what", "when"]
-        let words = question.words.filter { !$0.allSatisfy(\.isNumber) }
-        guard words.contains(where: ending.contains), words.allSatisfy({ ending.contains($0) || filler.contains($0) }) else { return nil }
-        let people = !named.isEmpty ? named : isMine ? [knowledge.owner].compactMap { $0 } : []
-        let facts = RuleAnswerer.upcoming(question, knowledge)
-            .filter { people.isEmpty || people.contains($0.topic.person) }
-            .prefix(4).compactMap { fact($0.topic) }
+        guard RuleAnswerer.asksWhatEnds(question) else { return nil }
+        let facts = RuleAnswerer.upcoming(question, knowledge).prefix(4).compactMap { fact($0.topic) }
         return facts.first.map { VaultAnswer(main: $0, others: Array(facts.dropFirst())) }
     }
 
@@ -359,11 +340,7 @@ private nonisolated struct VaultQuestion {
     // MARK: Writing it
 
     private func fact(_ topic: KnowledgeTopic) -> VaultFact? {
-        if question.wantsPast, topic.behavior != .identity {
-            // The one before today's, or nothing.
-            return topic.others.first { !RuleAnswerer.sameAnswer($0.value, topic.current?.value) }.map { fact(topic, $0) }
-        }
-        return RuleAnswerer.picked(from: topic, question).map { fact(topic, $0) }
+        RuleAnswerer.picked(from: topic, question).map { fact(topic, $0) }
     }
 
     private func fact(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, label: String? = nil, text: String? = nil, detail: String? = nil) -> VaultFact {

@@ -37,6 +37,8 @@ struct VaultAnswerTests {
         #expect(answer("where did I live in 2021") == "Address in 2021 = 412 Alder St, Apt 3B, Seattle, WA 98101")
         #expect(answer("birth certificate number") == "Certificate number · Emma = 2021-0047182", "Not a birth date, and hers is the only one")
         #expect(answer("david's name") == "Full name · David = DAVID LEE CHEN")
+        #expect(answer("how much rent do I pay each month") == "Monthly rent = $2,950.00", "Words that say nothing")
+        #expect(answer("when exactly should I renew my passport") == "Passport expires · Anna = 14 Mar 2029")
     }
 
     @Test func saysMoreAboutADate() throws {
@@ -88,6 +90,29 @@ struct VaultAnswerTests {
         #expect(answer("when does david's ead expire") == nil, "Only Anna has one")
         #expect(answer("david's ssn") == nil)
         #expect(answer("old lease number") == nil)
+    }
+
+    /// Your document is never the answer about someone else, not even about someone who isn't in the vault.
+    @Test func someoneElsesQuestionIsntAnsweredWithYours() throws {
+        for text in ["my sister's passport number", "passport number of my sister", "my wife's passport number", "my son's birthday", "erik's passport number", "erik passport number",
+                     "annabel's passport number", "her passport number", "my friend's address", "erik's rent", "what expires next for erik", "trips erik took since 2020",
+                     "my landlord's phone number"] {
+            #expect(answer(text) == nil, "\(text)")
+        }
+        #expect(answer("my daughter's birthday") == "Date of birth · Emma = 3 Nov 2021")
+        let his = try #require(VaultAnswer.find("what expires next for my husband", in: knowledge))
+        #expect(his.main.label == "Passport expires · David" && his.facts.allSatisfy { $0.person == "David" })
+    }
+
+    @Test func aNameThatTwoPeopleHaveIsForBoth() throws {
+        let passports = [("Li", "2030-01-01"), ("Li", "2020-01-01"), ("Anna C", "2031-02-02"), ("Anna E", "2032-03-03")].map { person, until in
+            KnowledgeDocument(id: until, kind: .passport, title: "Passport", person: person, fields: [.expiryDate: .plain(until)])
+        }
+        let knowledge = KnowledgeBuilder.build(passports, today: HouseholdFixture.today)
+        func facts(_ text: String) -> [String] { VaultAnswer.find(text, in: knowledge)?.facts.map(Self.written).sorted() ?? [] }
+        #expect(facts("when does anna's passport expire") == ["Passport expires · Anna C = 2 Feb 2031", "Passport expires · Anna E = 3 Mar 2032"])
+        #expect(facts("when does anna e's passport expire") == ["Passport expires · Anna E = 3 Mar 2032"])
+        #expect(facts("when does danna's passport expire") == [])
     }
 
     /// Every question about the household: the right answer, or none.
