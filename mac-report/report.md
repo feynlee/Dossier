@@ -1,70 +1,56 @@
 # Report from the Mac (not for merge)
 
-Tested: `c8cf351` = `59cbe09` + my three commits (`0991f7a`, `4041123`, `c579e9a`). Simulator iPhone 17, iOS 27.0, `-SampleVault`, light mode. I did not fix anything in the new look.
+Tested: `157c86b` = `fd3ed16` + my two fixes (`e8ae46e`, `4efb9c9`). Simulator iPhone 17, iOS 27.0, `-SampleVault`, light mode, Debug build.
 
-## Build
+## 1. Build
 
-- The Dossier scheme builds at the first try: 0 errors. No commit "Fix build of the Folders look" was necessary.
-- 1 warning: `Dossier/Features/Vault/DocumentActions.swift:21`, `@Entry var leavesPage`: "Storing a closure in '@Entry var leavesPage' may invalidate dependents on every update because closures may not be comparable."
+- 0 errors, 0 warnings.
+- `ac815a2` had not fixed two of the causes. I fixed them, each in its own commit:
+  - `e8ae46e`: the keyboard still moved the Vault up by 134 pt. A frame with only a largest size takes the height of its content as its smallest size. With `minHeight: 0` the Vault stays in its place. My first idea (only `maxHeight`) was not enough.
+  - `4efb9c9`: UI tests could not tap a paper in an open folder. `FolderInStack` was one accessibility container, and its front lies over the papers. The papers and the bar are containers of their own now. VoiceOver's gesture to go back is on each part.
 
-## VaultNavigationTests: 17 run, 8 passed, 9 failed
+## 2. VaultNavigationTests: 17 run, 17 passed
 
-| Test | Line | Message | Cause |
+No crash report. (`f7e40ac` had 12 passed and 5 failed, `c8cf351` had 8 passed and 9 failed.)
+
+## 3. Films of the movements
+
+For each movement: a sheet with 30 pictures per second (`motion-….jpg`) and a slit picture (`motion-…-slit.jpg`: one thin column of the screen for each 1/60 s, from left to right). In a slit picture, a red line separates opening and closing. I filmed each movement twice. "First" is the first time after a launch.
+
+| Movement | Files | In its place (within 4 pt) after | Longest time between two steps |
 |---|---|---|---|
-| testAFoldersMenu | 100 | The category's settings didn't open | A |
-| testAPullPutsTheFolderBack | 90 | Couldn't find "document Mei · EAD card C09 · 2024-05-01 to 2026-04-30" | A |
-| testOpeningADocumentInAFolderAndGoingBack | 28 | Couldn't find "document Mei · EAD card C09 · 2024-05-01 to 2026-04-30" | A |
-| testVaultShowsEveryonesDocumentsTogether | 75 | Li · Passport · 2019-03-14 to 2029-03-14 isn't in Identity | A |
-| testWhatADocumentSaysShowsUnderItsPage | 45 | Couldn't find "document Li · Medical exam I-693 · 2024-02-10" | A |
-| testTheWholeFileOpensFromThePaper | 60 | Couldn't find "document Household · Lease 88 Pine Ave · 2023-06-01 to 2024-05-31" | A |
-| testPullingDownOpensSearch | 192 | Failed to scroll to visible: "Cancel" at {342, -67.3} | B |
-| testSearchIsNotInTheToolbar | 179 | The search field shows before you ask for it | C |
-| testSearchResultsAndExpiredDocumentsOpen | 290 | A folder without a match still shows | D |
+| a. Immigration opens | `motion-folder-open`, `motion-folder-slit` | 390 ms, 370 ms | 37 ms (first, at its end), 22 ms |
+| a. Immigration closes | `motion-folder-close` | 353 ms, 355 ms | 18 ms, 25 ms |
+| b. Home opens | `motion-last-folder-open`, `motion-last-folder-slit` | 372 ms, 370 ms | 23 ms, 22 ms |
+| b. Home closes | `motion-last-folder-close` | 355 ms, 368 ms | 20 ms, 22 ms |
+| c. Pull opens the search | `motion-search-pull`, `motion-search-pull-slit` | field: 335 ms, 275 ms after the finger lifts | **103 ms (first)**, 40 ms |
+| d. Menu opens the search | `motion-search-menu`, `motion-search-menu-slit` | 247 ms, 230 ms | 22 ms, 20 ms |
+| d. Cancel | `motion-search-cancel` | 240 ms, 238 ms | 18 ms, 22 ms |
+| e. Passport's card opens | `motion-card-open`, `motion-card-slit` | 387 ms, 373 ms | 32 ms, 23 ms |
+| e. Passport's card closes | `motion-card-close` | 355 ms, 348 ms | 35 ms, 33 ms |
+| f. Pull closes a folder | `motion-folder-pull`, `motion-folder-pull-slit` | about 370 ms after the finger lifts | 47 ms when the finger lifts. Before that, it follows the finger with 8–9 pt per frame |
 
-**A. The accessibility frame of a folder is as large as the whole folder.**
-- Closed: `category Immigration` is 386 x 210 pt, but only 55 pt show. A test taps the center, and there lies a folder two places further down. "Immigration" and "Health" opened Home. "Identity" opened Immigration.
-- Open: the heading `category Home` is 386 x 707 pt and lies over the papers. A paper exists, but it is not hittable (testTheWholeFileOpensFromThePaper).
-- A finger on the visible part opens the right folder. I checked this by hand. With VoiceOver, a finger that moves over the papers can find the heading and not the paper. I did not test this with VoiceOver.
-- Idea, not tried: `.contentShape(.accessibility, …)` on the button in `FolderFront`, only as high as the label.
+**What must be true now**
 
-**B. With the keyboard up, the whole Vault moves up 134 pt. This is the most important fault.** See `search.jpg`.
-- The search field and Cancel are above the screen (y = -67 pt). You do not see what you type. A scroll puts the keyboard away, and then all is right (`search-results.jpg`).
-- It occurs with a pull and with the menu.
-- The numbers agree with this: the view of 874 pt is centered in the area between the status bar (62) and the keyboard (545). (62 + 545) / 2 - 874 / 2 = -133.5. So `.ignoresSafeArea()` after the fixed `.frame` in `VaultHome.body` has no effect for the keyboard.
-- Idea, not tried: put a flexible frame with `alignment: .top` between the fixed frame and `.ignoresSafeArea()`.
+| | Answer | Numbers |
+|---|---|---|
+| Nothing is see-through when a folder opens or closes | Yes | The strip with the name is there from the first frame and covers all that is behind it. |
+| The paper edges stay white in the closed folder | Yes | In all frames. |
+| No name lies over a paper | Folder's name: yes. **Paper's own name: no** | "Lease for 88 Pine Ave" lies on the lower edge of its paper, up to about 20 pt, for about 120 ms when the folder opens and 80 ms when it closes. |
+| The folder moves without a standstill | Yes | See the table. Before: a standstill of 80 ms and a jump. |
+| Title and tab bar come back about 0.4 s after it starts to close | Yes | Folders 430–454 ms, card 495 ms, Cancel 423 ms. They do not stop the stack. |
+| The search opens in one movement without a jump | Menu: yes. Pull: yes the second time, **no the first time after a launch** | First: it stands still for 103 ms when the finger lifts, then the stack jumps 83 pt and the field 43 pt. Second: 40 ms and 33 pt. |
+| The keyboard comes when the field is in its place | Yes | It starts 320 ms after that (first time 1180 ms) and slides up in 350–370 ms. |
+| Siri's tip does not jump and keeps its text | Yes | At 683.0–723.3 pt in each frame. In the search it moves with the stack. |
+| No strip of the card's page below the last folder | Opening: yes. Closing: a faint one | About 10 % strong, 39 pt high, for about 50 ms. |
 
-**C. The hidden search field stays in the accessibility tree**, also in an open folder, at {16, 66, 370 x 44}, over the Back button. `.accessibilityHidden(!isOn)` does not remove it. Idea, not tried: make the `TextField` only while the search is open or pulled.
+**Faults, the largest first**
 
-**D. What a search does not find stays in the accessibility tree**, with "Identity, 0 documents" and so on. The passport's card also stays. They are only transparent.
-
-## Crashes and runtime warnings
-
-- No crash. No runtime warning in the test result, and none in the log (runtime-issues, AttributeGraph, "view update", invalid frames, unsatisfiable constraints).
-
-## What I saw on the screen
-
-- The Vault, a folder, a page, the whole file, an open card and the results of a search look right and work by hand.
-- **The picture of a letter covers the title of its card** (`deck-two-cards.jpg`, `card-open-letter.jpg`). Cause: `scaledToFill` in `PagePicture` makes the picture larger than the paper, and `clipShape` in `PaperPicture` cuts at that larger size. The passport shows the same fault as a thin line in the picture.
-- The ⋯ button of an open folder goes 2 pt over the folder's top edge. On a page, its top is cut off (`paper-page.jpg`).
-- VoiceOver reads the icon of "Expired" as "Close" (`xmark.circle` without its own label).
-- While the search is open, the tab bar shows through the bottom of the keyboard (`search.jpg`).
-
-## Films of the movements (`c8cf351`, Debug build)
-
-Sheets with 30 pictures per second: `motion-card-open`, `motion-card-close`, `motion-folder-open`, `motion-paper-open`, `motion-page-pull`, `motion-folder-close`, `motion-search-pull`, `motion-search-cancel` (.jpg).
-
-Slit pictures: `motion-slits.jpg` and `motion-slit-search.jpg`. One thin column of the screen for each 1/60 s, from left to right. A smooth movement is a smooth curve. A flat part followed by a step is a standstill. `motion-slits.jpg` shows: folder opens, folder closes / card opens, card closes.
-
-The movements make sense: each part comes from its place and goes back there. Smooth: card opens, card closes, folder opens, paper opens, page follows the finger and flies back.
-
-Faults, the largest first:
-
-1. **The search opens with two standstills and jumps.** Warm: 330 ms, the stack jumps up 55 pt and the field lies over the passport's card, 250 ms, then two more jumps. The first time: 750 ms and 390 ms. The keyboard comes at once, without its slide. Probable cause, not measured: the keyboard starts in the middle of the movement and blocks the main thread. Idea: set the focus when the movement is done.
-2. **The folder closes with a standstill.** It makes one step, stands still for about 80 ms (5 frames), then jumps. The bars come back at that moment.
-3. The edges of the papers change their color. At rest they are white (`PaperEdges`). In flight they show the real top of each paper, dark green for these cards. They go back to white 1.3 s after the tap that closes the folder.
-4. The front of the folder is see-through for about 100 ms when it opens or closes. The folder behind it shows, and "Immigration" lies over "EAD card".
-5. When a card or a folder opens, the Siri tip below the stack jumps up for 2 frames.
-6. When a card opens, a strip of its page shows below the last folder for 1 or 2 frames.
+1. **Cancel: the keyboard disappears in one frame** (4 of 4 times), without its slide. Probable cause: `ac815a2` removes the text field at the moment of the tap, and iOS does not move a keyboard that has no field.
+2. The first pull after a launch: 103 ms standstill, see above. I will look for the cause in the optimized build (step 5).
+3. The falling front of Immigration shows below Home: up to 48 pt for about 80 ms when a pull closes the folder, 3–14 pt for about 50 ms when the folder opens. Cause: the front falls without the delay of the folders that lie on it, and it is as high as they are.
+4. The paper's own name lies on the paper, see above. Cause: the name is at its last place at once, but the paper is still larger.
+5. After a pull, the search field lies over the top of the passport's card for about 60 ms (21 pt), the first time about 100 ms (31 pt). The card shows through the glass.
 
 ## My step before this one
 
