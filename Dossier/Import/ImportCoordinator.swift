@@ -262,7 +262,7 @@ final class ImportCoordinator {
             let file = await Self.find(document.bookmark)
             guard !document.isGone else { continue }
             guard let resolved = file?.resolved else {
-                fail(document, Self.fileNotFound)
+                couldNotRead(document, hash: nil, wasAsked: askedToRead.remove(document.contentHash) != nil, Self.fileNotFound)
                 continue
             }
             if let refreshed = resolved.refreshed { document.bookmark = refreshed }
@@ -498,7 +498,7 @@ final class ImportCoordinator {
 
     /// Reading a file didn't work. A document that Dossier read again on its own (with newer instructions, say)
     /// keeps what was read from the same file before, and isn't tried again during this launch.
-    /// `hash` is the file's now, or nil when it didn't open. Not private: tested without a model.
+    /// `hash` is the file's now, or nil when it isn't there or doesn't open. Not private: tested without a model.
     func couldNotRead(_ document: SourceDocument, hash: String?, wasAsked: Bool, _ reason: String) {
         guard !wasAsked, hash == nil || hash == document.contentHash, !document.facts.isEmpty else { return fail(document, reason) }
         unreadable.insert(document.contentHash)
