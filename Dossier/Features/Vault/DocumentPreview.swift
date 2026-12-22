@@ -107,13 +107,21 @@ struct DocumentPreview: UIViewRepresentable {
 }
 
 /// The file of the document on screen, opened once for the page. It stays open while the preview is folded into one
-/// line, so dragging it back out doesn't read the file again. It goes with the page.
+/// line, so dragging it back out doesn't read the file again. It goes with the page, and one that shows a number also
+/// goes when Dossier locks.
 @Observable
 final class PreviewFile {
     private(set) var pdf: PDFDocument?
     private(set) var errorMessage: String?
     /// The file that `pdf` was opened from.
     @ObservationIgnored private var version: Version?
+    /// The file that the page asked for last. Nil after `close()`.
+    @ObservationIgnored private var wanted: Version?
+
+    typealias Load = (_ bookmark: Data?, _ fileName: String) async throws -> PDFDocument
+    @ObservationIgnored private let load: Load
+
+    init(load: @escaping Load = DocumentPreview.load) { self.load = load }
 
     /// A file as it was read: Edit Pages and a scan write new pages into the same file, and reading them gives the
     /// document another hash.
@@ -127,17 +135,31 @@ final class PreviewFile {
         }
     }
 
+    /// Opens the file, if its pages aren't open already. The pages on screen stay until the new ones are there.
     func open(_ version: Version, fileName: String) async {
-        if pdf != nil, let opened = self.version, version.hasPages(of: opened) {
-            self.version = version
-            return
-        }
-        do {
-            pdf = try await DocumentPreview.load(bookmark: version.bookmark, fileName: fileName)
-            self.version = version
-        } catch {
-            errorMessage = "The file can’t be opened. It may have been moved or deleted."
-        }
+        wanted = version
+        guard !hasPages(of: version) else { return }
+        let pages = try? await load(version.bookmark, fileName)
+        // Files can open in another order than they were asked for, and Dossier can lock meanwhile.
+        guard let wanted, wanted.hasPages(of: version), !hasPages(of: wanted) else { return }
+        pdf = pages
+        self.version = wanted
+        errorMessage = pages == nil ? "The file can’t be opened. It may have been moved or deleted." : nil
+    }
+
+    /// Whether the pages of this version are open. They count as this version from then on.
+    private func hasPages(of version: Version) -> Bool {
+        guard pdf != nil, let opened = self.version, version.hasPages(of: opened) else { return false }
+        self.version = version
+        return true
+    }
+
+    /// Dossier locked: pages that show a number in full don't stay in memory.
+    func close() {
+        wanted = nil
+        version = nil
+        pdf = nil
+        errorMessage = nil
     }
 }
 
@@ -152,8 +174,13 @@ struct PreviewPane: View {
     let reveal: RevealState
     let onUnlock: () -> Void
 
+    @Environment(AppLock.self) private var appLock
+
     private var isUnlocked: Bool { reveal.isUnlocked }
-    private var version: PreviewFile.Version { PreviewFile.Version(bookmark: document.bookmark, hash: document.contentHash) }
+    /// The file to have open. Nil while Dossier is locked, if it shows a number.
+    private var version: PreviewFile.Version? {
+        needsFaceID && appLock.isLocked ? nil : PreviewFile.Version(bookmark: document.bookmark, hash: document.contentHash)
+    }
 
     var body: some View {
         ZStack {
@@ -180,10 +207,27 @@ struct PreviewPane: View {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(.secondary).padding()
             } else {
-                ProgressView("Opening the file…").font(.footnote)
+                OpeningNote()
             }
         }
-        .task(id: version) { await file.open(version, fileName: document.fileName) }
+        .task(id: version) {
+            if let version { await file.open(version, fileName: document.fileName) }
+        }
         .animation(.easeOut(duration: 0.2), value: isUnlocked)
+    }
+}
+
+/// "Opening the file…". Most files open at once, so it comes only after a moment, and nothing flickers.
+private struct OpeningNote: View {
+    @State private var isShown = false
+
+    var body: some View {
+        ProgressView("Opening the file…")
+            .font(.footnote)
+            .opacity(isShown ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                isShown = true
+            }
     }
 }
