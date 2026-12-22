@@ -205,7 +205,7 @@ struct GetFactIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        SiriLog.logger.notice("Get a fact: \(fact.id, privacy: .public)")
+        SiriLog.logger.notice("Get a fact: \(fact.id, privacy: .private)")
         let knowledge = try KnowledgeSnapshot.knowledge(in: VaultStore.container.mainContext)
         // The name in the list is yours to say ("My passport expires"); Siri says "Your passport expires…".
         let spoken = knowledge.topic(fact.id).flatMap { topic in topic.current.map { KnowledgeSpeech.sentence(topic, $0, knowledge: knowledge) } } ?? fact.value
@@ -254,7 +254,8 @@ enum KnowledgeIndexer {
 }
 
 /// What Siri asked and what Dossier found, in the device log (Console › subsystem liziyue.Dossier, category Siri),
-/// to tell a question Dossier couldn't answer from one that never reached it. Names of facts only, never values.
+/// to tell a question Dossier couldn't answer from one that never reached it. The log can leave the iPhone, in a
+/// report about a problem: so your words, the names in your documents and the model's reply are private in it.
 enum SiriLog {
     static let logger = Logger(subsystem: "liziyue.Dossier", category: "Siri")
 
@@ -262,10 +263,10 @@ enum SiriLog {
         let question = KnowledgeQuestion(text, knowledge: knowledge)
         let top = KnowledgeSearch.search(question, in: knowledge, limit: 5)
             .map { "\($0.topic.person) · \($0.topic.name) (\(String(format: "%.1f", $0.score)))" }.joined(separator: "; ")
-        logger.notice("\(route, privacy: .public): \"\(text, privacy: .public)\" · owner \(knowledge.owner ?? "none", privacy: .public) · \(knowledge.topics.count) facts · about \(question.people.joined(separator: ","), privacy: .public) · top: \(top, privacy: .public)")
+        logger.notice("\(route, privacy: .public): \"\(text, privacy: .private)\" · owner \(knowledge.owner ?? "none", privacy: .private) · \(knowledge.topics.count) facts · about \(question.people.joined(separator: ","), privacy: .private) · top: \(top, privacy: .private)")
     }
 
     static func answered(_ answer: KnowledgeAnswer) {
-        logger.notice("Answered by \(answer.method.rawValue, privacy: .public), found \(answer.found) · \(answer.note ?? "", privacy: .public)")
+        logger.notice("Answered by \(answer.method.rawValue, privacy: .public), found \(answer.found) · \(answer.note ?? "", privacy: .private)")
     }
 }
