@@ -142,3 +142,15 @@ nonisolated struct DocumentPeriod: Hashable, Sendable {
     var isEmpty: Bool { from == nil && until == nil && single == nil }
     var dates: [SimpleDate] { [from, until, single].compactMap { $0 } }
 }
+
+extension SourceDocument {
+    /// Whether this document and another name different people: by their given names, or else by their birth dates.
+    func namesSomeoneElse(than other: SourceDocument) -> Bool {
+        let a = CurrentFacts(self), b = CurrentFacts(other)
+        if let x = a.text(.givenNames), let y = b.text(.givenNames) {
+            return !Reconciler.equivalent(Reconciler.normalize(x, for: .givenNames), Reconciler.normalize(y, for: .givenNames), key: .givenNames)
+        }
+        if let x = a.text(.dateOfBirth), let y = b.text(.dateOfBirth) { return x != y }
+        return false
+    }
+}

@@ -697,7 +697,7 @@ final class ImportCoordinator {
             guard !document.keptAlongside.contains(other.contentHash), !other.keptAlongside.contains(document.contentHash) else { continue }
             let match = DocumentIdentity.match(document.keys, against: other.keys)
             // Every travel history has the same keys, so a family member's looks like a newer one of yours.
-            if match != .none, document.kind == .i94, namesSomeoneElse(document, than: other) { continue }
+            if match != .none, document.kind == .i94, document.namesSomeoneElse(than: other) { continue }
             if match == .duplicate { found = (match, other); break }
             if match == .update, found == nil { found = (match, other) }
         }
@@ -705,16 +705,6 @@ final class ImportCoordinator {
         document.state = .awaitingDecision
         document.decisionRaw = found.match == .duplicate ? "duplicate" : "update"
         document.relatedHash = found.other.contentHash
-    }
-
-    /// Whether two documents name different people: by their given names, or else by their birth dates.
-    private func namesSomeoneElse(_ document: SourceDocument, than other: SourceDocument) -> Bool {
-        let a = CurrentFacts(document), b = CurrentFacts(other)
-        if let x = a.text(.givenNames), let y = b.text(.givenNames) {
-            return !Reconciler.equivalent(Reconciler.normalize(x, for: .givenNames), Reconciler.normalize(y, for: .givenNames), key: .givenNames)
-        }
-        if let x = a.text(.dateOfBirth), let y = b.text(.dateOfBirth) { return x != y }
-        return false
     }
 
     enum Decision {
