@@ -82,7 +82,10 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
 
     /// Everything that isn't open lies here, at the bottom of the screen. A page leaves less room for it.
     func tuckedY(_ order: Int, underPage: Bool) -> CGFloat {
-        screen.height - (underPage ? 62 : 91) + 7 * CGFloat(order)
+        guard order < 6 else { return screen.height + 12 }
+        return screen.height - (underPage ? 62 : 91) + 7 * CGFloat(order)
+    ///
+    /// Six of them show an edge. The others go out of the screen: the shadows of many edges add up to black.
     }
 
     func openFolderHeight(withPage: Bool) -> CGFloat {
