@@ -14,7 +14,9 @@ final class ImportCoordinator {
     /// Files you picked that Dossier can't read (Word documents…), from the last add.
     private(set) var unsupportedFiles: [String] = []
     /// Files you added that were already in the vault, from the last add.
-    private(set) var duplicates: [String] = []
+    private(set) var duplicates: [KnownFile] = []
+    /// How many of those were noticed only while they were being read, after you were told they were added.
+    private(set) var copiesFound = 0
     private(set) var lastEngine: ExtractionEngine?
     /// Files you chose to read with Private Cloud Compute when it's back, and when it said it would be.
     private(set) var waitingForCloud = 0
@@ -35,6 +37,18 @@ final class ImportCoordinator {
         rechecks < 20 ? .seconds(15) : .seconds(60)
     }
 
+    /// A file you added that was already in the vault.
+    struct KnownFile: Equatable {
+        var file: String
+        /// What the document is called in the vault.
+        var name: String
+
+        init(_ file: String, as document: SourceDocument) {
+            self.file = file
+            name = document.libraryName ?? document.title
+        }
+    }
+
     // MARK: Adding
 
     /// Adds files you picked and starts reading them. Pass the folder when the files came from a folder you
@@ -53,17 +67,19 @@ final class ImportCoordinator {
         context: ModelContext, preferPrivateCloud: Bool
     ) -> Int {
         let existing = (try? context.fetch(FetchDescriptor<SourceDocument>())) ?? []
-        let existingPaths = Set(existing.compactMap { $0.bookmark.flatMap(FileAccess.resolve)?.url.standardizedFileURL.path })
-        unsupportedFiles = []
-        duplicates = []
+        let existingPaths = Dictionary(existing.compactMap { document in
+            document.bookmark.flatMap(FileAccess.resolve).map { ($0.url.standardizedFileURL.path, document) }
+        }, uniquingKeysWith: { first, _ in first })
+        dismissUnsupported()
+        dismissDuplicates()
         var added = 0
         for url in urls {
             guard FileAccess.isReadable(url) else {
                 unsupportedFiles.append(url.lastPathComponent)
                 continue
             }
-            guard !existingPaths.contains(url.standardizedFileURL.path) else {
-                duplicates.append(url.lastPathComponent)
+            if let known = existingPaths[url.standardizedFileURL.path] {
+                duplicates.append(KnownFile(url.lastPathComponent, as: known))
                 continue
             }
             do {
@@ -85,6 +101,25 @@ final class ImportCoordinator {
         try? context.save()
         start(context: context, preferPrivateCloud: preferPrivateCloud)
         return added
+    }
+
+    /// Closes the message about files Dossier can't read.
+    func dismissUnsupported() {
+        unsupportedFiles = []
+    }
+
+    /// Closes the message about files that were already in the vault.
+    func dismissDuplicates() {
+        duplicates = []
+        copiesFound = 0
+    }
+
+    /// Whether the vault has this very file, byte for byte, and can still open its own. Asked before a copy is
+    /// saved, so you don't choose a place for a file you already have.
+    func hasFile(_ url: URL, context: ModelContext) async -> Bool {
+        guard let hash = try? await Self.load(url).hash else { return false }
+        let found = try? context.fetch(FetchDescriptor<SourceDocument>(predicate: #Predicate { $0.contentHash == hash })).first
+        return found.map { !$0.isGone && !$0.sourceMissing && $0.state != .failed } ?? false
     }
 
     /// Reads a document again from its file.
@@ -197,7 +232,7 @@ final class ImportCoordinator {
             let file = await Self.find(document.bookmark)
             guard !document.isGone else { continue }
             guard let resolved = file?.resolved else {
-                fail(document, "The file can’t be found. It may have been moved or deleted.")
+                fail(document, Self.fileNotFound)
                 continue
             }
             if let refreshed = resolved.refreshed { document.bookmark = refreshed }
@@ -221,17 +256,7 @@ final class ImportCoordinator {
                 let loaded = try await Self.load(resolved.url)
                 guard !document.isGone else { continue }
                 if let other = documents.first(where: { $0 !== document && $0.contentHash == loaded.hash && !$0.isGone }) {
-                    // An exact copy of a file already in the vault, in another place. Ask which file to keep
-                    // as the source; there's nothing new to read.
-                    document.state = .awaitingDecision
-                    document.decisionRaw = "duplicate"
-                    document.relatedHash = other.contentHash
-                    document.kindRaw = other.kindRaw
-                    document.title = other.title
-                    // Kept for "Use New File", so a later change to this file is noticed.
-                    document.fileSize = info?.size ?? 0
-                    document.fileModifiedAt = info?.modified
-                    try? context.save()
+                    if settle(document, sameAs: other, info: info, context: context) { queue.append(other) }
                     continue
                 }
                 let pages = try await PageReader.read(loaded.data, fileName: document.fileName)
@@ -504,6 +529,61 @@ final class ImportCoordinator {
 
     // MARK: Same document, several files
 
+    /// Settles a file that is, byte for byte, one that's already in the vault, in another place. There's nothing
+    /// new to read and nothing to ask: the file you just added is let go, and the document in the vault stays
+    /// with everything you confirmed. It gets the new file only when its own is gone. Returns whether that
+    /// document must be read again, because reading it failed.
+    func settle(_ copy: SourceDocument, sameAs other: SourceDocument, info: FileAccess.Info?, context: ModelContext) -> Bool {
+        // The new file's own size and date, so a later change to it is noticed.
+        copy.fileSize = info?.size ?? 0
+        copy.fileModifiedAt = info?.modified
+        guard copy.contentHash.hasPrefix(SourceDocument.pendingPrefix) else {
+            // Not a new file: a document of its own, whose file now holds another document's pages. Ask which
+            // file to keep. What it showed when it was read is gone, and so is the hash of that.
+            Self.rehash(copy, to: "\(SourceDocument.pendingPrefix)\(UUID().uuidString)", context: context)
+            copy.state = .awaitingDecision
+            copy.decisionRaw = "duplicate"
+            copy.relatedHash = other.contentHash
+            copy.kindRaw = other.kindRaw
+            copy.title = other.title
+            try? context.save()
+            return false
+        }
+        duplicates.append(KnownFile(copy.fileName, as: other))
+        copiesFound += 1
+        let hadFailed = other.state == .failed
+        if other.sourceMissing || (hadFailed && other.failureReason == Self.fileNotFound) {
+            moveFile(of: copy, to: other, context: context)
+        } else {
+            context.delete(copy)
+        }
+        if hadFailed {
+            other.state = .queued
+            other.failureReason = nil
+        }
+        try? context.save()
+        return hadFailed
+    }
+
+    /// Why a document failed whose file isn't there.
+    static let fileNotFound = "The file can’t be found. It may have been moved or deleted."
+
+    /// Makes one document's file the source of another with the same content, and removes the first. The facts,
+    /// and anything you confirmed, stay.
+    private func moveFile(of document: SourceDocument, to other: SourceDocument, context: ModelContext) {
+        let (bookmark, name, size, modified, hash) = (document.bookmark, document.fileName, document.fileSize, document.fileModifiedAt, document.contentHash)
+        context.delete(document)
+        try? context.save()
+        other.bookmark = bookmark
+        other.fileName = name
+        other.fileSize = size
+        other.fileModifiedAt = modified
+        // An exact copy has no hash of its own ("pending-…"): the content is the same, so keep the hash.
+        if !hash.hasPrefix(SourceDocument.pendingPrefix) { Self.rehash(other, to: hash, context: context) }
+        other.sourceMissing = false
+        other.missingAcknowledged = false
+    }
+
     /// Compares a newly read document with the rest of the vault. A duplicate or an update waits for you to
     /// choose; a renewal (same number, new dates) is simply another document.
     private func classify(_ document: SourceDocument, among documents: [SourceDocument]) {
@@ -543,17 +623,7 @@ final class ImportCoordinator {
             context.delete(document)
         case .useNewFile:
             if let other {
-                // Same content, so the facts (and anything you confirmed) stay; only the source changes.
-                let (bookmark, name, size, modified, hash) = (document.bookmark, document.fileName, document.fileSize, document.fileModifiedAt, document.contentHash)
-                context.delete(document)
-                try? context.save()
-                other.bookmark = bookmark
-                other.fileName = name
-                other.fileSize = size
-                other.fileModifiedAt = modified
-                // An exact copy has no hash of its own ("pending-…"): the content is the same, so keep the hash.
-                if !hash.hasPrefix(SourceDocument.pendingPrefix) { Self.rehash(other, to: hash, context: context) }
-                other.sourceMissing = false
+                moveFile(of: document, to: other, context: context)
             } else {
                 finishDecision(document)
             }
@@ -620,8 +690,8 @@ final class ImportCoordinator {
             await KnowledgeIndexer.clear()
         }
         FolderAccess.forgetLegacyFolders()
-        unsupportedFiles = []
-        duplicates = []
+        dismissUnsupported()
+        dismissDuplicates()
         lastEngine = nil
     }
 
