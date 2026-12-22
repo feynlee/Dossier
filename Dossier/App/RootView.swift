@@ -32,6 +32,8 @@ struct RootView: View {
         .modifier(IncomingFilesModifier(incoming: incoming, isLocked: lock.isLocked && isSetUp))
         .environment(incoming)
         .onAppear {
+            // The first frame goes to the screen right after this.
+            DispatchQueue.main.async { Speed.end(.firstFrame) }
             if !hasOnboarded, !documents.isEmpty || FolderAccess.hasLegacyFolders { hasOnboarded = true }
             if !isSetUp { lock.release() }
             updateCover()

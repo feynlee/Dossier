@@ -87,6 +87,8 @@ struct VaultFacts {
     static func read(_ documents: [SourceDocument]) async -> VaultFacts? {
         guard !Task.isCancelled else { return nil }
         if let last, last.isCurrent(for: documents) { return last }
+        let mark = Speed.start(.facts)
+        defer { mark.end() }
         var facts: [ObjectIdentifier: CurrentFacts] = [:]
         var turns = VaultTurns()
         for start in stride(from: 0, to: documents.count, by: fetchCount) {

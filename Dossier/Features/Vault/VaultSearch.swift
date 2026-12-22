@@ -50,6 +50,8 @@ final class VaultSearch {
         // Letters typed one right after the other are searched once. The first one doesn't wait.
         if found != nil { try? await Task.sleep(for: .milliseconds(80)) }
         guard !Task.isCancelled else { return }
+        let mark = Speed.start(.search)
+        defer { mark.end() }
         let text = await text()
         guard !Task.isCancelled else { return }
         let found = await text.documents(with: query)
