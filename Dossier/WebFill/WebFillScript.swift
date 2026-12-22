@@ -128,12 +128,21 @@ nonisolated enum WebFillScript {
             }
             return '';
         };
+        // The nearest row above without fields. A long table has one for all its rows, so it's looked for once.
+        const titleRows = new Map();
+        const titleRowOf = (row) => {
+            if (!titleRows.has(row)) {
+                let above = row.previousElementSibling;
+                while (above && holds(above) && !titleRows.has(above)) above = above.previousElementSibling;
+                titleRows.set(row, titleRows.has(above) ? titleRows.get(above) : above);
+            }
+            return titleRows.get(row);
+        };
         // In a table: the top cell of the field's column.
         const columnTitle = (el) => {
             const cell = el.closest('td'), row = cell && cell.parentElement, head = cell && cell.closest('table').tHead;
-            for (let above = row && row.previousElementSibling; above; above = above.previousElementSibling) {
-                if (!holds(above)) return textOf(above.children[cell.cellIndex]);
-            }
+            const titles = row && titleRowOf(row);
+            if (titles) return textOf(titles.children[cell.cellIndex]);
             return head && head.rows.length && !head.contains(cell) ? textOf(head.rows[head.rows.length - 1].cells[cell.cellIndex]) : '';
         };
         const wordsAround = (el) => {
