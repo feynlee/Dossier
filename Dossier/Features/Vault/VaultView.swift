@@ -37,6 +37,7 @@ private struct VaultScreen: View {
     @State private var selection = Set<PersistentIdentifier>()
     /// How much larger than usual text is, in percent.
     @ScaledMetric(relativeTo: .headline) private var text: CGFloat = 100
+    @ScaledMetric(relativeTo: .subheadline) private var smallText: CGFloat = 100
 
     private var isSelecting: Bool { actions.selecting != nil }
 
@@ -79,7 +80,7 @@ private struct VaultScreen: View {
                 height: geometry.size.height + insets.top + insets.bottom
             ),
             // Held sideways, an iPhone has no status bar, and iOS puts the bar with the title a little lower than the top.
-            top: max(insets.top, 24), text: min(max(text / 100, 1), 1.6)
+            top: max(insets.top, 24), text: min(max(text / 100, 1), 1.6), smallText: max(smallText / 100, 1)
         )
     }
 

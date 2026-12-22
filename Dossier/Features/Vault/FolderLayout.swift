@@ -43,6 +43,8 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
     var top: CGFloat
     /// How much larger than usual text is (Dynamic Type). Heights with a line of text in them grow with it.
     var text: CGFloat = 1
+    /// The same for two lines of small text, as far as it goes: what comes after them must not lie on the second line.
+    var smallText: CGFloat = 1
 
     /// On a wide screen, the stack keeps about the width of a large iPhone.
     var width: CGFloat { min(screen.width, 540) }
@@ -150,7 +152,7 @@ nonisolated struct FolderStack: Equatable, Sendable {
         lines == 0 ? 0 : CGFloat(lines) * lineHeight(metrics) + 8
     }
 
-    static func lineHeight(_ metrics: VaultMetrics) -> CGFloat { (46 * metrics.text).rounded() }
+    static func lineHeight(_ metrics: VaultMetrics) -> CGFloat { (11 + 35 * metrics.smallText).rounded() }
 
     // MARK: At rest
 
@@ -232,12 +234,12 @@ nonisolated struct PaperGrid: Equatable, Sendable {
     init(_ groups: [Group], metrics: VaultMetrics, columns: Int = 2) {
         let columns = max(columns, 1)
         let width = ((metrics.folderWidth - 2 * Self.margin - CGFloat(columns - 1) * Self.gap) / CGFloat(columns)).rounded(.down)
-        let caption = Self.captionGap + 47 * metrics.text
+        let caption = Self.captionGap + 35 * metrics.smallText + 12
         var frames: [CGRect] = [], headings: [Heading] = [], top = metrics.folderBar
         for group in groups where !group.aspects.isEmpty {
             if let title = group.title {
                 headings.append(Heading(title: title, y: top))
-                top += 34 * metrics.text
+                top += 18 * metrics.smallText + 16
             }
             var ends = [CGFloat](repeating: top, count: columns)
             for aspect in group.aspects {

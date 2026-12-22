@@ -96,6 +96,12 @@ private struct FolderFront: View {
 
     /// The height of its name.
     @ScaledMetric(relativeTo: .headline) private var nameHeight: CGFloat = 22
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// An open folder has a button on each side, so the name and the number go this far towards each other.
+    private static let shift: CGFloat = 46
+    /// With very large text only the name is there, and it ends 6 points before the More button.
+    private static let roomAfterLargeName: CGFloat = shift + VaultMetrics.folderButtonX + 44 + 6 - 16
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -137,30 +143,36 @@ private struct FolderFront: View {
     }
 
     private var label: some View {
-        HStack(spacing: 0) {
+        let isLarge = typeSize.isAccessibilitySize, hasPill = isTargeted || folder.ends != nil
+        return HStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: style.symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .frame(width: 22)
-                Text(folder.category).font(.headline).lineLimit(1)
+                // A long name has the size that fits in the open folder, also in the closed one: it only moves.
+                Text(folder.category).font(.headline).lineLimit(1).minimumScaleFactor(isLarge ? 0.5 : 0.8)
             }
             .modifier(NameColor(isOpen: isOpen, style: style))
             // Next to the Back button of the open folder.
-            .offset(x: isOpen ? 46 : 0)
-            Spacer(minLength: 8)
-            if isTargeted {
-                Pill("Move here", symbol: "arrow.down", color: style.flap)
-            } else if let ends = folder.ends {
-                Pill("Ends \(ends)", symbol: "clock", color: Pill.warning)
-                    .opacity(isOpen ? 0 : 1)
+            .offset(x: isOpen ? Self.shift : 0)
+            Spacer(minLength: isLarge ? 0 : hasPill ? 8 : 2 * Self.shift + 8)
+            HStack(spacing: 10) {
+                if isTargeted {
+                    Pill("Move here", symbol: "arrow.down", color: style.flap)
+                } else if let ends = folder.ends {
+                    Pill("Ends \(ends)", symbol: "clock", color: Pill.warning)
+                        .opacity(isOpen ? 0 : 1)
+                }
+                Text("\(folder.count)")
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .contentTransition(.numericText(value: Double(folder.count)))
+                    .modifier(NameColor(isOpen: isOpen, style: style))
+                    // Left of the More button. There is no room for it next to a very large name.
+                    .offset(x: isOpen ? -Self.shift : 0)
+                    .opacity(isOpen && isLarge ? 0 : 1)
             }
-            Text("\(folder.count)")
-                .font(.callout.weight(.semibold).monospacedDigit())
-                .contentTransition(.numericText(value: Double(folder.count)))
-                .modifier(NameColor(isOpen: isOpen, style: style))
-                .padding(.leading, 10)
-                // Left of the More button.
-                .offset(x: isOpen ? -46 : 0)
+            .padding(.leading, hasPill ? 0 : 10)
+            .frame(minWidth: isLarge ? Self.roomAfterLargeName : nil, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.top, VaultMetrics.nameY)
@@ -227,6 +239,8 @@ private struct Pill: View {
     let symbol: String
     let color: Color
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     init(_ text: String, symbol: String, color: Color) {
         self.text = text
         self.symbol = symbol
@@ -236,7 +250,8 @@ private struct Pill: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: symbol).imageScale(.small)
-            Text(text).lineLimit(1)
+            // Very large words would push the folder's name away. VoiceOver says them with the name.
+            if !typeSize.isAccessibilitySize { Text(text).lineLimit(1) }
         }
         .font(.footnote.weight(.semibold))
         .foregroundStyle(color)
@@ -264,19 +279,25 @@ private struct FoundLines: View {
     let metrics: VaultMetrics
     let onOpen: (VaultPaper) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Like the folder's own symbol, it keeps its size with large text. The text needs the room.
+    private static let symbolFont = Font.system(size: 13, weight: .semibold)
+
     var body: some View {
         VStack(spacing: 0) {
             ForEach(papers) { paper in
                 Button { onOpen(paper) } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: paper.kind.symbol).font(.footnote.weight(.semibold)).frame(width: 22)
+                        Image(systemName: paper.kind.symbol).font(Self.symbolFont).frame(width: 22)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(paper.title).font(.subheadline.weight(.semibold))
                             Text(paper.subtitle).font(.footnote).opacity(0.85)
                         }
                         .lineLimit(1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 1)
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).opacity(0.7)
+                        Image(systemName: "chevron.right").font(Self.symbolFont).opacity(0.7)
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
@@ -551,6 +572,8 @@ private struct PaperInFolder: View {
 private struct Caption: View {
     let paper: VaultPaper
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(paper.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
@@ -558,7 +581,7 @@ private struct Caption: View {
                 .font(paper.tone == .plain ? .footnote : .footnote.weight(.semibold))
                 .foregroundStyle(paper.tone.color)
                 // "Mei · Until 30 Sep 2026" is a little too wide for some papers.
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.7 : 0.85)
         }
         .lineLimit(1)
     }
