@@ -9,8 +9,8 @@ struct FillSystem {
     var extensionReport: () -> (lastSeen: Date?, hasAllSites: Bool?)
     /// Opens Dossier's own page in Settings › Apps › Safari › Extensions.
     var openExtensionPage: () async throws -> Void
-    /// Dossier's switch in Settings › General › AutoFill & Passwords.
-    var isAutoFillOn: () async -> Bool
+    /// Dossier's switch in Settings › General › AutoFill & Passwords. Nil when iOS doesn't answer.
+    var isAutoFillOn: () async -> Bool?
     /// Apple's alert in the app, which turns that switch on. False when you say no, or iOS doesn't ask.
     var requestAutoFill: () async -> Bool
     /// Opens Settings › General › AutoFill & Passwords.
@@ -105,7 +105,8 @@ final class FillSetup {
         status.update(isEnabled: isExtensionOn, lastSeen: report.lastSeen, hasAllSites: report.hasAllSites)
         // Only what changed, so nothing redraws each time Dossier opens.
         if status != safari { safari = status }
-        let apps: OtherAppsFillState = isAutoFillOn ? .on : .off
+        // Without an answer, what iOS said last still counts.
+        let apps: OtherAppsFillState = isAutoFillOn.map { $0 ? .on : .off } ?? otherApps
         if apps != otherApps, !isAsking { otherApps = apps }
         if let trip {
             returns += 1

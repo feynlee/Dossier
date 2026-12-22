@@ -1,6 +1,7 @@
 import AuthenticationServices
 import Foundation
 import SafariServices
+import Synchronization
 
 extension FillSystem {
     /// Dossier's Safari extension, by its bundle identifier.
@@ -32,11 +33,32 @@ extension FillSystem {
         }
     }
 
-    private static func askAutoFill() async -> Bool {
+    /// Nil when iOS doesn't answer in time. Without its helper for AutoFill, which the simulator doesn't have,
+    /// it never calls the handler, and the guide would wait for ever.
+    private static func askAutoFill() async -> Bool? {
         await withCheckedContinuation { continuation in
-            ASCredentialIdentityStore.shared.getState { state in
-                continuation.resume(returning: state.isEnabled)
+            let answer = FirstAnswer(continuation)
+            ASCredentialIdentityStore.shared.getState { answer.give($0.isEnabled) }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                answer.give(nil)
             }
+        }
+    }
+}
+
+/// Hands on the first answer only: a continuation can't take a second one.
+nonisolated private final class FirstAnswer: Sendable {
+    private let waiting: Mutex<CheckedContinuation<Bool?, Never>?>
+
+    init(_ continuation: CheckedContinuation<Bool?, Never>) {
+        waiting = Mutex(continuation)
+    }
+
+    func give(_ answer: Bool?) {
+        waiting.withLock {
+            $0?.resume(returning: answer)
+            $0 = nil
         }
     }
 }

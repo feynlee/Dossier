@@ -86,6 +86,7 @@ struct FillSetupTests {
         /// What happens before iOS answers about the Safari extension.
         var beforeExtension: () async -> Void = {}
         var isAutoFillOn = false
+        var answersAboutAutoFill = true
         var saysYesToApple = true
         var asked = 0
         /// What happens while Apple's alert is up.
@@ -107,7 +108,7 @@ struct FillSetupTests {
             },
             extensionReport: { (phone.lastSeen, phone.hasAllSites) },
             openExtensionPage: { try open() },
-            isAutoFillOn: { phone.isAutoFillOn },
+            isAutoFillOn: { phone.answersAboutAutoFill ? phone.isAutoFillOn : nil },
             requestAutoFill: {
                 phone.asked += 1
                 await phone.whileAsking()
@@ -187,6 +188,22 @@ struct FillSetupTests {
         await setup.refresh()
         #expect(setup.safari.state == .onEverywhere)
         #expect(setup.isAllOn)
+    }
+
+    /// Without its helper for AutoFill, iOS doesn't answer. Safari's switch shows all the same.
+    @Test func withoutAnAnswerAboutAutoFillTheLastOneCounts() async {
+        phone.answersAboutAutoFill = false
+        let setup = setup()
+        await setup.refresh()
+        #expect(setup.isLoaded)
+        #expect(setup.safari.state == .off)
+        #expect(setup.otherApps == .unknown)
+        phone.answersAboutAutoFill = true
+        phone.isAutoFillOn = true
+        await setup.refresh()
+        phone.answersAboutAutoFill = false
+        await setup.refresh()
+        #expect(setup.otherApps == .on)
     }
 
     @Test func oneTapTurnsOnOtherApps() async {
