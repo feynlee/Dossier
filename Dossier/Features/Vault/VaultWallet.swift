@@ -181,7 +181,8 @@ struct WalletCard: View {
                 details
             }
             .padding(.horizontal, 16)
-            .padding(.top, 5)
+            // Behind the papers of the first folder, when only the top row shows.
+            .padding(.top, 12)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
