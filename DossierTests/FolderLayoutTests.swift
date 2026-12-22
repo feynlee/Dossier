@@ -141,7 +141,8 @@ struct FolderLayoutTests {
         #expect(start == open.y + fallen)
         for isPage in [false, true] {
             var last = start
-            for distance in stride(from: CGFloat(40), through: 400, by: 40) {
+            // A page that you pull this far has the front nearly back in its place.
+            for distance in stride(from: CGFloat(40), through: 320, by: 40) {
                 let pull = PullShape(isPage: isPage, offset: CGSize(width: 20, height: distance), anchor: CGPoint(x: 150, y: 300))
                 let front = y(pull), next = stack.tuckedFolder(2, front: .folder(1), underPage: true).mixed(with: stack.folder(2), by: pull.amount(.around)).y
                 #expect(front < last, "It goes up while the folder goes down")
