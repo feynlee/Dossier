@@ -34,6 +34,8 @@ struct CardInStack: View {
             .onTapGesture { actions.open(card, stage: stage) }
             .gesture(reorder)
             .accessibilityElement(children: .combine)
+            // Only the part that shows: the next card or a folder lies on the rest.
+            .contentShape(.accessibility, Rectangle().size(width: metrics.cardWidth, height: isLast ? metrics.cardHeight * FolderStack.lastCard : metrics.peek))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("card \(card.name)")
             .accessibilityHint("Opens the document. Touch and hold, then drag, to move the card.")
@@ -52,7 +54,7 @@ struct CardInStack: View {
             .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
             .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
             .allowsHitTesting(!isAside && !isAway)
-            .accessibilityHidden(isAside || isAway)
+            .accessibilityHidden(isAside || isAway || place.opacity == 0)
     }
 
     /// Touch and hold, then drag. A UIKit long press, so the Vault still scrolls when you drag a card

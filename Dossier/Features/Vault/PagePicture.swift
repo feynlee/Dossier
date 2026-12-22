@@ -33,16 +33,19 @@ struct PagePicture<Placeholder: View>: View {
 
     var body: some View {
         let request = Request(source: source, size: size, locks: locks)
-        ZStack {
-            if let image = shown(for: request) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .transition(.opacity)
-            } else {
-                placeholder
+        // A page that is taller than the frame shows its top. As an overlay, it can't make the frame larger.
+        Color.clear
+            .overlay(alignment: .top) {
+                if let image = shown(for: request) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .transition(.opacity)
+                } else {
+                    placeholder
+                }
             }
-        }
+            .clipped()
         .task(id: request) {
             guard loaded?.request != request else { return }
             // A picture that takes the place of the same page in another size doesn't fade in.

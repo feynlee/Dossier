@@ -99,7 +99,7 @@ struct MainTabView: View {
             Tab("Personal", systemImage: "person.crop.circle") {
                 PersonalView()
             }
-            Tab("Vault", systemImage: "person.text.rectangle") {
+            Tab("Vault", systemImage: "folder") {
                 VaultView()
             }
             Tab("Timeline", systemImage: "clock") {

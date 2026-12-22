@@ -16,9 +16,9 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// Closes the page of a document that is open in the Vault, and then runs the action. Nil on a page that was
-    /// pushed: that one closes with `dismiss`.
-    @Entry var leavesPage: ((_ then: @escaping () -> Void) -> Void)?
+    /// The Vault's stage, on the page of a document that is open there: going back closes the page. Nil on a page that
+    /// was pushed: that one closes with `dismiss`.
+    @Entry var pageStage: VaultStage?
 }
 
 private struct RemoveDocumentsModifier: ViewModifier {
@@ -27,7 +27,7 @@ private struct RemoveDocumentsModifier: ViewModifier {
     let onRemove: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.leavesPage) private var leavesPage
+    @Environment(\.pageStage) private var pageStage
     @Environment(ImportCoordinator.self) private var importer
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
@@ -53,8 +53,8 @@ private struct RemoveDocumentsModifier: ViewModifier {
                 let removed = documents
                 let everything = removesEverything
                 documents = []
-                if leavingScreen, let leavesPage {
-                    leavesPage { remove(removed, everything: everything) }
+                if leavingScreen, let pageStage {
+                    pageStage.back { remove(removed, everything: everything) }
                 } else if leavingScreen {
                     dismiss()
                     Task {
@@ -115,7 +115,10 @@ struct EmptyVault: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Add your documents", systemImage: "doc.badge.plus")
+            VStack(spacing: 20) {
+                StackDrawing()
+                Text("Add your documents")
+            }
         } description: {
             Text("Scan your passport, green card, visa, lease or travel records with the camera, or choose files from iCloud Drive. Dossier reads only what you add and never changes your files.")
         } actions: {

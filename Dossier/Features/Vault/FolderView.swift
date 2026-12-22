@@ -53,7 +53,8 @@ struct FolderInStack: View {
             return true
         } isTargeted: { isTargeted = $0 && !isOpen && !isAside }
         .accessibilityElement(children: .contain)
-        .accessibilityHidden(isAside)
+        // Also the folders in which a search found nothing: they are still there, but nobody sees them.
+        .accessibilityHidden(isAside || place.opacity == 0)
         .accessibilityAction(.escape) { stage.back() }
     }
 }
@@ -86,6 +87,8 @@ private struct FolderFront: View {
             }
             .buttonStyle(PressedFolder())
             .allowsHitTesting(!isOpen)
+            // Only the part with its name: the next folder lies on the rest, and in an open folder the papers.
+            .contentShape(.accessibility, Rectangle().size(width: metrics.folderWidth, height: isOpen ? metrics.folderBar : metrics.pitch))
             .accessibilityLabel(spoken)
             .accessibilityAddTraits(isOpen ? .isHeader : [])
             .accessibilityRemoveTraits(isOpen ? .isButton : [])
@@ -140,6 +143,7 @@ private struct FolderFront: View {
         .foregroundStyle(isOpen ? style.tint : .white)
         .padding(.horizontal, 16)
         .padding(.top, 23)
+        .offset(y: isOpen ? VaultMetrics.openNameY : 0)
         .frame(width: metrics.folderWidth, alignment: .leading)
         .contentShape(Rectangle())
     }

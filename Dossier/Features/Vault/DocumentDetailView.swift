@@ -143,6 +143,12 @@ private struct DocumentScreen: View {
         }
         .sensoryFeedback(.success, trigger: copies)
         .task(id: document.bookmark) { source = await SourceFile.load(document.bookmark) }
+        // The file is open before you tap the paper. Only after the page landed: what moves comes first.
+        .task(id: PreviewFile.Version(document)) {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, canShowFile, document.bookmark != nil else { return }
+            await file.open(PreviewFile.Version(document), fileName: document.fileName)
+        }
         // Only the note on a document that was read on this iPhone needs it.
         .task(id: document.engine) {
             if document.engine == .onDevice { cloudStatus = await DocumentExtractor.checkPrivateCloud() }
@@ -232,7 +238,7 @@ private struct DocumentScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 4) {
-                if let symbol = tone.symbol { Image(systemName: symbol) }
+                if let symbol = tone.symbol { Image(systemName: symbol).accessibilityHidden(true) }
                 Text(text)
             }
             .font(.subheadline)
@@ -533,7 +539,7 @@ private struct DocumentScreen: View {
             .sheet(isPresented: $showingDecision) { DocumentDecisionSheet(document: document) }
             .sheet(isPresented: $isPlacing) { LibraryPlacementSheet(document: document) }
             .readAgainSheet($readingAgain)
-            .environment(\.leavesPage, flight.map { flight in { flight.stage.back(then: $0) } })
+            .environment(\.pageStage, flight?.stage)
     }
 
     private func addFileActions(to content: some View) -> some View {

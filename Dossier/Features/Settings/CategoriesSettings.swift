@@ -369,9 +369,9 @@ struct RefileSheet: View {
                             .controlSize(.large)
                             .tint(Color.dsTintFill)
                             .accessibilityIdentifier("refile move")
-                            Button("Keep Current Shelves") {
+                            Button("Keep Current Folders") {
                                 Task {
-                                    await organizer.keepCurrentShelves(context: modelContext)
+                                    await organizer.keepCurrentFolders(context: modelContext)
                                     dismiss()
                                 }
                             }

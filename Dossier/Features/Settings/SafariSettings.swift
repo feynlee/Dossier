@@ -49,7 +49,7 @@ struct SafariSettingsView: View {
                         // Their copy goes at once.
                         if !on { AutoFillStore.save(nil as AutoFillStore.Family?) }
                     })) {
-                        TileRow(symbol: "person.2", badge: nil, title: "Family members’ details", subtitle: "Fill a form for someone else in your vault")
+                        TileRow(symbol: "person.2", badge: nil, title: "Fill for someone else", subtitle: "A family member with documents in your vault")
                     }
                     .accessibilityIdentifier("safari share family")
                 } footer: {

@@ -9,8 +9,8 @@ struct ProfileView: View {
     var title = "Personal information"
     /// The line under the title. When there's none, the tip is under the first section instead.
     var subtitle: String? = nil
-    /// Opens a document, on the given field when there is one.
-    var open: (ProfileSource) -> Void = { _ in }
+    /// Opens a document that shows this value, on its field when there is one.
+    var open: (ProfileSource, ProfileItem) -> Void = { _, _ in }
 
     @Environment(\.modelContext) private var modelContext
     @State private var maker = ProfilePageMaker()
