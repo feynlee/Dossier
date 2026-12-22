@@ -43,9 +43,11 @@ struct TimelineListView: View {
             } header: {
                 HStack(alignment: .firstTextBaseline) {
                     Text(String(selectedYear)).font(.title2.bold()).foregroundStyle(.primary).textCase(nil)
+                        .contentTransition(.numericText(value: Double(selectedYear)))
                     Spacer()
                     let days = timeline.daysAbroad(in: selectedYear)
                     Text(days == 1 ? "1 day abroad" : "\(days) days abroad").textCase(nil)
+                        .contentTransition(.numericText(value: Double(days)))
                 }
             }
         }

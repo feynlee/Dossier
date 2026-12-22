@@ -7,12 +7,14 @@ struct PersonalView: View {
     /// One document at most: this is the first screen, and it only needs to know whether there is any.
     @Query(RootView.anyDocument) private var documents: [SourceDocument]
     @State private var path: [PersonalRoute] = []
+    @Namespace private var sources
 
     var body: some View {
         NavigationStack(path: $path) {
-            ProfileView(title: "Personal", subtitle: "From your documents. Tap a value to copy it.") { source in
-                path.append(PersonalRoute(document: source.id, fact: source.fact))
+            ProfileView(title: "Personal", subtitle: "From your documents. Tap a value to copy it.") { source, item in
+                path.append(PersonalRoute(document: source.id, fact: source.fact, item: item.id))
             }
+            .environment(\.profileSources, sources)
             .overlay {
                 if documents.isEmpty {
                     ContentUnavailableView {
@@ -23,7 +25,10 @@ struct PersonalView: View {
                 }
             }
             .screenCheck(reason: "Show your personal details")
-            .navigationDestination(for: PersonalRoute.self) { PersonalDocument(route: $0) }
+            // The document grows out of the source you tapped. Pull it down, as in the Vault, and it goes back there.
+            .navigationDestination(for: PersonalRoute.self) { route in
+                PersonalDocument(route: route).navigationTransition(.zoom(sourceID: route.item, in: sources))
+            }
         }
     }
 }
@@ -52,4 +57,6 @@ private struct PersonalDocument: View {
 struct PersonalRoute: Hashable {
     var document: PersistentIdentifier
     var fact: PersistentIdentifier?
+    /// The value whose source you tapped.
+    var item: ProfileItem.ID
 }

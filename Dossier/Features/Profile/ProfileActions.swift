@@ -16,8 +16,8 @@ final class ProfileActions {
     var deleting: ProfileItem?
 
     let unlocked = UnlockState()
-    /// Opens a document, on the given field when there is one.
-    @ObservationIgnored var open: (ProfileSource) -> Void = { _ in }
+    /// Opens a document that shows this value, on its field when there is one.
+    @ObservationIgnored var open: (ProfileSource, ProfileItem) -> Void = { _, _ in }
 
     struct CopyNote: Equatable {
         var title: String

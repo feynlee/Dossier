@@ -44,6 +44,8 @@ struct TimelineView: View {
                     Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
                 }
             }
+            // One view fades into the next: they show the same years.
+            .animation(.smooth(duration: 0.25), value: mode)
             .navigationTitle("Timeline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
