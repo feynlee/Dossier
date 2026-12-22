@@ -78,7 +78,8 @@ private struct VaultScreen: View {
                 width: geometry.size.width + insets.leading + insets.trailing,
                 height: geometry.size.height + insets.top + insets.bottom
             ),
-            top: insets.top, text: min(max(text / 100, 1), 1.6)
+            // Held sideways, an iPhone has no status bar, and iOS puts the bar with the title a little lower than the top.
+            top: max(insets.top, 24), text: min(max(text / 100, 1), 1.6)
         )
     }
 

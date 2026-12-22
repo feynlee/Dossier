@@ -46,7 +46,9 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
 
     /// On a wide screen, the stack keeps about the width of a large iPhone.
     var width: CGFloat { min(screen.width, 540) }
-    private var left: CGFloat { (screen.width - width) / 2 }
+    /// The free space on each side of it: 0 while you hold the iPhone upright. What is above and below the stack also
+    /// stays clear of it, because the camera can be there.
+    var left: CGFloat { (screen.width - width) / 2 }
 
     /// The row with the title and the buttons.
     static let barHeight: CGFloat = 52
