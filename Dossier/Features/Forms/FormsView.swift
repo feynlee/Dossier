@@ -3,15 +3,24 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Forms tab: choose a fillable PDF, review which fields Dossier can fill, and save a filled copy.
+/// The Forms tab: whether Dossier is on in Safari, then a website or a PDF to fill in Dossier itself. For a PDF
+/// you review which fields Dossier can fill, and save a filled copy.
 struct FormsView: View {
+    @Environment(FillSetup.self) private var setup
+    @AppStorage(FillSetup.offerClosedKey) private var isOfferClosed = false
     @State private var isPicking = false
     @State private var form: OpenedForm?
     @State private var errorMessage: String?
 
+    private var status: FillSetupRules.FormsStatus {
+        FillSetupRules.formsStatus(isLoaded: setup.isLoaded, isOfferClosed: isOfferClosed, safari: setup.safari.state, otherApps: setup.otherApps)
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                FillSetupStatus(status: status) { withAnimation(.snappy) { isOfferClosed = true } }
+
                 Section {
                     NavigationLink {
                         WebFillStart()
@@ -23,22 +32,18 @@ struct FormsView: View {
                     }
                     .foregroundStyle(.primary)
                 } header: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        BadgedTile(symbol: "doc.text", badge: nil, size: 56)
-                        Text("Fill in forms")
-                            .font(.title2.bold())
-                        Text("Dossier fills what it knows from your documents: you, your family, where you’ve lived and your trips. You check everything before it’s entered, and you submit it yourself.")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                    }
-                    .textCase(nil)
-                    .foregroundStyle(.primary)
-                    .padding(.bottom, 12)
+                    Text("Fill in Dossier")
                 } footer: {
-                    Text("Only the form’s field labels are sent to Private Cloud Compute to match fields. Your values never are.")
+                    Text("Dossier fills in what it knows from your documents. You check every value first, and you submit the form yourself. Only the form’s field labels are sent to Private Cloud Compute to match fields. Your values never are.")
                 }
                 if let errorMessage {
                     Section { Label(errorMessage, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dsWarning) }
+                }
+                if let hint = status.hint {
+                    Section {
+                    } footer: {
+                        Text(hint)
+                    }
                 }
             }
             .navigationTitle("Forms")
