@@ -96,6 +96,8 @@ struct VaultSearchTests {
     @Test func theKeyboardWaitsForTheField() async throws {
         let search = VaultSearch()
         search.update([add("record", .other, title: "Health record")])
+        let window = try showWhatMoves { CGSize(width: 0, height: search.isOpen ? 100 : 0) }
+        defer { window.isHidden = true }
         search.open()
         #expect(search.isOpen && !search.isReady, "The field is still on its way")
         for _ in 0..<100 where !search.isReady { try await Task.sleep(for: .milliseconds(20)) }
