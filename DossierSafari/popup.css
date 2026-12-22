@@ -21,6 +21,14 @@ li + li { border-top: 1px solid var(--line); }
 .value.hidden { color: var(--sub); }
 .mono { font-family: ui-monospace, Menlo, monospace; font-size: 15px; }
 .off .value { color: var(--sub); text-decoration: line-through; }
+/* Whose values go in: only when you share the details of others too. */
+#who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 48px; padding: 0 12px; background: var(--card); border-radius: 12px; }
+.menu { position: relative; display: block; max-width: 100%; color: var(--accent); }
+.menu select { appearance: none; -webkit-appearance: none; display: block; max-width: 100%; min-height: 48px; margin: 0; padding: 0 20px 0 12px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: right; text-align-last: right; text-overflow: ellipsis; }
+.menu::after { content: ''; position: absolute; right: 4px; top: 18px; width: 7px; height: 7px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
+/* The next person's values are on their way. */
+.loading #list, .loading #actions { opacity: .4; pointer-events: none; }
+#list, #actions { transition: opacity .15s; }
 /* Other values for the field, under its text. */
 .choice { position: relative; display: block; margin: -10px 0 4px 34px; color: var(--accent); }
 .choice select { appearance: none; -webkit-appearance: none; display: block; width: 100%; min-height: 34px; margin: 0; padding: 0 22px 0 0; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; text-overflow: ellipsis; }

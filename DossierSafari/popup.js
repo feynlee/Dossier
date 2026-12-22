@@ -91,7 +91,7 @@ function render() {
     const count = rows.filter((row) => row.on).length;
     $('actions').hidden = rows.length === 0;
     $('fill').disabled = count === 0;
-    $('fill').textContent = count === 1 ? 'Fill 1 field' : `Fill ${count} fields`;
+    $('fill').textContent = (count === 1 ? 'Fill 1 field' : `Fill ${count} fields`) + (page.person ? ` for ${page.person}` : '');
     $('unlock').hidden = values.size > 0;
 }
 
@@ -101,7 +101,8 @@ async function unlock() {
     for (const [index, part] of page.parts.entries()) {
         const picks = rows.filter((row) => row.part === index).flatMap((row) => row.tokens.flatMap((token) => row.choices.map((choice) => ({ token, entry: choice.entry }))));
         if (!picks.length) continue;
-        const reply = await askDossier({ type: 'reveal', site: part.site, page: page.page, fields: part.fields, picks, reason: 'Show your values for ' + page.page });
+        const reason = `Show ${page.person ? page.person + '’s' : 'your'} values for ${page.page}`;
+        const reply = await askDossier({ type: 'reveal', site: part.site, page: page.page, fields: part.fields, picks, person: page.person || undefined, reason });
         if (reply.error) {
             if (reply.error === 'faceID') say(`Face ID didn’t work in Safari (${reply.code ?? ''}): ${reply.detail || 'unknown error'}`);
             else if (reply.error !== 'cancelled') say('Dossier couldn’t open your values. ' + (reply.detail || reply.error));
@@ -124,21 +125,48 @@ async function fill() {
     values = new Map();
     $('fill').disabled = true;
     try {
-        await askPage({ type: 'fill', parts });
+        await askPage({ type: 'fill', parts, person: page.person });
         window.close();
     } catch (error) {
         say('The page has changed. Open Dossier again to fill it.');
     }
 }
 
+// Whose values these are, when there are others to choose from. You're the first.
+function showPeople() {
+    const names = page.people || [];
+    $('who').hidden = names.length < 2;
+    $('person').replaceChildren(...names.map((name) => element('option', '', name)));
+    $('person').value = page.person || names[0] || '';
+}
+
+// Someone else: this list starts again with their values only, and so does the page.
+async function choose() {
+    const picker = $('person'), person = picker.selectedIndex > 0 ? picker.value : null;
+    picker.disabled = true;
+    document.body.classList.add('loading');
+    $('fill').disabled = true;
+    values = new Map();
+    await browser.runtime.sendMessage({ to: 'choose', site: page.page, person, tab: tab.id }).catch(() => {});
+    await load();
+    picker.disabled = false;
+}
+
 async function start() {
     $('fill').addEventListener('click', fill);
     $('unlock').addEventListener('click', unlock);
+    $('person').addEventListener('change', choose);
     [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (!tab) { say('Open a web page with a form first.'); return; }
+    await load();
+}
+
+async function load() {
     try {
         page = await scanPage();
         if (!page || !page.parts) throw new Error('no answer');
+        document.body.classList.remove('loading');
+        say('');
     } catch (error) {
         say('Dossier can’t read this page. Allow Dossier on this website: tap the extensions button in the address bar, then Dossier.');
         return;
@@ -146,9 +174,10 @@ async function start() {
     $('site').textContent = page.page;
     if (page.problem === 'noValues') { say('Open Dossier once, so it can share your values with Safari.'); return; }
     if (page.problem) { say('Dossier didn’t answer. Close this panel and try again.'); return; }
+    showPeople();
     rows = page.parts.flatMap(rowsOf);
-    if (!rows.length) { say('No fields here that Dossier can fill with what you share with Safari.'); return; }
     render();
+    if (!rows.length) { say(`No fields here that Dossier can fill${page.person ? ' for ' + page.person : ''} with what you share with Safari.`); return; }
     await unlock();
 }
 

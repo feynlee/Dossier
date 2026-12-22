@@ -43,6 +43,7 @@
     "permissions": [
         "nativeMessaging",
         "activeTab",
-        "scripting"
+        "scripting",
+        "storage"
     ]
 }

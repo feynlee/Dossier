@@ -271,6 +271,7 @@
     const fillFields = async (items, more) => {
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+        if (!more) window.__dossierPast = (window.__dossierPast || []).concat(window.__dossierUndo || []);
         const undo = window.__dossierUndo = more ? window.__dossierUndo || [] : [];
         const glow = (el) => {
             const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
@@ -362,6 +363,12 @@
         window.__dossierUndo = [];
         return count;
     };
+    // The same for every fill on this page.
+    const undoAll = () => {
+        window.__dossierUndo = (window.__dossierPast || []).concat(window.__dossierUndo || []);
+        window.__dossierPast = [];
+        return undoFill();
+    };
 
     // MARK: Talking to Dossier
 
@@ -385,6 +392,11 @@
     let settings = { showSuggestions: true, showFillButton: true };
     let problem = null;
     let asked = '';
+    // Whose values the matches are: null for yours, or the first name of someone else you chose in the popup. One fill
+    // is for one person. `people` are those you can choose from.
+    let person = null;
+    let people = [];
+    const forWhom = (name) => name ? ` for ${name}` : '';
 
     const readPage = async () => {
         fields = scanFields();
@@ -396,6 +408,8 @@
         problem = reply.error || null;
         asked = problem ? '' : now;
         matches = new Map((reply.fields || []).map((match) => [match.token, match]));
+        person = reply.person || null;
+        people = reply.people || [];
         for (const name of Object.keys(settings)) if (typeof reply[name] === 'boolean') settings[name] = reply[name];
     };
     let reading = null, next = null;
@@ -449,9 +463,11 @@
     // Face ID on the native side, then the values go into the page. Nothing is written before that. `quiet` never
     // shows Face ID: it's for fields that come up while the ones you asked for are filled.
     const reveal = async (picks, { quiet = false, onValues } = {}) => {
-        const reason = `Fill ${picks.length === 1 ? lower(picks[0].label) : picks.length + ' fields'} on ${page}`;
-        const reply = await ask({ type: 'reveal', fields, picks: picks.map(({ token, entry }) => ({ token, entry })), reason, quiet });
+        const whose = person, reason = `Fill ${picks.length === 1 ? lower(picks[0].label) : picks.length + ' fields'}${forWhom(whose)} on ${page}`;
+        const reply = await ask({ type: 'reveal', fields, picks: picks.map(({ token, entry }) => ({ token, entry })), person: whose || undefined, reason, quiet });
         if (reply.error) return { filled: 0, error: reply.error, detail: reply.detail || '' };
+        // You chose someone else in the meantime.
+        if (whose !== person) return { filled: 0, error: 'cancelled' };
         if (onValues) onValues();
         return { filled: await put((reply.values || []).map(({ token, candidates }) => ({ token, candidates })), quiet) };
     };
@@ -459,11 +475,11 @@
     // Every empty field Dossier has a value for, then the ones that came up because of it, such as the state after
     // the country.
     const fillForm = async (onValues) => {
-        const picks = openMatches();
+        const picks = openMatches(), whose = person;
         const result = picks.length ? await reveal(picks, { onValues }) : { filled: 0 };
         if (!result.error) {
             await refresh();
-            const late = openMatches().filter((m) => !picks.some((p) => p.token === m.token));
+            const late = whose === person ? openMatches().filter((m) => !picks.some((p) => p.token === m.token)) : [];
             if (late.length && result.filled) {
                 result.filled += (await reveal(late, { quiet: true })).filled;
                 await refresh();
@@ -631,15 +647,20 @@
     let focused = null;
     const isTyping = () => (isBox(focused) && focused.isConnected) || Array.from(others.values()).some((other) => other.isTyping);
     const numbersIn = (found) => Array.from(new Set(found.filter((m) => m.sensitive).map((m) => lower(m.label))));
+    // Who the button fills for: the person this page's values are of, or a frame's when only that has a form.
+    const whoseForm = () => offered.length || !others.size ? person : (Array.from(others.values()).find((other) => other.count) || { person }).person;
+    // The frames with values of that person.
+    const sameFrames = (whose) => Array.from(others).filter(([, other]) => other.count && other.person === whose);
 
     // Shows the button when there's a form to fill, and hides it while you type: the list under the field is there then.
     const offer = () => {
         if (state !== 'ready') return;
-        const count = offered.length + Array.from(others.values()).reduce((sum, other) => sum + other.count, 0);
+        const whose = whoseForm(), parts = sameFrames(whose).map(([, other]) => other);
+        const count = offered.length + parts.reduce((sum, other) => sum + other.count, 0);
         if (count < 2 || isGone || !settings.showFillButton || isTyping() || (isFrame && !isAlone)) { bar.hide(); return; }
-        const numbers = Array.from(new Set(numbersIn(offered).concat(...Array.from(others.values()).map((other) => other.numbers))));
-        const text = `Fill ${count} fields`;
-        const about = numbers.length > 1 ? `Includes ${numbers.length} private numbers` : numbers.length ? `Includes your ${numbers[0]}` : '';
+        const numbers = Array.from(new Set(numbersIn(offered).concat(...parts.map((other) => other.numbers))));
+        const text = `Fill ${count} fields` + forWhom(whose);
+        const about = numbers.length > 1 ? `Includes ${numbers.length} private numbers` : !numbers.length ? '' : whose ? `Includes ${whose}’s ${numbers[0]}` : `Includes your ${numbers[0]}`;
         if (bar.shown === 'offer' && bar.text === text + about) { bar.place(); return; }
         bar.text = text + about;
         const main = bar.on(make('button', { class: 'main', 'aria-label': `${text} with Dossier. ${about}` }, mark(), bar.line(text, about && make('span', { class: 'small' }, about))), run);
@@ -652,9 +673,9 @@
         ending = setTimeout(() => { state = 'ready'; bar.hide(); check(); }, ms);
     };
     // "Filled 12 · Undo", for a few seconds.
-    const showDone = ({ filled, left }) => {
+    const showDone = ({ filled, left, whose }) => {
         state = 'done';
-        const text = `Filled ${filled}${filled === 1 ? ' field' : ' fields'}`, rest = left ? `${left} left for you` : '';
+        const text = `Filled ${filled}${filled === 1 ? ' field' : ' fields'}` + forWhom(whose), rest = left ? `${left} left for you` : '';
         const content = [
             make('div', { class: 'main' }, make('svg', { class: 'sign', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, make('path', { d: 'M4.500 12.500l5 5L19.500 7' })),
                 bar.line(text, rest && bar.on(make('button', { class: 'small', 'aria-label': rest + '. Go to the next one' }, rest + ' ›'), jump))),
@@ -675,25 +696,28 @@
         if (state !== 'ready') return;
         state = 'busy';
         say('Face ID…');
+        const whose = whoseForm();
         const total = offered.length || !others.size ? await fillForm(() => say('Filling…')) : { filled: 0, left: 0 };
         written = new Set(total.filled ? [0] : []);
-        for (const [frame, other] of others) {
-            if (!other.count || total.error) continue;
-            const reply = await askFrame(frame, { type: 'run', target: other.id }, 90000);
+        for (const [frame, other] of sameFrames(whose)) {
+            if (total.error) continue;
+            const reply = await askFrame(frame, { type: 'run', target: other.id, person: whose }, 90000);
             if (reply.filled) written.add(frame);
             if (reply.error && !total.filled) total.error = reply.error;
             if (reply.error === 'timeout') others.delete(frame);
             total.filled += reply.filled || 0;
             total.left += reply.left || 0;
         }
-        end(total);
+        end({ ...total, whose });
     };
-    const end = ({ filled, left, error, detail }) => {
+    const end = ({ filled, left, whose, error }) => {
         if (error === 'cancelled') { state = 'ready'; offer(); return; }
+        // Dossier shares nothing of this person any more: look again whose values there are.
+        if (error === 'noPerson') { state = 'ready'; asked = ''; seen = []; later(0); return; }
         if (error === 'faceID') showProblem('Face ID didn’t work');
         else if (error) showProblem('Dossier didn’t answer');
         else if (!filled) showProblem('This site didn’t take the values');
-        else showDone({ filled, left });
+        else showDone({ filled, left, whose });
     };
 
     const undo = async () => {
@@ -725,7 +749,7 @@
     let isAlone = false;
     let told = '';
     const report = async () => {
-        const body = { type: 'report', id: me, place: framePlace(), count: offered.length, numbers: numbersIn(offered), isTyping: isTyping() };
+        const body = { type: 'report', id: me, place: framePlace(), count: offered.length, numbers: numbersIn(offered), person, isTyping: isTyping() };
         const now = JSON.stringify(body);
         if (now === told || (!told && !body.count)) return;
         told = now;
@@ -801,9 +825,9 @@
             const others = (match.alternatives || []).map((choice) => row(choice, () => pick(choice)));
             const more = others.length > 0 && on(make('button', { class: 'row more small' }, others.length === 1 ? '1 other value' : `${others.length} other values`), () => { more.replaceWith(...others); place(); });
             panel.replaceChildren(...[
-                make('div', { class: 'head' }, mark(), make('span', {}, 'DOSSIER'), on(make('button', { class: 'close', 'aria-label': 'Close' }, cross()), hide)),
+                make('div', { class: 'head' }, mark(), make('span', {}, person ? `DOSSIER · FOR ${person.toUpperCase()}` : 'DOSSIER'), on(make('button', { class: 'close', 'aria-label': 'Close' }, cross()), hide)),
                 row(match, () => pick(match)),
-                all > pieces.length && on(make('button', { class: 'row all' }, `Fill all ${all} fields`), runFromList),
+                all > pieces.length && on(make('button', { class: 'row all' }, `Fill all ${all} fields` + forWhom(person)), runFromList),
                 more, note,
             ].filter(Boolean));
             if (!host) {
@@ -826,8 +850,8 @@
         clearTimeout(ending);
         state = 'ready';
         if (!isFrame || isAlone) { await run(); return; }
-        const result = await fillForm();
-        if (result.error !== 'cancelled') askFrame(0, { type: 'done', result });
+        const whose = person, result = await fillForm();
+        if (result.error !== 'cancelled') askFrame(0, { type: 'done', result: { ...result, whose } });
     };
 
     // MARK: Watching the page
@@ -928,16 +952,33 @@
         scan: async ({ isPart }) => {
             asked = '';
             await refresh();
-            const part = { frame: 0, id: me, site, fields, matches: Array.from(matches.values()).map((m) => ({ ...m, filled: !isBlank(find(m.token)) })) };
-            const parts = [part];
+            const part = { frame: 0, id: me, site, person, fields, matches: Array.from(matches.values()).map((m) => ({ ...m, filled: !isBlank(find(m.token)) })) };
+            const parts = [part], names = [people];
             for (const [frame, other] of isPart ? [] : others) {
                 const reply = await askFrame(frame, { type: 'scan', target: other.id, isPart: true }, 4000);
-                if (reply.parts) parts.push({ ...reply.parts[0], frame });
+                if (reply.parts) { parts.push({ ...reply.parts[0], frame }); names.push(reply.people || []); }
             }
-            return { page, problem, parts };
+            // One list, and one fill, is for one person: whoever the first part with values is for.
+            const whose = (parts.find((p) => p.matches.length) || part).person;
+            return { page, problem, person: whose, people: names.find((list) => list.length) || [], parts: parts.filter((p) => p.person === whose) };
+        },
+        // You chose someone else in the popup. What Dossier wrote on this page goes out first, so that the values of two
+        // people never meet in one form.
+        person: async () => {
+            while (isWriting) await new Promise((done) => { setTimeout(done, 100); });
+            isWriting = true;
+            undoAll();
+            isWriting = false;
+            refused.clear();
+            list.hide();
+            clearTimeout(ending);
+            [state, asked, seen, written] = ['ready', '', [], new Set()];
+            await refresh();
+            await check();
+            return {};
         },
         // The values you chose in the popup. It closes first, so you see them go in.
-        fill: ({ parts }) => {
+        fill: ({ parts, person: whose }) => {
             clearTimeout(ending);
             state = 'busy';
             written = new Set(parts.map((part) => part.frame));
@@ -948,7 +989,7 @@
                     total.filled += result.filled || 0;
                     total.left += result.left || 0;
                 }
-                end(total);
+                end({ ...total, whose });
             }, 250);
             return { isHeard: true };
         },
@@ -958,7 +999,9 @@
             later(0);
             return { filled, left: openFields().length };
         },
-        run: async () => {
+        run: async ({ person: whose = null }) => {
+            if (whose !== person) { asked = ''; await refresh(); }
+            if (whose !== person) return { filled: 0, left: 0 };
             const result = await fillForm();
             later(0);
             return result;
@@ -967,10 +1010,10 @@
         jump: () => { jump(); return {}; },
         // From a frame: how much of its form Dossier can fill. One you can't see doesn't count: a site could ask for more
         // there than it shows.
-        report: ({ from, id, place, count, numbers, isTyping, page: around }) => {
+        report: ({ from, id, place, count, numbers, person: whose = null, isTyping, page: around }) => {
             if (isFrame || around !== site) return {};
             if (count && !shownFrames().includes(place)) { others.delete(from); offer(); return {}; }
-            others.set(from, { id, count, numbers, isTyping });
+            others.set(from, { id, count, numbers, person: whose, isTyping });
             offer();
             return { isHeard: true };
         },

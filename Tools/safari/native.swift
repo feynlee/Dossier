@@ -32,15 +32,24 @@ enum Authenticator {
 
 nonisolated enum AutoFillStore {
     struct Snapshot: Sendable { var entries: [FormEntry]; var updated: Date }
+    struct Family: Sendable {
+        struct Person: Sendable { var name: String; var entries: [FormEntry] }
+        var owner: String
+        var people: [Person]
+    }
     nonisolated(unsafe) static var snapshot: Snapshot?
+    nonisolated(unsafe) static var family: Family?
     static func load() -> Snapshot? { snapshot }
+    static func loadFamily() -> Family? { family }
 }
 
 @main
 struct Native {
     static func main() async {
         AutoFillStore.snapshot = .init(entries: try! SamplePerson.entries(), updated: .now)
+        AutoFillStore.family = .init(owner: "Anna", people: [.init(name: "Jon", entries: try! SamplePerson.spouse())])
         SafariSharing.shared = Set(SafariSharing.Kind.allCases)
+        SafariSharing.sharesFamily = false
         while let line = readLine() {
             guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
             let reply = message["test"] == nil ? await SafariWebExtensionHandler.handle(message) : test(message)
@@ -55,6 +64,7 @@ struct Native {
         let set = message["test"] as? [String: Any] ?? [:]
         if let answer = set["faceID"] as? String { LAContext.answer = answer }
         if set["clearPrompts"] != nil { LAContext.prompts = [] }
+        if let isShared = set["family"] as? Bool { SafariSharing.sharesFamily = isShared }
         if let kinds = set["shared"] as? [String] { SafariSharing.shared = Set(kinds.compactMap(SafariSharing.Kind.init(rawValue:))) }
         return ["prompts": LAContext.prompts]
     }

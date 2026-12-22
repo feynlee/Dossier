@@ -273,6 +273,7 @@ nonisolated enum WebFillScript {
     static let fill = helpers + #"""
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+        if (!more) window.__dossierPast = (window.__dossierPast || []).concat(window.__dossierUndo || []);
         const undo = window.__dossierUndo = more ? window.__dossierUndo || [] : [];
         const glow = (el) => {
             const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
@@ -365,6 +366,12 @@ nonisolated enum WebFillScript {
         window.__dossierUndo = [];
         return count;
         """#
+
+    /// The same for every fill on the page.
+    static let undoAll = #"""
+        window.__dossierUndo = (window.__dossierPast || []).concat(window.__dossierUndo || []);
+        window.__dossierPast = [];
+        """# + "\n" + undo
 
     /// Runs on every page from the start: remembers the upload field you tapped last, so Dossier's file
     /// picker can say what the site asks for and suggest the right document.

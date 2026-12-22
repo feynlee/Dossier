@@ -8,8 +8,10 @@ import os
 /// opens values only after Face ID. It never sees the page itself, only field labels and names.
 ///
 /// Messages, each a dictionary with `type`, and `allSites`: whether Safari lets the extension work everywhere.
-/// - `match` {site, fields}: what each field would get, as labels and masked numbers. No values.
-/// - `reveal` {site, page, fields, picks: [{token, entry}], reason, quiet}: Face ID, then the values to write.
+/// `person` is the family member you fill the page for, by first name. Without it the values are yours.
+/// - `match` {site, fields, person}: what each field would get, as labels and masked numbers. No values. The reply says
+///   whose they are: `person`, or nothing for you. `people` are those you can choose from, you first.
+/// - `reveal` {site, page, fields, picks: [{token, entry}], person, reason, quiet}: Face ID, then the values to write.
 ///   `page` is the site in the address bar when the fields are in a frame from another one. `quiet` never shows
 ///   Face ID: it works only right after a check that passed.
 /// - `status`: whether Dossier has values, what you share with Safari, and what shows on web pages.
@@ -52,15 +54,22 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         ]
     }
 
-    /// The values you share with Safari, as the catalog the matcher uses.
-    private static func catalog() -> FormCatalog? {
-        guard let snapshot = AutoFillStore.load() else { return nil }
+    /// The values you share with Safari, as the catalog the matcher uses: yours, or only those of `person`. Nil when
+    /// Dossier has none of theirs, or you don't share them any more.
+    private static func catalog(for person: String?, in family: AutoFillStore.Family?) -> FormCatalog? {
+        let shared = if let person { family?.people.first { $0.name == person }?.entries } else { AutoFillStore.load()?.entries }
         let kinds = SafariSharing.shared
-        return FormCatalog(entries: snapshot.entries.filter { SafariSharing.allows($0, in: kinds) })
+        return shared.map { entries in FormCatalog(entries: entries.filter { SafariSharing.allows($0, in: kinds) }) }
     }
 
+    /// The others you can fill for. Nil until you turn that on.
+    private static func family() -> AutoFillStore.Family? { SafariSharing.sharesFamily ? AutoFillStore.loadFamily() : nil }
+
     private static func match(_ message: [String: Any]) -> [String: Any] {
-        guard let catalog = catalog() else { return ["error": "noValues", "fields": [Any]()] }
+        let family = family(), people = SafariSharing.people(in: family)
+        // The one you chose may be gone since. Then it's you, and the page says so.
+        let person = (message["person"] as? String).flatMap { people.dropFirst().contains($0) ? $0 : nil }
+        guard let catalog = catalog(for: person, in: family) else { return ["error": "noValues", "fields": [Any]()] }
         let site = message["site"] as? String ?? ""
         let fields = descriptors(message["fields"])
         let matches = FormMatcher.matches(fields, slots: Set(catalog.entries.map(\.slot)), memory: FormMemory.matches(for: site))
@@ -77,12 +86,15 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             item["alternatives"] = alternatives(to: entry, in: catalog).map { describe($0) }
             result.append(item)
         }
-        return [
+        var reply: [String: Any] = [
             "fields": result,
             "remaining": assignment.remaining,
             "showSuggestions": SafariSharing.showsSuggestions,
             "showFillButton": SafariSharing.showsFillButton,
         ]
+        if !people.isEmpty { reply["people"] = people }
+        if let person { reply["person"] = person }
+        return reply
     }
 
     /// Other values that could go in the same field: the same fact for another person ("Spouse’s given
@@ -114,7 +126,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
     /// Face ID, then the values for the picked fields, in the form each field takes.
     private static func reveal(_ message: [String: Any]) async -> [String: Any] {
-        guard let catalog = catalog() else { return ["error": "noValues"] }
+        // Never yours in place of someone else's.
+        let person = message["person"] as? String
+        guard let catalog = catalog(for: person, in: family()) else { return ["error": person == nil ? "noValues" : "noPerson"] }
         let site = message["site"] as? String ?? ""
         let fields = descriptors(message["fields"])
         let picks = (message["picks"] as? [[String: Any]] ?? []).compactMap { pick -> (String, FormEntry)? in

@@ -333,6 +333,159 @@ test('The popup keeps numbers closed without Face ID, and shows a split date as 
     await popup.close();
 });
 
+// MARK: Filling for someone else
+
+// Anna's own values. Her address is Jon's too, and her name is right where a form asks for his spouse.
+const ANNAS = /ERIKSSON|ANNA|MARIA|1990|STOCKHOLM|SWEDEN|Sweden|555|0134|C01234567|4567$|12-3456|A000000000|Northwind|Married|5'7|anna@/;
+const chooseIn = async (popup, name) => {
+    await popup.waitForSelector('#who:not([hidden])');
+    await popup.selectOption('#person', name);
+    await until(() => popup.evaluate(() => !document.getElementById('person').disabled));
+};
+const chooseFor = async (page, name) => {
+    const popup = await openPopup(page);
+    await chooseIn(popup, name);
+    await popup.close();
+    await page.bringToFront();
+};
+// The entries that Dossier revealed, with whose they were: [person, entry, value].
+const revealed = () => native.sent('reveal').flatMap(({ message, reply }) => (reply.values ?? []).map((v) => [message.person ?? 'you', v.entry, v.display]));
+
+test('There’s nobody to choose until you share their details', async ({ page, open }) => {
+    await open('Clinic registration.html');
+    await waitForBar(page, /^Fill/);
+    const popup = await openPopup(page);
+    await popup.waitForSelector('li');
+    same([await popup.isVisible('#who'), native.log.some(({ message, reply }) => message.person || reply.people || reply.person)], [false, false], 'No menu, and no names');
+    await popup.close();
+});
+
+for (const form of forms) test(`${form}: for Jon it gets only Jon’s values`, async ({ page, open }) => {
+    await native.test({ family: true });
+    await open(form + '.html');
+    ok(await waitForBar(page, /^Fill \d+ fields(Includes|$)/), `At first it’s you: ${await barText(page)}`);
+    await chooseFor(page, 'Jon');
+    ok(await waitForBar(page, /^Fill \d+ fields for Jon/), `The button says who: ${await barText(page)}`);
+    ok(!/your /.test(await barText(page)), 'And whose number');
+    await shoot(page, `Jon ${form} 1 button`);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled \d+ fields for Jon/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    ok(revealed().every(([person]) => person === 'Jon'), 'Only his values are opened');
+    const values = revealed().filter(([, entry]) => !/^(address|family\.spouse)\./.test(entry));
+    ok(values.length > 1, 'There are some');
+    same(values.filter(([, , value]) => ANNAS.test(value)), [], 'None of them is Anna’s');
+    // The page: a field that would hold a value of Anna's has another one now, or none.
+    const kept = await page.evaluate(() => Array.from(document.querySelectorAll('[data-want]')).filter((el) => el.dataset.want && (el.type === 'radio' ? el.checked && el.dataset.want === 'yes' : el.value === el.dataset.want)).map((el) => el.value));
+    same(kept.filter((value) => ANNAS.test(value)), [], 'None of Anna’s values is on the page');
+    ok((await native.prompts()).every((reason) => / for Jon | Jon’s values /.test(reason)), `Face ID says who: ${await native.prompts()}`);
+    await shoot(page, `Jon ${form} 2 filled`);
+});
+
+test('Your choice lasts for the site, in the page and its frames', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('frames.html');
+    ok(await waitForBar(page, /^Fill 7 fields$/), 'You, with your email and phone');
+    await chooseFor(page, 'Jon');
+    ok(await waitForBar(page, /^Fill 5 fields for Jon$/), `One button for both: ${await barText(page)}`);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 5 fields for Jon/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    const far = () => page.frame({ url: /frame-far/ });
+    same(await valuesOf(far()), [['first', 'JON'], ['last', 'LINDQVIST'], ['email', ''], ['phone', ''], ['why', '']], 'The frame from elsewhere');
+    await page.reload();
+    ok(await waitForBar(page, /^Fill 5 fields for Jon$/), 'Also after a reload');
+    const other = await context.newPage();
+    await other.goto(site.url('frames.html', 'elsewhere'));
+    ok(await waitForBar(other, /^Fill 7 fields$/), `Another site is for you: ${await barText(other)}`);
+    await other.close();
+    await chooseFor(page, 'Anna');
+    ok(await waitForBar(page, /^Fill 7 fields$/), 'And back to you');
+});
+
+test('Two people’s values never meet in one form', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('Clinic registration.html');
+    await waitForBar(page, /^Fill/);
+    const empty = await valuesOf(page);
+    // Three fills for Anna: one from the list, one of the rest, and one of a field that was emptied.
+    await page.tap('#input_1_3');
+    await until(() => layer(page, 'panel'));
+    await tap(page, 'panel', 'row');
+    ok(await until(async () => await page.inputValue('#input_1_3') === 'ANNA'), 'The first one');
+    await page.locator('#input_1_3').blur();
+    await waitForBar(page, /^Fill/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled/, undefined, 8000);
+    await page.fill('#input_1_6', '');
+    await page.evaluate(() => document.activeElement.blur());
+    await page.tap('#input_1_6');
+    await until(() => layer(page, 'panel'));
+    await tap(page, 'panel', 'row');
+    ok(await until(async () => await page.inputValue('#input_1_6') === 'ERIKSSON'), 'The last one');
+    await page.evaluate(() => document.activeElement.blur());
+    await chooseFor(page, 'Jon');
+    same(await valuesOf(page), empty, 'All of Anna’s values go out first');
+    ok(await waitForBar(page, /^Fill \d+ fields for Jon/), 'Then it’s Jon’s turn');
+    await page.tap('#input_1_3');
+    const list = await until(() => layer(page, 'panel'));
+    same([textOf(list, 'head'), textOf(list, 'row')], ['DOSSIER · FOR JON', 'First nameJon'], 'The list says who');
+    await shoot(page, 'Jon list');
+    await tap(page, 'panel', 'all');
+    ok(await waitForBar(page, /^Filled \d+ fields for Jon/, undefined, 8000), 'The rest of the form');
+    same((await valuesOf(page)).filter(([, value]) => typeof value === 'string' && ANNAS.test(value)), [], 'Nothing of Anna’s');
+});
+
+test('A new choice while Face ID shows writes nothing', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    const empty = await valuesOf(page), popup = await openPopup(page);
+    await popup.waitForSelector('#who:not([hidden])');
+    await page.bringToFront();
+    native.delay = 700;
+    await tap(page, 'bar', 'main');
+    await until(() => waitForBar(page, /^Face ID/));
+    await chooseIn(popup, 'Jon');
+    native.delay = 0;
+    await popup.close();
+    await page.bringToFront();
+    await pause(1200);
+    same(await valuesOf(page), empty, 'The form is empty');
+    ok(await waitForBar(page, /^Fill \d+ fields for Jon/), `And offered for Jon: ${await barText(page)}`);
+});
+
+test('What you stopped sharing goes nowhere', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('Job application.html');
+    const empty = await valuesOf(page);
+    await chooseFor(page, 'Jon');
+    await waitForBar(page, /^Fill \d+ fields for Jon/);
+    await native.test({ family: false });
+    const before = revealed().length;
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Fill \d+ fields(Includes|$)/), `It’s you again: ${await barText(page)}`);
+    same([await valuesOf(page), revealed().length - before], [empty, 0], 'Not Jon’s values, and not yours in their place');
+});
+
+test('The popup fills for the person you choose', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('frames.html');
+    await waitForBar(page, /^Fill 7/);
+    const popup = await openPopup(page);
+    const rows = () => popup.evaluate(() => Array.from(document.querySelectorAll('li .value'), (v) => v.textContent));
+    ok(await until(async () => (await rows()).includes('ERIKSSON')), 'Yours first');
+    same(await popup.evaluate(() => Array.from(document.querySelectorAll('#person option'), (o) => o.textContent)), ['Anna', 'Jon'], 'The menu, you first');
+    await shoot(popup, 'Popup for 1');
+    await chooseIn(popup, 'Jon');
+    ok(await until(async () => (await rows()).includes('LINDQVIST')), 'Then Jon’s');
+    same([await rows(), await popup.textContent('#fill')], [['88 Pine Ave Apt 12', 'Portland', '97205', 'JON', 'LINDQVIST'], 'Fill 5 fields for Jon'], 'Only his, and the button says so');
+    same((await native.prompts()).length, 1, 'With the same Face ID');
+    await shoot(popup, 'Popup for 2');
+    await popup.click('#fill').catch(() => {});
+    await until(() => popup.isClosed());
+    await page.bringToFront();
+    ok(await waitForBar(page, /^Filled 5 fields for Jon/), `The page says so: ${await barText(page)}`);
+});
+
 // MARK: How it looks elsewhere
 
 test('Dark, still, and on a page made for a wide screen', async ({ page, open }) => {

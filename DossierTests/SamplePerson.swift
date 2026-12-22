@@ -7,8 +7,15 @@ import Foundation
 /// family. WebFillTests and the tests of the Safari extension (Tools/safari) fill the same forms with it.
 nonisolated enum SamplePerson {
     /// Numbers need Face ID, unless `isGated` is false.
-    static func entries(isGated: Bool = true) throws -> [FormEntry] {
-        try (you + homes).map { value in
+    static func entries(isGated: Bool = true) throws -> [FormEntry] { try sealed(you + homes, isGated: isGated) }
+
+    /// Jon, the spouse, for forms that you fill in for someone else. The two share only their address.
+    static func spouse(isGated: Bool = true) throws -> [FormEntry] {
+        try sealed(jon + you.filter { $0.slot.hasPrefix("address.") && $0.slot != "address.from" }, isGated: isGated)
+    }
+
+    private static func sealed(_ values: [Value], isGated: Bool) throws -> [FormEntry] {
+        try values.map { value in
             let isSensitive = value.isNumber && isGated
             return FormEntry(slot: value.slot, row: value.row, label: value.label, group: value.group, kind: value.kind, isSensitive: isSensitive,
                              sealed: try Sealer.shared.seal(value.text, sensitive: isSensitive), masked: isSensitive ? "•••• " + value.text.suffix(4) : nil)
@@ -58,6 +65,21 @@ nonisolated enum SamplePerson {
         entry("family.spouse.fullName", "Spouse’s full name", "JON LINDQVIST", group: "Spouse · JON LINDQVIST"),
         entry("family.spouse.familyName", "Spouse’s family name", "LINDQVIST", group: "Spouse · JON LINDQVIST"),
         entry("family.spouse.givenName", "Spouse’s given names", "JON", group: "Spouse · JON LINDQVIST"),
+    ]
+
+    private static let jon: [Value] = [
+        entry("you.familyName", "Family name", "LINDQVIST", group: "Jon"), entry("you.givenNames", "Given names", "JON OSKAR", group: "Jon"),
+        entry("you.givenName", "First name", "JON", group: "Jon"), entry("you.middleName", "Middle name", "OSKAR", group: "Jon"),
+        entry("you.fullName", "Full name", "JON OSKAR LINDQVIST", group: "Jon"), entry("you.dateOfBirth", "Date of birth", "1988-11-23", group: "Jon", kind: .date),
+        entry("you.placeOfBirth", "Place of birth", "OSLO, NORWAY", group: "Jon"), entry("you.cityOfBirth", "City of birth", "OSLO", group: "Jon"),
+        entry("you.countryOfBirth", "Country of birth", "NORWAY", group: "Jon", kind: .country), entry("you.sex", "Sex", "M", group: "Jon", kind: .sex),
+        entry("you.nationality", "Nationality", "NORWAY", group: "Jon", kind: .country),
+        entry("passport.number", "Passport number", "N7654321", group: "Passport", kind: .number, sensitive: true),
+        entry("passport.expiryDate", "Passport expiry date", "2031-05-19", group: "Passport", kind: .date),
+        entry("family.spouse.fullName", "Spouse’s full name", "ANNA MARIA ERIKSSON", group: "Spouse · ANNA MARIA ERIKSSON"),
+        entry("family.spouse.familyName", "Spouse’s family name", "ERIKSSON", group: "Spouse · ANNA MARIA ERIKSSON"),
+        entry("family.spouse.givenName", "Spouse’s given names", "ANNA MARIA", group: "Spouse · ANNA MARIA ERIKSSON"),
+        entry("family.spouse.dateOfBirth", "Spouse’s date of birth", "1990-08-12", group: "Spouse · ANNA MARIA ERIKSSON", kind: .date),
     ]
 
     private static let homes: [Value] = [

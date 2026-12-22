@@ -107,6 +107,25 @@ nonisolated enum SafariSharing {
         kinds.contains(kind(ofSlot: entry.slot))
     }
 
+    // MARK: Someone else
+
+    /// Without a dot, because `@AppStorage` doesn't notice a change of a key with one.
+    static let familyKey = "safariSharesFamily"
+
+    /// Whether you can fill forms for the other people in your vault too, each with their own values. Off by default:
+    /// the extension then has nothing of theirs. The kinds above count for them as well.
+    static var sharesFamily: Bool {
+        get { defaults.bool(forKey: familyKey) }
+        set { defaults.set(newValue, forKey: familyKey) }
+    }
+
+    /// Whom you can choose in Safari: you first, then the others with something to fill. Empty when it's only you.
+    static func people(in family: AutoFillStore.Family?, kinds: Set<Kind> = shared) -> [String] {
+        let others = (family?.people ?? []).filter { person in person.entries.contains { allows($0, in: kinds) } }.map(\.name)
+        guard let family, !others.isEmpty else { return [] }
+        return [family.owner] + others
+    }
+
     // MARK: What the extension says about itself
 
     /// When the extension last sent a message. Nil until it runs in Safari for the first time, so the setup
