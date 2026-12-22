@@ -14,8 +14,8 @@ struct VaultHome: View {
 
     @State private var position = ScrollPosition(edge: .top)
     @State private var pull = SearchPull()
-    /// The pull that opened the search still goes on. Its end mustn't put the keyboard away.
-    @State private var isPullingOpen = false
+    /// The Vault still springs back from the pull that opened the search.
+    @State private var isSpringingBack = false
     @State private var arrivals = Arrivals()
     @State private var isOnScreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,7 +34,6 @@ struct VaultHome: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .background(Color(.systemGroupedBackground))
         .ignoresSafeArea()
-        .sensoryFeedback(.impact(weight: .light), trigger: isSearching) { _, new in new }
         .onAppear {
             isOnScreen = true
             // The first frame goes to the screen right after this.
@@ -46,7 +45,7 @@ struct VaultHome: View {
             arrivals.follow(from: old, to: new, stackTop: stage.stackTop, canFly: isOnScreen && !isSearching && !isOpen && !reduceMotion)
         }
         .onChange(of: isSearching) { _, isSearching in
-            if isSearching, !isPullingOpen { withAnimation(.snappy) { position.scrollTo(edge: .top) } }
+            if isSearching, !isSpringingBack { withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .top) } }
         }
         // What was found starts at the top.
         .onChange(of: search.found) { if !isOpen, isSearching { position.scrollTo(edge: .top) } }
@@ -64,18 +63,19 @@ struct VaultHome: View {
                     }
                     Unsorted(rows: unsorted, isSearching: isSearching, arrivals: arrivals, actions: actions)
                 }
-                .modifier(StepsAside(stage: stage))
+                .modifier(StepsAside(isAside: isOpen))
                 VaultStack(library: library, found: search.found, isSearching: isSearching, metrics: metrics, stage: stage, actions: actions, arrivals: arrivals)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stage.stackTop = $0 }
                     .zIndex(1)
-                if !isSearching {
-                    VStack(spacing: 22) {
-                        SiriTipSection(hasReadDocuments: library.hasReadDocuments)
-                        if library.unplaced.isEmpty { WaitingForCloud() }
-                    }
-                    .padding(.top, 22)
-                    .modifier(StepsAside(stage: stage))
+                // It stays in its place during a search: made again, Siri's tip has no text for a moment.
+                VStack(spacing: 22) {
+                    SiriTipSection(hasReadDocuments: library.hasReadDocuments)
+                    if library.unplaced.isEmpty { WaitingForCloud() }
                 }
+                .padding(.top, 22)
+                // Siri's tip moved a little when the bars left.
+                .geometryGroup()
+                .modifier(StepsAside(isAside: isOpen || isSearching))
             }
             .environment(\.vaultGroupsInScroll, true)
             .padding(.top, metrics.contentTop)
@@ -89,12 +89,15 @@ struct VaultHome: View {
         .modifier(BarEdge())
         .scrollDisabled(isOpen)
         .scrollIndicators(isOpen ? .hidden : .automatic)
-        .scrollDismissesKeyboard(isPullingOpen ? .never : .immediately)
+        .scrollDismissesKeyboard(isSpringingBack ? .never : .immediately)
         .onScrollGeometryChange(for: CGFloat.self) { max(-($0.contentOffset.y + $0.contentInsets.top), 0) } action: { _, distance in
-            if pull.update(distance), !search.isOpen, !stage.isOpen { openSearch(pulled: true) }
+            pull.update(distance)
+            openPulledSearch()
         }
         .onScrollPhaseChange { _, phase in
-            if phase == .idle { isPullingOpen = false }
+            pull.isHeld = phase == .tracking || phase == .interacting
+            openPulledSearch()
+            if phase == .idle { isSpringingBack = false }
         }
         .accessibilityIdentifier("vault")
     }
@@ -107,9 +110,11 @@ struct VaultHome: View {
 
     // MARK: Search
 
-    private func openSearch(pulled: Bool) {
-        isPullingOpen = pulled
-        withAnimation(.snappy(duration: 0.35)) { search.begin() }
+    /// You pulled far enough and let go.
+    private func openPulledSearch() {
+        guard pull.opensSearch, !search.isOpen, !stage.isOpen else { return }
+        isSpringingBack = true
+        search.open()
     }
 
     /// The return key opens the document when there is only one.
@@ -146,15 +151,14 @@ private struct BarEdge: ViewModifier {
 
 /// What lies around the stack makes room while something is open.
 private struct StepsAside: ViewModifier {
-    let stage: VaultStage
+    let isAside: Bool
 
     func body(content: Content) -> some View {
-        let isOpen = stage.isOpen
         content
-            .opacity(isOpen ? 0 : 1)
-            .moves(with: isOpen) { _ in isOpen ? .easeOut(duration: 0.15) : .easeOut(duration: 0.3).delay(0.12) }
-            .allowsHitTesting(!isOpen)
-            .accessibilityHidden(isOpen)
+            .opacity(isAside ? 0 : 1)
+            .moves(with: isAside) { _ in isAside ? .easeOut(duration: 0.12) : .easeOut(duration: 0.3).delay(0.12) }
+            .allowsHitTesting(!isAside)
+            .accessibilityHidden(isAside)
     }
 }
 
@@ -259,25 +263,24 @@ private struct SearchTop: View {
             .padding(.bottom, 22)
         } else if let found = search.found {
             if found.isEmpty { NothingFound(search: search) }
-        } else if !search.answers.examples.isEmpty {
+        } else if search.answers.examples?.isEmpty != true {
             examples
         }
     }
 
+    /// The row is there before the questions are, so the stack goes to its place at once.
     private var examples: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                ForEach(search.answers.examples, id: \.self) { question in
-                    Button { search.text = question } label: {
-                        Text(question)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Color.dsTint)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(Color.dsTintSoft, in: Capsule())
+                if let examples = search.answers.examples {
+                    ForEach(examples, id: \.self) { question in
+                        Button { search.text = question } label: { Self.label(question) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Searches for this")
+                            .transition(.opacity)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Searches for this")
+                } else {
+                    Self.label(" ").hidden()
                 }
             }
             .padding(.horizontal, 16)
@@ -286,6 +289,15 @@ private struct SearchTop: View {
         .padding(.top, 2)
         .padding(.bottom, 16)
         .transition(.opacity)
+    }
+
+    private static func label(_ question: String) -> some View {
+        Text(question)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.dsTint)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 36)
+            .background(Color.dsTintSoft, in: Capsule())
     }
 }
 

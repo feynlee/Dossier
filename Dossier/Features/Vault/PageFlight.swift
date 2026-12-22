@@ -48,12 +48,13 @@ struct PaperFlight {
 
     var openFrame: CGRect { PaperGrid.openFrame(aspect: aspect, metrics: metrics) }
     var isOpen: Bool { stage.page == paper.id }
+    var isFolderOpen: Bool { stage.front == .folder(category) }
 
     /// The place of the page's paper now. The page and the folder can be scrolled when it goes back.
     func place(pageScroll: CGFloat) -> Place {
         let open = openFrame
         if isOpen { return Place(x: open.minX, y: open.minY) }
-        if stage.front == .folder(category) {
+        if isFolderOpen {
             return Place(x: frame.minX, y: frame.minY - folderScroll.y + pageScroll, scale: frame.width / open.width)
         }
         return PaperGrid.closed(index, width: open.width, metrics: metrics).moved(y: pageScroll)
@@ -99,6 +100,7 @@ struct FlyingPaper: View {
             namespace: namespace, onTap: onTap
         )
         .frame(width: frame.width, height: frame.height)
+        .overlay { PaperCover(isIn: !flight.isFolderOpen, scale: PaperGrid.edgeWidth(flight.metrics) / frame.width) }
         .allowsHitTesting(isOpen)
         .modifier(Placed(place: flight.place(pageScroll: pageScroll.y), role: isOpen ? .pulled : .still, stage: stage, isMoved: isOpen))
         .onAppear { stage.paperFrame = frame }
@@ -200,7 +202,8 @@ private struct Rising: ViewModifier {
         content
             .opacity(isOpen ? 1 - (pull?.amount(.facts) ?? 0) : 0)
             .offset(y: isOpen ? max(pull?.offset.height ?? 0, 0) * follows : distance)
-            .moves(with: isOpen) { _ in isOpen ? .spring(duration: 0.46, bounce: 0.1).delay(0.09) : .easeOut(duration: 0.2) }
+            // The facts of a card wait until the folders are past them.
+            .moves(with: isOpen) { _ in isOpen ? .spring(duration: 0.46, bounce: 0.1).delay(flight.isCard ? 0.14 : 0.09) : .easeOut(duration: 0.2) }
     }
 }
 
@@ -215,8 +218,9 @@ struct PageChrome<MoreMenu: View>: ViewModifier {
         switch flight {
         case .paper(let paper):
             content
+                // The same as the one of its folder, which lies under the page.
                 .overlay(alignment: .top) {
-                    TopShade(color: CategoryStyle.of(paper.category).soft, height: paper.metrics.folderBar).modifier(Appearing(flight: .paper(paper)))
+                    FolderStrip(style: CategoryStyle.of(paper.category), isOpen: paper.isFolderOpen, metrics: paper.metrics)
                 }
                 .overlay(alignment: .topTrailing) {
                     menu.glassCircle()
@@ -264,9 +268,9 @@ private struct Appearing: ViewModifier {
     }
 }
 
-/// Hides what scrolls up under the buttons at the top. It ends where the page starts, so nothing lies in it before you
-/// scroll.
-struct TopShade: View {
+/// Hides what scrolls up under the buttons of a card's page. It ends where the card starts, so nothing lies in it before
+/// you scroll.
+private struct TopShade: View {
     let color: Color
     let height: CGFloat
 

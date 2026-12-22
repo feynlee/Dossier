@@ -11,8 +11,8 @@ import SwiftUI
 final class VaultAnswers {
     /// The answer to what's typed. The last one stays until the next is there.
     private(set) var answer: VaultAnswer?
-    /// Questions that your documents answer, to try: "My passport number".
-    private(set) var examples: [String] = []
+    /// Questions that your documents answer, to try: "My passport number". Nil until the documents are read.
+    private(set) var examples: [String]?
 
     @ObservationIgnored private var documents: [SourceDocument] = []
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -46,7 +46,7 @@ final class VaultAnswers {
             guard !Task.isCancelled, let knowledge = await KnowledgeSnapshot.prepare(in: context) else { return }
             let examples = await Self.examples(in: knowledge)
             guard !Task.isCancelled, KnowledgeSnapshot.ready(in: context) != nil else { return }
-            self.examples = examples
+            withAnimation(.easeOut(duration: 0.25)) { self.examples = examples }
             whenReady()
         }
     }
@@ -56,7 +56,7 @@ final class VaultAnswers {
         reading?.cancel()
         reading = nil
         whenReady = {}
-        (documents, examples, answer) = ([], [], nil)
+        (documents, examples, answer) = ([], nil, nil)
     }
 
     // MARK: Answering

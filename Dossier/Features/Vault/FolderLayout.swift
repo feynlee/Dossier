@@ -178,6 +178,14 @@ nonisolated struct FolderStack: Equatable, Sendable {
         return Place(x: metrics.folderX, y: metrics.tuckedY(order, underPage: underPage))
     }
 
+    /// How far the front of a folder falls when it opens: down with the next folder, and just behind it. The last one
+    /// falls out of the screen. The others make room for a page later on, and the front stays behind them then too.
+    func fall(ofFront index: Int) -> CGFloat {
+        let next = showsFolder[(index + 1)...].firstIndex(of: true)
+        let end = next.map { tuckedFolder($0, front: .folder(index), underPage: true).y + 4 } ?? metrics.screen.height + 40
+        return end - metrics.openFolderY
+    }
+
     /// What is open, by its place in the stack.
     enum Front: Equatable, Sendable {
         case card(Int)

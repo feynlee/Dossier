@@ -51,6 +51,19 @@ struct FolderLayoutTests {
         #expect(found.tuckedFolder(0, front: .card(0), underPage: true).y == phone.tuckedY(1, underPage: true))
     }
 
+    @Test func theFrontOfAnOpenFolderFallsBehindTheNextOne() {
+        let stack = stack()
+        func end(_ index: Int, in stack: FolderStack) -> CGFloat { phone.openFolderY + stack.fall(ofFront: index) }
+        for isUnderPage in [false, true] {
+            #expect(end(1, in: stack) > stack.tuckedFolder(2, front: .folder(1), underPage: isUnderPage).y)
+        }
+        #expect(end(3, in: stack) > phone.screen.height, "Nothing lies on the last one, so it falls out of the screen")
+        let found = self.stack(folders: [0, nil, 0, nil])
+        #expect(end(0, in: found) == found.tuckedFolder(2, front: .folder(0), underPage: true).y + 4, "The next one that the search found")
+        #expect(end(2, in: found) > phone.screen.height)
+        #expect(phone.folderBar > phone.pitch, "The strip with the name covers what shows of a folder in the stack")
+    }
+
     @Test func aWideScreenKeepsTheStackInTheMiddle() {
         let wide = VaultMetrics(screen: CGSize(width: 852, height: 393), top: 0)
         #expect(wide.width == 540 && wide.cardX == 176 && wide.cardWidth == 500)

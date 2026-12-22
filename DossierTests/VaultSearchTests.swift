@@ -93,6 +93,31 @@ struct VaultSearchTests {
         #expect(search.found == nil, "Every document shows again")
     }
 
+    @Test func theKeyboardWaitsForTheField() async throws {
+        let search = VaultSearch()
+        search.update([add("record", .other, title: "Health record")])
+        search.open()
+        #expect(search.isOpen && !search.isReady, "The field is still on its way")
+        for _ in 0..<100 where !search.isReady { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(search.isReady && search.takesKeyboard())
+        #expect(!search.takesKeyboard(), "Not again when you come back from a document")
+        search.end()
+        #expect(!search.isOpen && !search.isReady)
+    }
+
+    @Test func aPullOpensTheSearchWhenYouLetGo() {
+        let pull = SearchPull()
+        pull.isHeld = true
+        pull.update(40)
+        #expect(!pull.isFar)
+        pull.update(90)
+        #expect(pull.isFar && !pull.opensSearch, "Your finger is still down")
+        pull.isHeld = false
+        #expect(pull.opensSearch)
+        pull.update(-3)
+        #expect(pull.distance == 0 && !pull.opensSearch)
+    }
+
     @Test func whatASearchReadGoesWithTheSearch() async throws {
         let record = add("record", .other, title: "Health record")
         let search = VaultSearch()
