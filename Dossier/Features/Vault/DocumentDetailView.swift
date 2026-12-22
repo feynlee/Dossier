@@ -337,7 +337,7 @@ private struct DocumentScreen: View {
                 }
             }
 
-            DocumentReminderSection(document: document)
+            DocumentReminderRow(document: document, isSection: true)
 
             groups(page.sections)
 
