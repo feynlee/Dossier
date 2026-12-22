@@ -320,14 +320,17 @@ struct PagePicturesTests {
 
         let document = try #require(PDFDocument(data: pdf))
         document.page(at: 0)?.rotation = 90
-        let turned = try #require(PageDrawing.picture(try #require(document.dataRepresentation()), fileName: "a.pdf", .paper))
+        let turnedPDF = try #require(document.dataRepresentation())
+        let turned = try #require(PageDrawing.picture(turnedPDF, fileName: "a.pdf", .paper))
         #expect(turned.cgImage?.width == 492 && turned.cgImage?.height == 380)
 
         let photo = page(CGSize(width: 900, height: 600))
         let sideways = UIImage(cgImage: try #require(photo.cgImage), scale: 1, orientation: .right)
-        let picture = try #require(PageDrawing.picture(try #require(UIGraphicsImageRenderer(size: photo.size).image { _ in photo.draw(at: .zero) }.pngData()), fileName: "a.png", .card))
+        let png = try #require(UIGraphicsImageRenderer(size: photo.size).image { _ in photo.draw(at: .zero) }.pngData())
+        let picture = try #require(PageDrawing.picture(png, fileName: "a.png", .card))
         #expect(picture.cgImage?.width == 320)
-        let upright2 = try #require(PageDrawing.picture(try #require(sideways.jpegData(compressionQuality: 1)), fileName: "a.jpg", .card))
+        let jpeg = try #require(sideways.jpegData(compressionQuality: 1))
+        let upright2 = try #require(PageDrawing.picture(jpeg, fileName: "a.jpg", .card))
         #expect(upright2.cgImage?.width == 320 && upright2.cgImage?.height == 480)
     }
 }
