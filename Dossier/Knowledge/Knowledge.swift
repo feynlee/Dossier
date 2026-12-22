@@ -91,6 +91,11 @@ nonisolated struct KnowledgeSource: Sendable, Hashable, Codable {
     var documentID: String
     var title: String
     var kind: DocumentKind
+    /// The country of a passport, or the one in the title of a visa, by the names people use for it: "China Chinese CHN".
+    var country: String?
+
+    /// Whether it's a US paper. A passport has to say so. The rest are, unless they name another country.
+    var isUS: Bool { country.map { $0.contains("USA") } ?? (kind != .passport) }
 }
 
 /// One document's statement about a topic.
@@ -107,6 +112,8 @@ nonisolated struct KnowledgeClaim: Sendable, Codable, Identifiable {
     var validUntil: SimpleDate?
     /// Extra words that help find it, such as a vaccine's brand or a dose number.
     var label: String?
+    /// Its document isn't in use any more: it ended, or a newer one took its place.
+    var isEnded = false
 }
 
 nonisolated struct KnowledgeTopic: Sendable, Codable, Identifiable {
@@ -226,6 +233,9 @@ nonisolated enum KnowledgeText {
         }
         return found.sorted { $0.0.lowerBound < $1.0.lowerBound }.map { $0.1 }
     }
+
+    /// The country, and not the word "us".
+    static var unitedStates: Regex<Substring> { #/\bU\.S\.(?:A\.)?|\b(?:US|(?i:usa|united\s+states(?:\s+of\s+america)?|american?))\b/# }
 
     static func days(from: SimpleDate, to: SimpleDate) -> Int {
         Int((to.date.timeIntervalSince(from.date) / 86_400).rounded())

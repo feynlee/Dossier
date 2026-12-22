@@ -140,6 +140,8 @@ nonisolated struct KnowledgeQuestion: Sendable {
     var isEveryone: Bool
     /// It says that it's about you: "my passport".
     var isMine: Bool
+    /// It says that it's about the US: "my US visa".
+    var isUS: Bool
     var words: [String]
     var year: Int?
     var sinceYear: Int?
@@ -161,12 +163,14 @@ nonisolated struct KnowledgeQuestion: Sendable {
 
     private static let pastWords: Set<String> = ["old", "previous", "former", "earlier"]
 
+    private static let beforeUs: Set<String> = ["tell", "give", "show", "get", "find", "let", "help", "remind", "for", "of", "to", "with"]
+
     /// Ways of saying the same thing that word matching can't see: "blood group" is the blood type.
     static let phrases: [(String, String)] = [("blood group", "blood type"), ("abo group", "blood type"), ("rh factor", "blood type")]
 
     init(_ text: String, knowledge: Knowledge) {
         self.text = text
-        var lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        var lower = text.replacing(KnowledgeText.unitedStates, with: " ").lowercased().replacingOccurrences(of: "’", with: "'")
         for (phrase, meaning) in Self.phrases { lower = lower.replacingOccurrences(of: phrase, with: meaning) }
         let raw = KnowledgeText.words(lower)
         let bare = raw.map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 }
@@ -201,6 +205,8 @@ nonisolated struct KnowledgeQuestion: Sendable {
         }
         let everyone = !Set(bare).isDisjoint(with: ["our", "we", "whose", "everyone", "family"])
         isMine = !Set(bare).isDisjoint(with: ["my", "i", "mine", "am", "i'm"])
+        // People type "us visa" too. After "show", "us" is who asks.
+        isUS = text.contains(KnowledgeText.unitedStates) || raw.indices.contains { raw[$0] == "us" && ($0 == 0 || !Self.beforeUs.contains(raw[$0 - 1])) }
         people = named.isEmpty ? [knowledge.owner].compactMap { $0 } : Array(Set(named))
         // Someone Dossier can't relate to you may be you under another name (a document filed under
         // "Ziyue" when the rest are under "Li"): searched too, after your own documents.

@@ -11,6 +11,17 @@ struct KnowledgeTests {
         knowledge = KnowledgeBuilder.build(try HouseholdFixture.groundTruth(), today: HouseholdFixture.today)
     }
 
+    /// What Siri says without a language model.
+    private func siri(_ text: String, _ other: Knowledge? = nil) -> String? {
+        let knowledge = other ?? knowledge
+        return RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)?.text
+    }
+
+    private func document(_ id: String, _ kind: DocumentKind, title: String? = nil, _ fields: [FactKey: String], entries: [(String, String)] = []) -> KnowledgeDocument {
+        KnowledgeDocument(id: id, kind: kind, title: title ?? kind.displayName, person: "Li", fields: fields.mapValues { .plain($0) },
+                          entries: entries.map { KnowledgeEntry(section: "Record", label: $0.0, value: .plain($0.1)) })
+    }
+
     func topic(_ person: String, _ suffix: String) throws -> KnowledgeTopic {
         try #require(knowledge.topics.first { $0.person == person && $0.id.hasSuffix(suffix) }, "no topic \(person) \(suffix)")
     }
@@ -125,17 +136,15 @@ struct KnowledgeTests {
         for text in ["When does my sister's passport expire?", "When does my wife's passport expire?", "When was my son born?", "When does Erik's passport expire?",
                      "When does Annabel's passport expire?", "When was Erik born?", "When does her passport expire?", "When is my friend's birthday?",
                      "Where did Erik live in 2021?", "When did Erik move out of Pine Ave?", "What expires next for Erik?", "How many trips abroad has Erik taken?"] {
-            let answer = RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)
-            #expect(answer == nil, "\(text) → \(answer?.text ?? "")")
+            #expect(siri(text) == nil, "\(text)")
         }
     }
 
     @Test func aRelativesOwnDocumentsAnswerForThem() {
-        func ask(_ text: String) -> String { RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)?.text ?? "" }
-        #expect(ask("When does my husband's passport expire?") == "David’s passport expires 30 June 2027, from Passport 2017.")
-        #expect(ask("When was my daughter born?").contains("3 November 2021"))
-        #expect(ask("What expires next for my husband?").contains("30 June 2027"))
-        #expect(ask("What's my mother's name?").contains("Ingrid"), "She has no documents here, but yours name her")
+        #expect(siri("When does my husband's passport expire?") == "David’s passport expires 30 June 2027, from Passport 2017.")
+        #expect(siri("When was my daughter born?")?.contains("3 November 2021") == true)
+        #expect(siri("What expires next for my husband?")?.contains("30 June 2027") == true)
+        #expect(siri("What's my mother's name?")?.contains("Ingrid") == true, "She has no documents here, but yours name her")
     }
 
     @Test func aNameCountsAsAWholeAndTheLongestOneWins() {
@@ -154,16 +163,65 @@ struct KnowledgeTests {
 
     /// Words that find a topic together with others, and don't say the same.
     @Test func aWordThatDoesNotFitGetsNoAnswer() {
-        func ask(_ text: String, _ knowledge: Knowledge) -> String? { RuleAnswerer.answer(KnowledgeQuestion(text, knowledge: knowledge), in: knowledge)?.text }
-        #expect(ask("What's my landlord's phone number?", knowledge) == nil, "Yours is on the lease")
-        #expect(ask("What's my doctor's phone number?", knowledge) == nil)
-        let card = KnowledgeDocument(id: "entry", kind: .other, title: "Global Entry card", person: "Li", fields: [.expiryDate: .plain("2028-03-01")])
-        let lease = KnowledgeDocument(id: "lease", kind: .lease, title: "Rental agreement", person: "Li", fields: [.leaseEndDate: .plain("2027-06-30")])
-        let other = KnowledgeBuilder.build([card, lease], today: HouseholdFixture.today)
-        #expect(ask("When does my Global Entry card expire?", other)?.contains("1 March 2028") == true)
-        #expect(ask("When does my green card expire?", other) == nil)
-        #expect(ask("When does my I-94 expire?", other) == nil)
-        #expect(ask("Who is my landlord?", other) == nil)
+        #expect(siri("What's my landlord's phone number?") == nil, "Yours is on the lease")
+        #expect(siri("What's my doctor's phone number?") == nil)
+        let other = KnowledgeBuilder.build([
+            document("entry", .other, title: "Global Entry card", [.expiryDate: "2028-03-01"]), document("lease", .lease, title: "Rental agreement", [.leaseEndDate: "2027-06-30"]),
+        ], today: HouseholdFixture.today)
+        #expect(siri("When does my Global Entry card expire?", other)?.contains("1 March 2028") == true)
+        #expect(siri("When does my green card expire?", other) == nil)
+        #expect(siri("When does my I-94 expire?", other) == nil)
+        #expect(siri("Who is my landlord?", other) == nil)
+    }
+
+    // MARK: Documents in use
+
+    /// Two visas, two entries, and a passport that was renewed before it ended.
+    @Test func everyDocumentInUseCounts() {
+        let knowledge = KnowledgeBuilder.build([
+            document("us", .visa, title: "US visa", [.issueDate: "2017-01-10", .expiryDate: "2027-01-09"]),
+            document("japan", .visa, title: "Japan visa", [.issueDate: "2026-06-01", .expiryDate: "2031-05-31"]),
+            document("old", .passport, [.nationality: "CHN", .issueDate: "2017-03-01", .expiryDate: "2027-02-28"]),
+            document("new", .passport, [.nationality: "中国/CHINESE", .issueDate: "2026-05-01", .expiryDate: "2036-04-30"]),
+            document("January", .i94, [.admitUntil: "2028-06-01"], entries: [("Date of entry", "2026-01-10")]),
+            document("August", .i94, [.admitUntil: "2026-12-15"], entries: [("Port of entry", "SEA"), ("Date of entry", "2026-08-20")]),
+        ], today: HouseholdFixture.today)
+        let question = KnowledgeQuestion("What expires next?", knowledge: knowledge)
+        #expect(RuleAnswerer.upcoming(question, knowledge).map(\.claim.source.documentID) == ["August", "us", "japan", "new"])
+        #expect(siri("What expires next?", knowledge) == "Coming up: your i-94 record on 15 December 2026.")
+        #expect(siri("When does my I-94 expire?", knowledge)?.contains("15 December 2026") == true, "The last entry counts")
+        #expect(siri("When does my US visa expire?", knowledge) == "Your visa expires 9 January 2027, from US visa.")
+        #expect(siri("When does my Japanese visa expire?", knowledge) == "Your visa expires 31 May 2031, from Japan visa.")
+    }
+
+    @Test func usInCapitalsIsACountry() {
+        func isUS(_ text: String) -> Bool { KnowledgeQuestion(text, knowledge: knowledge).isUS }
+        for text in ["When does my US visa expire?", "my us visa", "us passport number", "When did I last enter the U.S.?", "How many days was I outside the United States?", "my American passport"] {
+            #expect(isUS(text), "\(text)")
+        }
+        for text in ["Tell us when my passport expires", "show us the lease", "When does my passport expire?", "my bus pass"] { #expect(!isUS(text), "\(text)") }
+    }
+
+    /// A passport has to say so. A visa is for the US unless it names another country.
+    @Test func aQuestionAboutTheUSIsNotAnsweredWithAnotherCountrysDocument() {
+        let passport = document("chinese", .passport, [.nationality: "CHN", .expiryDate: "2034-05-31"]), visa = document("visa", .visa, title: "H-1B visa", [.expiryDate: "2027-01-09"])
+        let one = KnowledgeBuilder.build([passport, visa], today: HouseholdFixture.today)
+        #expect(siri("When does my US passport expire?", one) == nil)
+        #expect(siri("When does my Chinese passport expire?", one)?.contains("31 May 2034") == true)
+        #expect(siri("When does my US visa expire?", one)?.contains("9 January 2027") == true)
+        let american = document("american", .passport, [.nationality: "UNITED STATES OF AMERICA", .issueDate: "2019-02-01", .expiryDate: "2029-01-31"])
+        let two = KnowledgeBuilder.build([passport, american], today: HouseholdFixture.today)
+        #expect(siri("When does my US passport expire?", two)?.contains("31 January 2029") == true)
+        #expect(siri("When does my Chinese passport expire?", two)?.contains("31 May 2034") == true)
+        #expect(siri("When does my old passport expire?", two) == nil, "Both are in use")
+    }
+
+    @Test func aStateIDIsNotADriversLicence() {
+        let knowledge = KnowledgeBuilder.build([
+            document("licence", .driversLicense, [.issueDate: "2022-02-02", .expiryDate: "2027-02-02"]), document("state", .stateID, [.issueDate: "2024-03-03", .expiryDate: "2032-03-03"]),
+        ], today: HouseholdFixture.today)
+        #expect(siri("When does my license expire?", knowledge) == "Your driver’s licence expires 2 February 2027, from Driver’s licence.")
+        #expect(siri("When does my state ID expire?", knowledge) == "Your state id expires 3 March 2032, from State ID.")
     }
 
     @Test func rulesLeaveQuestionsTheyDoNotCoverToTheModel() {

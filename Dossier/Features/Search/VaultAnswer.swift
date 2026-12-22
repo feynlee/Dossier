@@ -96,9 +96,9 @@ private nonisolated struct VaultQuestion {
         self.knowledge = knowledge
         // iOS types a curly apostrophe. Then everyday ways to ask, in the words of the documents: the answer to
         // "how old is Emma" is her birth date, with her age under it.
-        let text = text.lowercased().replacingOccurrences(of: "’", with: "'")
-            .replacing(#/\bhow old\b/#, with: "birthday")
-            .replacing(#/\b(ssn|ss#|social(?!\s+s))/#, with: "social security number")
+        let text = text.replacingOccurrences(of: "’", with: "'")
+            .replacing(#/\bhow old\b/#.ignoresCase(), with: "birthday")
+            .replacing(#/\b(ssn|ss#|social(?!\s+s))/#.ignoresCase(), with: "social security number")
         var question = KnowledgeQuestion(text, knowledge: knowledge)
         // "Mei's name": all of it.
         if question.words == ["name"], question.isMine || !question.named.isEmpty { question.words = ["full", "name"] }
@@ -130,6 +130,7 @@ private nonisolated struct VaultQuestion {
         /// What people call its kind, and the words of its title.
         let kindWords: Set<String>
         let words: Set<String>
+        let isUS: Bool
     }
 
     private var documents: [Document] {
@@ -137,7 +138,8 @@ private nonisolated struct VaultQuestion {
         for source in knowledge.topics.lazy.flatMap(\.claims).map(\.source) where found[source.documentID] == nil {
             guard let person = knowledge.holders[source.documentID] else { continue }
             let kind = source.kind.everydayWords
-            found[source.documentID] = Document(id: source.documentID, person: person, kindWords: kind, words: kind.union(KnowledgeText.words(source.title)))
+            let words = kind.union(KnowledgeText.words(source.title + " " + (source.country ?? "")))
+            found[source.documentID] = Document(id: source.documentID, person: person, kindWords: kind, words: words, isUS: source.isUS)
         }
         return Array(found.values)
     }
@@ -159,7 +161,7 @@ private nonisolated struct VaultQuestion {
         guard !words.isEmpty || !named.isEmpty, words.count != 1 || !Self.partWords.contains(words[0]) else { return [] }
         let people = !named.isEmpty ? named : isMine ? [knowledge.owner].compactMap { $0 } : []
         return Set(documents.filter { document in
-            (people.isEmpty || people.contains(document.person)) && words.allSatisfy { matches($0, document.words) }
+            (people.isEmpty || people.contains(document.person)) && (!question.isUS || document.isUS) && words.allSatisfy { matches($0, document.words) }
         }.map(\.id))
     }
 
@@ -179,10 +181,20 @@ private nonisolated struct VaultQuestion {
     private var fact: VaultAnswer? {
         let matches = matches
         guard let top = matches.first, !isTie(matches) else { return nil }
-        guard var main = fact(top.topic) else { return nil }
+        guard let claim = RuleAnswerer.picked(from: top.topic, question) else { return nil }
+        var main = fact(top.topic, claim)
         if question.wantsCount, top.topic.behavior == .event { main = count(top.topic) ?? main }
 
-        var others: [VaultFact] = []
+        // Your other documents of the kind that are in use, when you didn't say which: a visa for each country. A second
+        // scan has the same dates.
+        var claims = [claim]
+        if top.topic.behavior == .credential, !question.wantsPast {
+            for other in RuleAnswerer.claims(of: top.topic, question) where other.validUntil != nil && !other.isEnded {
+                if RuleAnswerer.overlap(other, question) >= RuleAnswerer.overlap(claim, question),
+                   !claims.contains(where: { RuleAnswerer.sameAnswer($0.value, other.value) || ($0.validFrom, $0.validUntil) == (other.validFrom, other.validUntil) }) { claims.append(other) }
+            }
+        }
+        var others = claims.dropFirst().prefix(3).map { fact(top.topic, $0) }
         var topics = [top.topic]
         func add(_ topic: KnowledgeTopic) {
             guard others.count < 3, !topics.contains(where: { RuleAnswerer.sameAnswer($0.current?.value, topic.current?.value) }), let fact = fact(topic),
@@ -296,7 +308,7 @@ private nonisolated struct VaultQuestion {
     /// "What expires next", "expiring": the documents that end, the next one first.
     private var comingUp: VaultAnswer? {
         guard RuleAnswerer.asksWhatEnds(question) else { return nil }
-        let facts = RuleAnswerer.upcoming(question, knowledge).prefix(4).compactMap { fact($0.topic) }
+        let facts = RuleAnswerer.upcoming(question, knowledge).prefix(4).map { fact($0.topic, $0.claim) }
         return facts.first.map { VaultAnswer(main: $0, others: Array(facts.dropFirst())) }
     }
 

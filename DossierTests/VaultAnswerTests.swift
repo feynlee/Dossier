@@ -115,6 +115,31 @@ struct VaultAnswerTests {
         #expect(facts("when does danna's passport expire") == [])
     }
 
+    /// A visa for each country, and a state ID next to the driver's licence.
+    @Test func everyDocumentInUseCounts() {
+        func document(_ id: String, _ kind: DocumentKind, title: String? = nil, _ issued: String, _ until: String, _ nationality: String? = nil) -> KnowledgeDocument {
+            var fields: [FactKey: KnowledgeValue] = [.issueDate: .plain(issued), .expiryDate: .plain(until), .documentNumber: KnowledgeValue(text: nil, isSensitive: true, factID: id, fingerprint: id)]
+            fields[.nationality] = nationality.map { .plain($0) }
+            return KnowledgeDocument(id: id, kind: kind, title: title ?? kind.displayName, person: "Li", fields: fields)
+        }
+        let knowledge = KnowledgeBuilder.build([
+            document("us", .visa, title: "US visa", "2017-01-10", "2027-01-09"), document("japan", .visa, title: "Japan visa", "2026-06-01", "2031-05-31"),
+            document("licence", .driversLicense, "2022-02-02", "2027-02-02"), document("state", .stateID, "2024-03-03", "2032-03-03"),
+            document("old", .passport, "2017-03-01", "2027-02-28", "CHN"), document("chinese", .passport, "2026-05-01", "2036-04-30", "CHINESE"), document("american", .passport, "2019-02-01", "2029-01-31", "USA"),
+        ], today: HouseholdFixture.today)
+        func facts(_ text: String) -> [String] { VaultAnswer.find(text, in: knowledge)?.facts.map(Self.written) ?? [] }
+        #expect(facts("what expires next") == ["Visa expires = 9 Jan 2027", "Driver’s licence expires = 2 Feb 2027", "Passport expires = 31 Jan 2029", "Visa expires = 31 May 2031"], "Not the renewed passport")
+        #expect(facts("when does my US visa expire") == ["Visa expires = 9 Jan 2027"])
+        #expect(facts("when does my japan visa expire") == ["Visa expires = 31 May 2031"])
+        #expect(facts("when does my visa expire") == ["Visa expires = 31 May 2031", "Visa expires = 9 Jan 2027"], "Both, when you don't say which")
+        #expect(facts("my passport number") == ["Passport number = chinese", "Passport number = american"])
+        #expect(facts("my us passport number") == ["Passport number = american"])
+        #expect(facts("my old passport number") == ["Passport number = old"])
+        #expect(facts("my license number") == ["Driver’s licence number = licence"])
+        #expect(facts("my state id number") == ["State ID number = state"])
+        #expect(VaultAnswer.documents(named: "US visa", in: knowledge) == ["us"] && VaultAnswer.documents(named: "chinese passport", in: knowledge) == ["old", "chinese"])
+    }
+
     /// Every question about the household: the right answer, or none.
     @Test func neverAnswersASampleQuestionWrong() throws {
         var unanswered: [String] = []
