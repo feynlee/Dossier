@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Dossier
 
@@ -85,7 +86,27 @@ struct VaultStageTests {
         #expect(stage.front == home && stage.fronts == [home], "Something is open already")
     }
 
-    @Test func whatIsOnItsWayBackTurnsAround() {
+    /// Shows something that moves with the stage. Without a view, SwiftUI ends an animation at once, and nothing is ever
+    /// on its way.
+    private func showWhatMoves() throws -> UIWindow {
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        window.rootViewController = UIHostingController(rootView: Mover(stage: stage))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return window
+    }
+
+    private struct Mover: View {
+        let stage: VaultStage
+
+        var body: some View {
+            Color.clear.offset(x: stage.page == nil ? 0 : 100, y: stage.isOpen ? 100 : 0)
+        }
+    }
+
+    @Test func whatIsOnItsWayBackTurnsAround() throws {
+        let window = try showWhatMoves()
+        defer { window.isHidden = true }
         open(identity)
         stage.close()
         #expect(!stage.isOpen && stage.fronts == [identity], "Its papers still go in")
