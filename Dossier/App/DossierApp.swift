@@ -13,7 +13,7 @@ struct DossierApp: App {
         container = VaultStore.container
         ReminderTaps.listen()
         #if DEBUG
-        if SampleVault.isRequested { SampleVault.load(into: VaultStore.container) }
+        if SampleVault.isRequested { SampleVault.load(into: VaultStore.container) } else { SampleVault.putKeyDocumentsBack() }
         #endif
     }
 
@@ -32,12 +32,21 @@ struct DossierApp: App {
 enum VaultStore {
     static let container = makeContainer()
 
+    /// Dossier was started with made-up documents. They are kept apart from yours.
+    nonisolated static var isSample: Bool {
+        #if DEBUG
+        SampleVault.isRequested
+        #else
+        false
+        #endif
+    }
+
     /// The vault store lives in Application Support with complete file protection (unreadable while the
     /// phone is locked) and is excluded from iCloud and device backups.
     private static func makeContainer() -> ModelContainer {
         let mark = Speed.start(.store)
         defer { mark.end() }
-        var directory = URL.applicationSupportDirectory.appending(path: "Vault", directoryHint: .isDirectory)
+        var directory = URL.applicationSupportDirectory.appending(path: isSample ? "Sample Vault" : "Vault", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,

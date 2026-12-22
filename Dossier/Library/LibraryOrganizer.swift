@@ -181,7 +181,8 @@ final class LibraryOrganizer {
     /// renamed to match. A file you added from one of your own folders is copied in, and Dossier uses the copy
     /// from then on; your file stays where it is, untouched.
     private func arrangeFiles(_ documents: [SourceDocument], showingPerson: Bool, context: ModelContext) async {
-        guard let root = await LibraryFolder.findRoot() else { return }
+        // Made-up documents don't go to your iCloud Drive.
+        guard !VaultStore.isSample, let root = await LibraryFolder.findRoot() else { return }
         var copied = 0
         for document in documents where !document.isGone && !document.sourceMissing {
             guard let placement = document.placement, let bookmark = document.bookmark,
