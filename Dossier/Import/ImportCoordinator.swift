@@ -594,7 +594,8 @@ final class ImportCoordinator {
         Self.rehash(document, to: hash, context: context)
         document.kindRaw = kind.rawValue
         // Documents often print titles in capitals; the design system uses sentence case.
-        document.title = reading.title.isEmpty || reading.title == reading.title.uppercased() ? kind.displayName : reading.title
+        let title = LibraryNaming.withoutNumbers(reading.title)
+        document.title = title.isEmpty || title == title.uppercased() ? kind.displayName : title
         document.engineRaw = engine.rawValue
         document.pageCount = pages.count
         document.fileSize = info?.size ?? 0

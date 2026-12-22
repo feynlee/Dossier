@@ -256,6 +256,14 @@ struct ReadingAgainTests {
         #expect(document.placement == other, "You put it there")
     }
 
+    @Test func aNumberInTheTitleIsNotKept() throws {
+        var statement = reading(.other, [.surname: "OLSEN"])
+        statement.title = "Statement for account 4821 9930 1123"
+        #expect(try read(statement, as: "statement").title == "Statement for account")
+        statement.title = "4821 9930 1123"
+        #expect(try read(statement, as: "another statement").title == DocumentKind.other.displayName)
+    }
+
     @Test func aReadingThatFailsKeepsTheOneBefore() throws {
         let document = try read(reading(.lease, lease), as: "lease")
         document.state = .reading

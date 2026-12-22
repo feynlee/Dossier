@@ -106,8 +106,8 @@ nonisolated enum LibraryPlanner {
             } else if let current = entry.current {
                 key = FolderKey(category: categories.resolve(current.category) ?? current.category, folder: current.folder)
                 // The model's name from earlier, with the person brought up to date.
-                let rest = current.name.components(separatedBy: " · ").dropFirst().joined(separator: " · ")
-                    .replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression)
+                let rest = LibraryNaming.withoutNumbers(current.name.components(separatedBy: " · ").dropFirst().joined(separator: " · ")
+                    .replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression))
                 baseName = rest.isEmpty ? holder : "\(holder) · \(rest)"
             } else {
                 // No model available: keep it findable until the model can place it.
@@ -115,7 +115,8 @@ nonisolated enum LibraryPlanner {
                 baseName = LibraryNaming.name(for: entry.facts, person: holder, type: entry.facts.title, detail: "")
             }
             if let moved = moves[key] { key = moved }
-            key = FolderKey(category: LibraryNaming.clean(key.category), folder: LibraryNaming.clean(key.folder))
+            let folder = LibraryNaming.withoutNumbers(LibraryNaming.clean(key.folder))
+            key = FolderKey(category: LibraryNaming.clean(key.category), folder: folder.isEmpty ? "Documents" : folder)
             let name = LibraryNaming.unique(baseName, among: taken[key, default: []])
             taken[key, default: []].insert(name)
             result[entry.id] = LibraryPlacement(person: holder, category: key.category, folder: key.folder, name: name)

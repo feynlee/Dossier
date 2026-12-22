@@ -49,6 +49,32 @@ struct LibraryTests {
         #expect(LibraryNaming.mayRevealNumber("Account 4821 9930 1123"))
         #expect(!LibraryNaming.mayRevealNumber("2024-05-01 to 2026-04-30"))
         #expect(!LibraryNaming.mayRevealNumber("Tax year 2023"))
+        for text in ["987-65-4321", "987-65-2019", "12-3456789", "2012-12-3456", "4821–9930–1123", "Card 4111 1111 1111 2023", "IOE0912345678",
+                     "C01X00T47", "No.441209", "account123456", "Visa 2019-04-02 441 209"] {
+            #expect(LibraryNaming.mayRevealNumber(text), "\(text)")
+        }
+        for text in ["W-2 2023", "Form 1040 2023", "2019 - 2023", "04-02-2019", "04-01-2019 - 04-30-2019", "Water bill 12345 67th Ave", "BILL 12345 67TH AVE",
+                     "Report of medical examination (I-693)"] {
+            #expect(!LibraryNaming.mayRevealNumber(text) && LibraryNaming.withoutNumbers(text) == text, "\(text)")
+        }
+    }
+
+    @Test func aNumberInATitleStaysOutOfTheName() {
+        #expect(LibraryNaming.withoutNumbers("Statement for account 4821 9930 1123") == "Statement for account")
+        #expect(LibraryNaming.withoutNumbers("I-20 (N0012345678) · 2019-08-15") == "I-20 · 2019-08-15")
+        #expect(LibraryNaming.withoutNumbers("Policy #441209") == "Policy")
+
+        let statement = facts(.other, title: "Statement for account 4821 9930 1123", given: "Li", date: "2024-05-31")
+        let old = LibraryPlacement(person: "Li", category: "Money", folder: "Statements 482199301123", name: "Li · Statement 482199301123 · 2024-05-31")
+        let entries = [entry("new", statement), entry("placed", statement), entry("old", statement, current: old)]
+        let plan = LibraryPlanner.plan(entries, model: ["placed": ModelPlacement(category: "Money", folder: "Account 482199301123", type: "Statement 482199301123", detail: "Card 4821 9930 1123")])
+        #expect(plan["new"] == LibraryPlacement(person: "Li", category: "Other", folder: "Documents", name: "Li · Statement for account · 2024-05-31"))
+        #expect(plan["placed"]?.folder == "Account" && plan["placed"]?.name == "Li · Statement · 2024-05-31")
+        #expect(plan["old"]?.folder == "Statements" && plan["old"]?.name == "Li · Statement · 2024-05-31")
+
+        // The number of a card read as its category, and the one of a receipt as its form.
+        #expect(LibraryNaming.name(for: facts(.employmentAuthorization, category: "123-456-789"), person: "Mei") == "Mei · EAD card")
+        #expect(LibraryNaming.name(for: facts(.uscisNotice, form: "IOE0912345678"), person: "Mei") == "Mei · USCIS notice")
     }
 
     // MARK: People
