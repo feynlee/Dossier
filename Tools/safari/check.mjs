@@ -32,6 +32,7 @@ const until = async (look, ms = 5000) => {
     }
 };
 const layer = async (page, kind, frame) => (await drawn(page, frame)).find((d) => d.kind === kind);
+const drawnIn = async (page, frame) => (await drawn(page, frame)).map((d) => d.kind);
 const textOf = (shown, name) => shown?.nodes.find((n) => n.class.split(' ').includes(name))?.text;
 const barText = async (page, frame) => textOf(await layer(page, 'bar', frame), 'bar') ?? '';
 const waitForBar = (page, pattern, frame, ms) => until(async () => { const text = await barText(page, frame); return pattern.test(text) && text; }, ms);
@@ -194,7 +195,36 @@ test('A frame you can’t see gets nothing', async ({ page, open }) => {
     ok(/^Fill 3 fields/.test(await barText(page)), 'Also a moment later');
     await tap(page, 'bar', 'main');
     await waitForBar(page, /^Filled 3 fields/);
-    same((await valuesOf(page.frame({ url: /frame-far/ }))).filter(([, value]) => value), [], 'The hidden frame is empty');
+    const hidden = page.frame({ url: /frame-far/ });
+    same([(await valuesOf(hidden)).filter(([, value]) => value), await drawnIn(page, hidden)], [[], []], 'The hidden frame is empty, and has no button of its own');
+});
+
+test('A frame counts only while you see it', async ({ page, open }) => {
+    await open('tall.html');
+    const far = page.frame({ url: /frame-far/ }), show = (opacity) => page.evaluate((opacity) => { document.querySelector('iframe').style.opacity = opacity; }, opacity);
+    ok(await waitForBar(page, /^Fill 4 fields/), `While you see it: ${await barText(page)}`);
+    await show(0);
+    ok(await until(async () => !(await layer(page, 'bar'))), 'The button goes with it');
+    const { x, y } = await far.locator('#first').boundingBox();
+    await page.touchscreen.tap(x + 20, y + 10);
+    await pause(800);
+    same([await far.evaluate(() => document.activeElement.id), await drawnIn(page, far)], ['first', []], 'A tap there brings up no list, and it has no button of its own');
+    await far.locator('#first').blur();
+    await show(1);
+    ok(await waitForBar(page, /^Fill 4 fields/), 'Back when it’s back');
+    native.delay = 700;
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Face ID/);
+    await show(0);
+    await pause(1500);
+    same((await valuesOf(far)).filter(([, value]) => value), [], 'Hidden while Face ID shows, it gets nothing');
+});
+
+test('A frame that’s there before its page has no button of its own', async ({ page, open }) => {
+    await page.route('**/slow.js', async (route) => { await pause(2000); await route.fulfill({ contentType: 'text/javascript', body: '' }); });
+    await open('slow.html');
+    ok(await waitForBar(page, /^Fill 7 fields/), `One button for both: ${await barText(page)}`);
+    same(await drawnIn(page, page.frame({ url: /frame-far/ })), [], 'None in the frame');
 });
 
 test('A tall frame has a button of its own where Dossier may see only that', async ({ page }) => {

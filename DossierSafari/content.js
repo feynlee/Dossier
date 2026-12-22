@@ -376,11 +376,12 @@
     const me = Math.random().toString(36).slice(2);
     const isFrame = window !== window.top;
     const site = location.hostname.toLowerCase();
-    // The site in the address bar. It's another one when this page is in a frame.
-    const page = (() => {
+    // The page in the address bar, and its site. It's another one when this page is in a frame.
+    const around = (() => {
         const above = location.ancestorOrigins;
-        try { return above && above.length ? new URL(above[above.length - 1]).hostname : site; } catch (e) { return site; }
+        try { return above && above.length ? new URL(above[above.length - 1]) : location; } catch (e) { return location; }
     })();
+    const page = around.hostname.toLowerCase();
     const post = (message) => browser.runtime.sendMessage(message).then((reply) => reply || { error: 'native' }, (error) => ({ error: 'native', detail: String(error) }));
     const ask = (body) => post({ to: 'dossier', body: { ...body, site, page } });
     // Another frame of this page, by way of the background script. 0 is the page itself.
@@ -449,6 +450,8 @@
         const focused = document.activeElement;
         isWriting = true;
         try {
+            // The site can hide this frame while Face ID shows.
+            if (!(await isShown())) return 0;
             const results = await fillFields(items, more);
             for (const [token, isFilled] of Object.entries(results)) {
                 const els = find(token);
@@ -647,6 +650,10 @@
     // What this page offers: its own fields, and those of frames from other sites (frame → report).
     let offered = [];
     const others = new Map();
+    // The ones you can see now. A site could ask for more in the others than it shows. Each is known by its window here,
+    // because its place changes when the site takes away a frame before it.
+    const windowAt = (place) => place.split('/').reduce((view, i) => view && view[i], window);
+    const inSight = () => { const shown = shownFrames().map(windowAt); return Array.from(others).filter(([, other]) => shown.includes(other.view)); };
     // Where the last fill wrote: this page (0) or its frames.
     let written = new Set();
     let state = 'ready';
@@ -657,9 +664,9 @@
     const isTyping = () => (isBox(focused) && focused.isConnected) || Array.from(others.values()).some((other) => other.isTyping);
     const numbersIn = (found) => Array.from(new Set(found.filter((m) => m.sensitive).map((m) => lower(m.label))));
     // Who the button fills for: the person this page's values are of, or a frame's when only that has a form.
-    const whoseForm = () => offered.length || !others.size ? person : (Array.from(others.values()).find((other) => other.count) || { person }).person;
+    const whoseForm = () => offered.length ? person : (inSight().map(([, other]) => other).find((other) => other.count) || { person }).person;
     // The frames with values of that person.
-    const sameFrames = (whose) => Array.from(others).filter(([, other]) => other.count && other.person === whose);
+    const sameFrames = (whose) => inSight().filter(([, other]) => other.count && other.person === whose);
 
     // Shows the button when there's a form to fill, and hides it while you type: the list under the field is there then.
     const offer = () => {
@@ -753,18 +760,26 @@
 
     // MARK: Forms in frames
 
-    // A frame from another site tells the page about its form, so there's one button for both. When the page doesn't
+    // A frame from another site tells the page about its form, so there's one button for both. When the page can't
     // answer, because Safari lets Dossier work only on the frame's site, the frame shows a button of its own.
     let isAlone = false;
-    let told = '';
+    const tellPage = async (body) => {
+        let reply = await askFrame(0, body);
+        if (!reply.isHeard) reply = await askFrame(0, body);
+        isAlone = !reply.isHeard && (await post({ to: 'allowed', origin: `${around.protocol}//${around.hostname}` })).isAllowed === false;
+        return reply;
+    };
+    // Whether you see this frame. Only the page around it can tell.
+    const isShown = async () => !isFrame || isAlone || (await tellPage({ type: 'shown', place: framePlace() })).isShown === true || isAlone;
+    let told = '', waits = 0;
     const report = async () => {
         const body = { type: 'report', id: me, place: framePlace(), count: offered.length, numbers: numbersIn(offered), person, isTyping: isTyping() };
         const now = JSON.stringify(body);
         if (now === told || (!told && !body.count)) return;
         told = now;
-        let reply = await askFrame(0, body);
-        if (!reply.isHeard) reply = await askFrame(0, body);
-        isAlone = !reply.isHeard;
+        const { isHeard } = await tellPage(body);
+        // The page is still loading. It answers later.
+        if (!isHeard && !isAlone) { told = ''; later((waits += 1) * 1000); }
     };
 
     // MARK: Suggestions under a field
@@ -890,7 +905,7 @@
         const words = now.map(([el]) => wordsOf(el)), personal = words.filter((w) => PERSONAL.test(w)).length;
         isForm = now.length > 2 && (personal > 1 || (personal === 1 && words.filter((w) => COMMON.test(w) && !PERSONAL.test(w)).length > 1));
         // A form in steps often has all of them from the start, and shows one at a time.
-        if (isForm) frames().forEach((doc) => observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'disabled', 'aria-hidden'] }));
+        if (isForm) watchLooks();
         return true;
     };
 
@@ -910,6 +925,7 @@
     let timer = 0;
     const later = (ms = 600) => { timer = timer || setTimeout(() => { timer = 0; check(); }, ms); };
     const observer = new MutationObserver(() => later());
+    const watchLooks = () => frames().forEach((doc) => observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'disabled', 'aria-hidden'] }));
 
     // Only what you do counts, not the events that go with a value Dossier or the site writes.
     const onFocus = async ({ target: el, isTrusted }) => {
@@ -927,9 +943,9 @@
         if (isFrame) report();
         if (['password', 'file', 'submit', 'button', 'checkbox'].includes(el.type) || isSearch(el)) { list.hide(); return; }
         if (!matches.has(known.tokens.get(el))) await refresh();
-        const match = matches.get(known.tokens.get(el));
+        const match = matches.get(known.tokens.get(el)), isOffered = match && settings.showSuggestions && await isShown();
         if (focused !== el) return;
-        if (match && settings.showSuggestions) list.show(el, match); else list.hide();
+        if (isOffered) list.show(el, match); else list.hide();
     };
     const onBlur = ({ target: el, isTrusted }) => {
         if (!isTrusted) return;
@@ -963,7 +979,7 @@
             await refresh();
             const part = { frame: 0, id: me, site, person, fields, matches: Array.from(matches.values()).map((m) => ({ ...m, filled: !isBlank(find(m.token)) })) };
             const parts = [part], names = [people];
-            for (const [frame, other] of isPart ? [] : others) {
+            for (const [frame, other] of isPart ? [] : inSight()) {
                 const reply = await askFrame(frame, { type: 'scan', target: other.id, isPart: true }, 4000);
                 if (reply.parts) { parts.push({ ...reply.parts[0], frame }); names.push(reply.people || []); }
             }
@@ -1020,15 +1036,16 @@
         },
         undo: () => { isWriting = true; undoFill(); isWriting = false; later(0); return {}; },
         jump: () => { jump(); return {}; },
-        // From a frame: how much of its form Dossier can fill. One you can't see doesn't count: a site could ask for more
-        // there than it shows.
-        report: ({ from, id, place, count, numbers, person: whose = null, isTyping, page: around }) => {
+        // From a frame: how much of its form Dossier can fill.
+        report: ({ from, id, place = '', count, numbers, person: whose = null, isTyping, page: around }) => {
             if (isFrame || around !== site) return {};
-            if (count && !shownFrames().includes(place)) { others.delete(from); offer(); return {}; }
-            others.set(from, { id, count, numbers, person: whose, isTyping });
+            others.set(from, { id, view: windowAt(place), count, numbers, person: whose, isTyping });
+            // Sites load some frames hidden, and show them later.
+            if (count) watchLooks();
             offer();
             return { isHeard: true };
         },
+        shown: ({ place, page: around }) => isFrame || around !== site ? {} : { isHeard: true, isShown: shownFrames().includes(place) },
         done: ({ from, result, page: around }) => {
             if (isFrame || around !== site) return {};
             written = new Set([from]);
