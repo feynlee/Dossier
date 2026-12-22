@@ -32,14 +32,12 @@ struct FolderInStack: View {
         let isMade = stage.fronts.contains(front)
         let closed = max(metrics.flapHeight, metrics.pitch + FolderStack.height(ofLines: lines.count, metrics) + 40)
         let height = isOpen ? metrics.openFolderHeight(withPage: stage.page != nil) : closed
-        // For VoiceOver. Also the folders in which a search found nothing: they are still there, but nobody sees them.
-        let isHidden = isAside || place.opacity == 0
         ZStack(alignment: .topLeading) {
             if isMade {
                 FolderShape(height: height).fill(style.soft)
                 FolderInside(folder: folder, isOpen: isOpen, style: style, metrics: metrics, stage: stage, actions: actions)
                     .clipShape(FolderOpening(height: height, lift: isOpen ? 0 : FolderOpening.closedLift))
-                    .modifier(SpokenPart(isHidden: isHidden, stage: stage))
+                    .modifier(GoesBack(stage: stage))
             } else {
                 PaperEdges(count: folder.count, metrics: metrics)
             }
@@ -48,10 +46,9 @@ struct FolderInStack: View {
                 isOpen: isOpen, isTargeted: isTargeted,
                 style: style, metrics: metrics, stage: stage, actions: actions
             )
-            .accessibilityHidden(isHidden)
             if isMade {
                 FolderBar(category: folder.category, isOpen: isOpen, metrics: metrics, stage: stage, actions: actions)
-                    .modifier(SpokenPart(isHidden: isHidden, stage: stage))
+                    .modifier(GoesBack(stage: stage))
             }
         }
         .frame(width: metrics.folderWidth, height: height, alignment: .topLeading)
@@ -64,21 +61,19 @@ struct FolderInStack: View {
             actions.drop(hashes, on: folder.category)
             return true
         } isTargeted: { isTargeted = $0 && !isOpen && !isAside }
+        // Also the folders in which a search found nothing: they are still there, but nobody sees them.
+        .accessibilityHidden(while: isAside || place.opacity == 0)
     }
 }
 
-/// The papers or the buttons of a folder for VoiceOver, with the gesture to go back. The front has its own: in a
-/// container, it would be found in the place of the papers and the buttons, because it lies over them.
-///
-/// Hidden here and not on the whole folder: that would show what is always hidden in it, such as the edges of the papers.
-private struct SpokenPart: ViewModifier {
-    let isHidden: Bool
+/// VoiceOver's gesture to go back, for everything in this part of an open folder. The front of the folder has its own:
+/// in one container with the papers, it would be found in their place, because it lies over them.
+private struct GoesBack: ViewModifier {
     let stage: VaultStage
 
     func body(content: Content) -> some View {
         content
             .accessibilityElement(children: .contain)
-            .accessibilityHidden(isHidden)
             .accessibilityAction(.escape) { stage.back() }
     }
 }
@@ -468,7 +463,7 @@ private struct PageLife: ViewModifier {
         content
             .onAppear { stage.arrive() }
             .allowsHitTesting(stage.page == page)
-            .accessibilityHidden(stage.page != page)
+            .accessibilityHidden(while: stage.page != page)
     }
 }
 

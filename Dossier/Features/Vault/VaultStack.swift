@@ -152,7 +152,7 @@ private struct CardPage: View {
             .offset(x: metrics.folderX, y: -stage.openTop)
             .onAppear { stage.arrive() }
             .allowsHitTesting(isOpen)
-            .accessibilityHidden(!isOpen)
+            .accessibilityHidden(while: !isOpen)
             .accessibilityAction(.escape) { stage.back() }
     }
 }

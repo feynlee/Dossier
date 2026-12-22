@@ -197,7 +197,7 @@ struct VaultSearchBar: View {
         .opacity(isOn ? 1 : search.isOpen ? 0 : min(max((pull.distance - 14) / 40, 0), 1))
         .offset(y: metrics.top + (search.isOpen && !isSpringingBack ? 0 : pull.distance))
         .allowsHitTesting(isOn)
-        .accessibilityHidden(!isOn)
+        .accessibilityHidden(while: !isOn)
         // The keyboard slides away. The text field is there until it has let go of it.
         .onChange(of: isOn) { if !isOn { isFocused = false } }
         // You feel when it's far enough to let go.
