@@ -291,6 +291,7 @@ final class ImportCoordinator {
         if context.hasChanges { try? context.save() }
         // Every pass ends with the library up to date, including documents from before it existed.
         if !Task.isCancelled { await organizer.organize(context: context) }
+        await Self.tidyPictures(context: context)
         return waiting
     }
 
@@ -628,7 +629,10 @@ final class ImportCoordinator {
                 finishDecision(document)
             }
         case .replace:
-            if let other { context.delete(other) }
+            if let other {
+                PagePictures.shared.forget(other.contentHash)
+                context.delete(other)
+            }
             finishDecision(document)
         case .keepBoth:
             if let other { document.keptAlongside.append(other.contentHash) }
@@ -643,6 +647,7 @@ final class ImportCoordinator {
         let old = document.contentHash
         document.contentHash = hash
         guard old != hash else { return }
+        if old.hasPrefix(SourceDocument.pendingPrefix) { PagePictures.shared.rename(old, to: hash) } else { PagePictures.shared.forget(old) }
         if KeyDocuments.current.mentions(old) { KeyDocuments.update { $0.rename(old, to: hash) } }
         let others = (try? context.fetch(FetchDescriptor<SourceDocument>())) ?? []
         for other in others where other !== document {
@@ -673,6 +678,7 @@ final class ImportCoordinator {
             }
         }
         for document in removed { context.delete(document) }
+        for hash in hashes { PagePictures.shared.forget(hash) }
         try? context.save()
         if requeued { start(context: context, preferPrivateCloud: preferPrivateCloud) }
     }
@@ -709,6 +715,13 @@ final class ImportCoordinator {
         document.state = .ready
         document.decisionRaw = nil
         document.relatedHash = nil
+    }
+
+    /// Removes page pictures of documents that are gone, however they went.
+    private static func tidyPictures(context: ModelContext) async {
+        guard !Task.isCancelled, let documents = try? context.fetch(FetchDescriptor<SourceDocument>()) else { return }
+        let hashes = Set(documents.map(\.contentHash))
+        await Task.detached(priority: .utility) { PagePictures.shared.keepOnly(hashes) }.value
     }
 
     // MARK: Source files
