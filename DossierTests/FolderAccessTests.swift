@@ -371,6 +371,7 @@ struct ScanTests {
     @Test func scanNamesAreSafeAndDontOverwrite() {
         #expect(ScanFolders.fileName(for: "Passport", existing: []) == "Passport.pdf")
         #expect(ScanFolders.fileName(for: "Passport", existing: ["passport.pdf", "passport 2.pdf"]) == "Passport 3.pdf")
+        #expect(ScanFolders.fileName(for: "Passport", existing: [".passport.pdf.icloud"]) == "Passport 2.pdf", "A file that is still in iCloud")
         #expect(ScanFolders.fileName(for: "Lease 1/2", existing: []) == "Lease 1 2.pdf")
         #expect(ScanFolders.fileName(for: "  ", existing: []).hasPrefix("Scan "))
     }

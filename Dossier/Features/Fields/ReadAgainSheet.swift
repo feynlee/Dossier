@@ -58,7 +58,7 @@ struct ReadAgainSheet: View {
                 } header: {
                     Text("Use")
                 } footer: {
-                    Text("\(documents.count > 1 ? "Uncheck a file to leave it out. " : "")Facts you confirmed will need confirming again. Your edits to personal information stay.")
+                    Text("\(documents.count > 1 ? "Uncheck a file to leave it out. " : "")What you confirmed or corrected stays, unless the file has changed. Your edits to personal information stay too.")
                 }
             }
             .navigationTitle("Read Again")
