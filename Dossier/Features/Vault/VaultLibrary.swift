@@ -193,7 +193,9 @@ final class VaultLibraryMaker {
         let keyDocuments = KeyDocuments(json: keys)
         // The first pass can come before Dossier is active, when the key isn't kept in memory yet.
         let items = VaultKeys.shared.keepingStandardKey {
-            documents.compactMap { $0.isGone ? nil : VaultItem($0, keys: keyDocuments, dates: dates) }
+            VaultFacts.reuse(for: documents) {
+                documents.compactMap { $0.isGone ? nil : VaultItem($0, keys: keyDocuments, dates: dates) }
+            }
         }
         let source = Source(items: items, keys: keys, categories: categories, today: dates.today).hashValue
         if let made, made.source == source { return made.library }

@@ -68,8 +68,15 @@ struct CurrentFacts {
 struct VaultFacts {
     /// The ones that `use` runs with. Nil at any other time.
     private(set) static var inUse: VaultFacts?
+    /// The ones read last, for whatever reads the whole vault next. After a launch that is one thing after the
+    /// other: Personal, the Vault, AutoFill, Siri. The values in them are sealed.
+    private static var last: VaultFacts?
+    /// The facts are in memory with their documents. Otherwise each fact is fetched from the database by itself.
+    private static var isFetched = false
 
     fileprivate let facts: [ObjectIdentifier: CurrentFacts]
+    /// Kept with their facts, so that they stay in memory.
+    private let documents: [SourceDocument]
     private let saves: Int
     // See `prepareProfile`.
     private(set) var timeline: LifeTimeline?
@@ -78,21 +85,71 @@ struct VaultFacts {
 
     /// Nil when the task was cancelled, or when something was saved meanwhile.
     static func read(_ documents: [SourceDocument]) async -> VaultFacts? {
-        if let context = documents.first?.modelContext { VaultStore.readAhead(in: context) }
+        guard !Task.isCancelled else { return nil }
+        if let last, last.isCurrent(for: documents) { return last }
         var facts: [ObjectIdentifier: CurrentFacts] = [:]
         var turns = VaultTurns()
-        for document in documents {
+        for start in stride(from: 0, to: documents.count, by: fetchCount) {
             guard await turns.pause() else { return nil }
-            if !document.isGone { facts[ObjectIdentifier(document)] = CurrentFacts(document) }
+            let some = documents[start..<min(start + fetchCount, documents.count)]
+            if !isFetched { fetch(some) }
+            for document in some {
+                guard await turns.pause() else { return nil }
+                if !document.isGone { facts[ObjectIdentifier(document)] = CurrentFacts(document) }
+            }
         }
-        return VaultFacts(facts: facts, saves: VaultSaves.count)
+        isFetched = true
+        let read = VaultFacts(facts: facts, documents: documents, saves: VaultSaves.count)
+        last = read
+        return read
+    }
+
+    /// Runs `work`, which reads all these documents in one go, with the facts read last. When there are none, or
+    /// when something changed since, it reads them itself.
+    static func reuse<Result>(for documents: [SourceDocument], _ work: () throws -> Result) rethrows -> Result {
+        if let last, last.isCurrent(for: documents) {
+            // A view doesn't read the facts itself now, so it has to know when they change.
+            _ = ShownSaves.shared.count
+            if let result = try last.use(work) { return result }
+        }
+        if !isFetched {
+            fetch(documents[...])
+            isFetched = true
+        }
+        return try work()
+    }
+
+    /// The iPhone needs memory, or the vault was emptied.
+    static func forget() {
+        last = nil
+        isFetched = false
+    }
+
+    /// How many documents to fetch with their facts at once: a few short waits, and no long one.
+    private static let fetchCount = 25
+
+    /// Fetches the facts and trips of these documents together.
+    private static func fetch(_ documents: ArraySlice<SourceDocument>) {
+        let documents = documents.filter { !$0.isGone }
+        guard let context = documents.first?.modelContext else { return }
+        let hashes = documents.map(\.contentHash)
+        var together = FetchDescriptor<SourceDocument>(predicate: #Predicate { hashes.contains($0.contentHash) })
+        together.relationshipKeyPathsForPrefetching = [\.facts, \.travel]
+        _ = try? context.fetch(together)
+    }
+
+    /// Nothing was saved or changed since they were read, and they have all these documents.
+    private func isCurrent(for documents: [SourceDocument]) -> Bool {
+        saves == VaultSaves.count && documents.first?.modelContext?.hasChanges == false
+            && documents.allSatisfy { facts[ObjectIdentifier($0)] != nil }
     }
 
     /// Runs `work` with these facts. Nil when something was saved since they were read.
     func use<Result>(_ work: () throws -> Result) rethrows -> Result? {
         guard saves == VaultSaves.count else { return nil }
+        let outer = Self.inUse
         Self.inUse = self
-        defer { Self.inUse = nil }
+        defer { Self.inUse = outer }
         return try work()
     }
 

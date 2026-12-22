@@ -121,6 +121,7 @@ enum VaultReader {
     static func memoryWarning() {
         opened.dropOrdinary()
         dropCollections()
+        VaultFacts.forget()
         PagePictures.shared.dropMemory()
     }
 
@@ -128,6 +129,7 @@ enum VaultReader {
     static func forgetAll() {
         opened.dropAll()
         dropCollections()
+        VaultFacts.forget()
         PagePictures.shared.forgetAll()
     }
 

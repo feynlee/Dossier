@@ -4,7 +4,8 @@ import SwiftUI
 /// The Personal tab: your details compiled from all your documents, each value in full, ready to copy. The
 /// source beside a value opens the document it comes from.
 struct PersonalView: View {
-    @Query private var documents: [SourceDocument]
+    /// One document at most: this is the first screen, and it only needs to know whether there is any.
+    @Query(RootView.anyDocument) private var documents: [SourceDocument]
     @State private var path: [PersonalRoute] = []
 
     var body: some View {
@@ -22,13 +23,27 @@ struct PersonalView: View {
                 }
             }
             .screenCheck(reason: "Show your personal details")
-            .navigationDestination(for: PersonalRoute.self) { route in
-                if let document = documents.first(where: { $0.persistentModelID == route.document }) {
-                    DocumentDetailView(document: document, focus: route.fact)
-                } else {
-                    ContentUnavailableView("Document removed", systemImage: "doc")
-                }
-            }
+            .navigationDestination(for: PersonalRoute.self) { PersonalDocument(route: $0) }
+        }
+    }
+}
+
+/// The document that a value comes from.
+private struct PersonalDocument: View {
+    let route: PersonalRoute
+    @Query private var found: [SourceDocument]
+
+    init(route: PersonalRoute) {
+        self.route = route
+        let id = route.document
+        _found = Query(filter: #Predicate<SourceDocument> { $0.persistentModelID == id })
+    }
+
+    var body: some View {
+        if let document = found.first {
+            DocumentDetailView(document: document, focus: route.fact)
+        } else {
+            ContentUnavailableView("Document removed", systemImage: "doc")
         }
     }
 }

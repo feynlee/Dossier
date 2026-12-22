@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import SwiftData
+import Synchronization
 import Testing
 @testable import Dossier
 
@@ -105,6 +107,59 @@ struct VaultUpdatesTests {
 
         NotificationCenter.default.post(name: ModelContext.didSave, object: context)
         #expect(facts.use(names) == nil, "After a save, a fact that was read can be gone")
+    }
+
+    @Test func oneReadServesWhatComesNextUntilSomethingIsSaved() async throws {
+        let passport = add("passport", .passport, title: "Passport"), lease = add("lease", .lease, title: "Lease")
+        let surname = try add(.surname, "LI", to: passport)
+        func save() throws {
+            try context.save()
+            NotificationCenter.default.post(name: ModelContext.didSave, object: context)
+        }
+        func isReused(for documents: [SourceDocument]) -> Bool { VaultFacts.reuse(for: documents) { VaultFacts.inUse != nil } }
+        /// Another test can save between the read and the use, so this tries more than once.
+        func isReusedAfterARead(of documents: [SourceDocument]) async -> Bool {
+            for _ in 0..<50 {
+                _ = await VaultFacts.read(documents)
+                if isReused(for: documents) { return true }
+            }
+            return false
+        }
+
+        try save()
+        #expect(!isReused(for: [passport, lease]))
+        #expect(await isReusedAfterARead(of: [passport, lease]))
+        #expect(VaultFacts.inUse == nil, "Only inside")
+
+        surname.status = .needsReview
+        try save()
+        #expect(!isReused(for: [passport, lease]), "A fact changed")
+
+        #expect(await isReusedAfterARead(of: [passport]))
+        #expect(!isReused(for: [passport, lease]), "The lease wasn't read")
+
+        #expect(await isReusedAfterARead(of: [passport, lease]))
+        VaultReader.memoryWarning()
+        #expect(!isReused(for: [passport, lease]))
+    }
+
+    /// A view that gets facts that were read before doesn't see one of them change by itself.
+    @Test func aViewIsDrawnAgainAfterASave() async throws {
+        let passport = add("passport", .passport, title: "Passport")
+        try add(.surname, "LI", to: passport)
+        try context.save()
+        let isDrawnAgain = Mutex(false)
+        for _ in 0..<50 where !isDrawnAgain.withLock({ $0 }) {
+            _ = await VaultFacts.read([passport])
+            withObservationTracking {
+                _ = VaultLibraryMaker().library(of: [passport], keys: "", categories: "")
+            } onChange: {
+                isDrawnAgain.withLock { $0 = true }
+            }
+            NotificationCenter.default.post(name: ModelContext.didSave, object: context)
+            await Task.yield()
+        }
+        #expect(isDrawnAgain.withLock { $0 })
     }
 
     @Test func aStoppedReadGivesNothing() async {
