@@ -1,6 +1,6 @@
 # Report from the Mac (not for merge)
 
-Tested: `21b3712` on `claude/project-thread-8cnzr9-mac` = your `f1221c4` + four commits. Simulator iPhone 17, iOS 27.0, sample data only.
+Tested: `2e85e1c` on `claude/project-thread-8cnzr9-mac` = your `f1221c4` + eight commits. Simulator iPhone 17, iOS 27.0, sample data only.
 
 | New commit | What it does |
 |---|---|
@@ -8,6 +8,10 @@ Tested: `21b3712` on `claude/project-thread-8cnzr9-mac` = your `f1221c4` + four 
 | `88071d8` | `VaultStageTests.whatIsOnItsWayBackTurnsAround` failed the first time that it ran: without a view, SwiftUI ends the animation at once. The test now shows a view that moves. What it expects is the same. |
 | `9bf80f0` | A tap on a paper or a card in the first second after Back was lost: the app counted it as "away" until the spring had ended completely. Its empty place now takes the tap, and the page turns around. |
 | `21b3712` | The first page asked iOS for the name "Face ID" on the main thread, in the first frame of its movement. Dossier now asks right after its first frame, on another thread. |
+| `4ff9e10` | The unit test `theKeyboardWaitsForTheField` failed for the same reason as in `88071d8`: no view showed the search field. It shows a view that moves now. What it expects is the same. |
+| `abf4e76` | A fast scroll up to the top of the Vault opened the search and the keyboard, because the list bounces past 70 pt after the finger has left. Now the search opens only if the finger pulls that far, or if the movement started at the top. Two new unit tests. |
+| `8e854e7` | iPhone held sideways: the title stood 4 pt above the first card, and the search's questions started beside the camera. The Vault now keeps at least 24 pt at the top, and these rows have the width of the stack. Portrait does not change. |
+| `2e85e1c` | Removes three things that only the old Vault used: `MaskedValueView`, `Status.isRenewed`, `FieldValue.displayed`. |
 
 ## 1. Build
 
@@ -15,7 +19,7 @@ Tested: `21b3712` on `claude/project-thread-8cnzr9-mac` = your `f1221c4` + four 
 
 ## 2. VaultNavigationTests
 
-17 of 17 passed with version `2de55fd`. I run them again with the last version in step 6.
+17 of 17 passed with version `8e854e7`.
 
 ## 3. Films of the movements
 
@@ -68,10 +72,21 @@ The five faults of my first films are gone.
 
 Dark mode has no fault that I can see.
 
+**iPhone held sideways** (`still-side`, made with version `8e854e7`): the Vault, a folder, a page and the search. The stack is 540 pt wide and in the middle. I also turned the iPhone while a page was open and while the search was open. Everything went to its place, and Back closed the page and the folder as before.
+
 **Not changed, please decide:**
 
 - With 14 key documents, the deck is 888 pt high. The first folder starts below the screen, so no folder shows until you scroll. A limit (for example the 4 cards that you used last, and "All 14") would keep the folders on the first screen.
 - When you scroll, the title bar gets a grey-blue background with a hard lower edge (`still-many`, second picture). A soft edge (`scrollEdgeEffectStyle(.soft, for: .top)`) could fit the look better.
+
+## 6. The other tests
+
+| Class | Version | Result |
+|---|---|---|
+| RereadingTapTests | `2e85e1c` | 3 of 3 passed |
+| SearchAnswerTests | `2e85e1c` | 2 of 2 passed |
+| FillSetupUITests | `2e85e1c` | Not valid: all 4 stopped with an error of the test system ("Error getting main window kAXErrorServerNotFound", "Timed out while fetching snapshot from testmanagerd"). The Mac was blocked by another job, see the end. I run them again. |
+| Unit tests | `21b3712` | 460 tests: 455 passed, 3 skipped, 2 failed. One needed the fix `4ff9e10`. The other (`deletingEverythingRemovesTheFolderAtOnce`) failed because the app needed more than 7 minutes to start; it passed in its own run. I run the whole set again with the last version. |
 
 ## My step before this one
 
@@ -115,4 +130,4 @@ The speed table of the new look comes with step 5: the Mac is too busy now to me
 
 ## This Mac is short of memory
 
-It has 16 GB. At 10:18 on 22 December, a Blender job of another Claude session needed 10 GB of it. The start of the app under test then took more than 7 minutes instead of a few seconds. I run the tests and the measurements when that job is over.
+It has 16 GB, and 31 of 32 GB of swap are in use. Another Claude session renders a film with Blender, which holds 12 GB. On 22 December at 11:58 it had 32 of 201 pictures, with about one minute for each. So it ends at about 14:45. Until then, the app and the test tools sometimes stand still for a minute. I run the last tests and the speed table when it is over, or in between if the Mac lets me.
