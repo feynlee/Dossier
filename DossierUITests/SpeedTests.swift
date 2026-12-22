@@ -59,7 +59,8 @@ final class SpeedTests: XCTestCase {
         reveal(folder)
         measure(metrics: [XCTClockMetric(), mark("Open a folder"), mark("Open a document")] + lateFrames) {
             folder.tap()
-            XCTAssertTrue(document.waitForExistence(timeout: 5), "The folder didn't open")
+            // The list makes only the rows near the screen, and this one starts below it.
+            XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 5), "The folder didn't open")
             reveal(document)
             document.tap()
             XCTAssertTrue(app.navigationBars["Passport"].waitForExistence(timeout: 5), "The document didn't open")
