@@ -170,20 +170,33 @@ final class AppLock {
 
     /// "Face ID", "Touch ID" or "Passcode", for button titles.
     static var methodName: String {
-        if let knownMethod { return knownMethod }
-        let context = LAContext()
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        switch context.biometryType {
-        case .faceID: knownMethod = "Face ID"
-        case .touchID: knownMethod = "Touch ID"
-        case .opticID: knownMethod = "Optic ID"
-        default: return "Passcode"
-        }
+        if knownMethod == nil { knownMethod = askForMethod() }
         return knownMethod ?? "Passcode"
     }
 
-    /// Asking takes a few milliseconds, and a screen shows the name several times. The iPhone's sensor stays
-    /// the same, so its name is asked for once.
+    /// Asks for the name before a screen needs it. Another process of iOS answers, and the first page you open would
+    /// wait for it.
+    static func learnMethodName() {
+        guard knownMethod == nil else { return }
+        Task {
+            let name = await Task.detached(priority: .utility) { askForMethod() }.value
+            if let name { knownMethod = name }
+        }
+    }
+
+    /// Nil when the iPhone has no sensor it can use.
+    nonisolated private static func askForMethod() -> String? {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return switch context.biometryType {
+        case .faceID: "Face ID"
+        case .touchID: "Touch ID"
+        case .opticID: "Optic ID"
+        default: nil
+        }
+    }
+
+    /// A screen shows the name several times. The iPhone's sensor stays the same, so its name is asked for once.
     private static var knownMethod: String?
 }
 
