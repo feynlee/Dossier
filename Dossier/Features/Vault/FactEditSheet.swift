@@ -76,7 +76,10 @@ enum FactEditor {
     static func confirm(_ fact: Fact, value: String?, context: ModelContext) -> [String] {
         if let value, !value.isEmpty {
             let normalized = Verifier.normalizedValue(value, for: fact.key)
-            if let sealed = try? Sealer.shared.seal(normalized, sensitive: fact.isSensitive) { fact.sealedValue = sealed }
+            if let sealed = try? Sealer.shared.seal(normalized, sensitive: fact.isSensitive) {
+                fact.sealedValue = sealed
+                if fact.isSensitive { VaultReader.keep(number: normalized, for: sealed) }
+            }
             if fact.isSensitive { fact.sealedHint = try? Sealer.shared.seal(Verifier.hint(normalized), sensitive: false) }
             if let profileKey = ProfileKey.allCases.first(where: { $0.factKey == fact.key }), profileKey.isSensitive {
                 fact.fingerprint = try? Sealer.shared.fingerprint(Reconciler.normalize(normalized, for: profileKey))

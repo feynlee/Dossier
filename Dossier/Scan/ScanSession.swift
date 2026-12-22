@@ -101,7 +101,8 @@ final class ScanSession {
             captureCount += 1
             lastCaptured = seen
             recent = []
-            guard let page = await Self.process(photo, fallback: seen) else { return }
+            guard let page = await Self.process(photo, fallback: seen) else { throw ScanCamera.CameraError.captureFailed }
+            cameraError = nil
             if let retaking, pages.indices.contains(retaking) {
                 pages[retaking] = page
                 self.retaking = nil
@@ -123,7 +124,8 @@ final class ScanSession {
     func delete(at index: Int) {
         guard pages.indices.contains(index) else { return }
         pages.remove(at: index)
-        if retaking == index { retaking = nil }
+        // The next photo replaces the page you chose, which moves up when you delete one before it.
+        if let page = retaking, page >= index { retaking = page == index ? nil : page - 1 }
     }
 
     func turn(at index: Int) {
@@ -208,6 +210,8 @@ nonisolated enum ScanFolders {
             .trimmingCharacters(in: .whitespaces)
         let base = cleaned.isEmpty ? suggestedName() : cleaned
         var candidate = "\(base).\(ext)", number = 2
+        // ".passport.pdf.icloud" is Passport.pdf, still in iCloud.
+        let existing = Set(existing.map { FolderTree.visibleName($0) ?? $0 })
         while existing.contains(candidate.lowercased()) {
             candidate = "\(base) \(number).\(ext)"
             number += 1

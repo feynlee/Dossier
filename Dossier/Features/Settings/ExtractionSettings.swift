@@ -68,7 +68,7 @@ struct RequestedDetailsView: View {
                 changed = false
             }
         } message: {
-            Text("Each file is read again and what Dossier read before is replaced. Fields you confirmed will need confirming again. Your edits to personal information stay.")
+            Text("Each file is read again and what Dossier read before is replaced. What you confirmed or corrected stays, unless the file has changed. Your edits to personal information stay too.")
         }
     }
 

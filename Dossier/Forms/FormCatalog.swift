@@ -11,12 +11,16 @@ extension FormCatalog {
         let ready = documents.filter { !$0.isGone && $0.isReady }
         let timeline = TimelineLoader.timeline(from: ready)
         let profile = Profile.build(documents: ready, overrides: overrides, timeline: timeline)
-        let home = timeline.home(on: timeline.today) ?? timeline.homes.last
+        var home = timeline.currentHome
+        let address = profile.value(.currentAddress, context: nil) ?? home?.address
+        // An address that you typed and that no document shows: since when is for you to say, and the home on record
+        // is one you lived in before.
+        if let address, let known = home, !LifeTimeline.sameHome(address, known.address) { home = nil }
         return FormCatalog(entries: entries(of: Holder(
             // Yours, and never a family member's.
             group: "You", documents: ready.owners, profile: profile, details: ProfileDetails.build(documents: ready), timeline: timeline,
-            address: profile.value(.currentAddress, context: nil) ?? home?.address, addressSince: home?.start,
-            previousHomes: timeline.homes.filter { $0.id != home?.id }
+            address: address, addressSince: home?.start,
+            previousHomes: timeline.homes.filter { $0.id != home?.id && $0.start <= timeline.today }
         )))
     }
 
@@ -41,8 +45,10 @@ extension FormCatalog {
         var builder = Builder()
 
         // You.
-        let surname = profile.value(.surname, context: nil)
-        let givenNames = profile.value(.givenNames, context: nil)
+        // A passport in two scripts: forms take the Latin letters.
+        let latin = { (key: ProfileKey) in profile.value(key, context: nil).map(TwoScripts.latin) }
+        let surname = latin(.surname)
+        let givenNames = latin(.givenNames)
         let given = givenNames?.split(separator: " ").map(String.init) ?? []
         builder.add("you.familyName", "Family name", group: you, surname)
         builder.add("you.givenNames", "Given names", group: you, givenNames)
@@ -50,12 +56,12 @@ extension FormCatalog {
         builder.add("you.middleName", "Middle name", group: you, given.count > 1 ? given.dropFirst().joined(separator: " ") : nil)
         builder.add("you.fullName", "Full name", group: you, [givenNames, surname].compactMap { $0 }.joined(separator: " ").nilIfEmpty)
         builder.add("you.dateOfBirth", "Date of birth", group: you, profile.value(.dateOfBirth, context: nil), kind: .date)
-        let birthplace = profile.value(.placeOfBirth, context: nil)
+        let birthplace = latin(.placeOfBirth)
         builder.add("you.placeOfBirth", "Place of birth", group: you, birthplace)
         builder.add("you.cityOfBirth", "City of birth", group: you, birthplace.map(Self.city))
         builder.add("you.countryOfBirth", "Country of birth", group: you, birthplace.flatMap(Self.country), kind: .country)
-        builder.add("you.sex", "Sex", group: you, profile.value(.sex, context: nil), kind: .sex)
-        builder.add("you.nationality", "Nationality", group: you, profile.value(.nationality, context: nil), kind: .country)
+        builder.add("you.sex", "Sex", group: you, latin(.sex), kind: .sex)
+        builder.add("you.nationality", "Nationality", group: you, latin(.nationality), kind: .country)
         builder.addSensitive("you.alienNumber", "A-Number", group: you, profile: profile, key: .alienNumber)
         for detail in holder.details.you {
             builder.addDetail("you.detail.\(Self.slugify(detail.label))", detail.label, group: you, detail: detail)
@@ -206,9 +212,7 @@ extension FormCatalog {
             add("\(prefix).city", "\(lead)\(label.isEmpty ? "City" : "city")", group: group, parts.city, row: row)
             add("\(prefix).state", "\(lead)\(label.isEmpty ? "State" : "state")", group: group, parts.state, row: row)
             add("\(prefix).postalCode", "\(lead)\(label.isEmpty ? "ZIP code" : "ZIP code")", group: group, parts.postalCode, row: row)
-            if parts.postalCode != nil {
-                add("\(prefix).country", "\(lead)\(label.isEmpty ? "Country" : "country")", group: group, "United States", kind: .country, row: row)
-            }
+            add("\(prefix).country", "\(lead)\(label.isEmpty ? "Country" : "country")", group: group, parts.country, kind: .country, row: row)
         }
     }
 }

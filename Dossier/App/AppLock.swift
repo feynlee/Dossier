@@ -239,6 +239,7 @@ struct LockedView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
+                .tint(Color.dsTintFill)
                 .disabled(lock.isAuthenticating)
                 if let message = lock.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)

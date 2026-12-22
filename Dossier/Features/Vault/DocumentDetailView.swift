@@ -127,12 +127,15 @@ private struct DocumentScreen: View {
         .onChange(of: appLock.isLocked) { _, locked in
             if locked {
                 reveal.hide()
+                if page.needsFaceID { preview.close() }
                 askedToUnlock = false
             } else {
                 // Just unlocked the app: that check opens the document too, without asking again.
                 unlockAutomatically()
             }
         }
+        // A number that was edited or read again shows in full like the others.
+        .onChange(of: page.numbers) { reveal.update(facts) }
         .onDisappear {
             guard !isPresentingOnTop else { return }
             reveal.hide()
@@ -422,7 +425,7 @@ private struct DocumentScreen: View {
             Button("Looks Right", systemImage: "checkmark") { confirm(field, value: nil) }
         }
         Button("Edit", systemImage: "pencil") { edit(field) }
-        if !field.isNumber || reveal.value(for: field.id) != nil {
+        if !field.isNumber || reveal.value(for: field) != nil {
             Button("Copy for 60 Seconds", systemImage: "doc.on.doc") { copy(field) }
         }
         Divider()
@@ -531,17 +534,17 @@ private struct DocumentScreen: View {
         guard let fact = fact(field) else { return }
         if !field.isNumber {
             editing = (fact, field.value ?? "")
-        } else if let value = reveal.value(for: field.id) {
+        } else if let value = reveal.value(for: field) {
             editing = (fact, value)
         } else {
             showNumbers {
-                if let value = reveal.value(for: field.id) { editing = (fact, value) }
+                if let value = reveal.value(for: field) { editing = (fact, value) }
             }
         }
     }
 
     private func copy(_ field: DocumentField) {
-        guard let value = field.isNumber ? reveal.value(for: field.id) : field.value else { return }
+        guard let value = field.isNumber ? reveal.value(for: field) : field.value else { return }
         VaultReader.copy(value, sensitive: field.isNumber)
         copied = true
     }

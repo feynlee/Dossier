@@ -6,7 +6,6 @@ import SwiftUI
 struct VaultShelves: View {
     let library: VaultLibrary
     let actions: VaultActions
-    let namespace: Namespace.ID
 
     /// The first shelves fill the screen. The others come right after it shows, so the Vault opens at once.
     @State private var showsEveryShelf = false
@@ -15,7 +14,7 @@ struct VaultShelves: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                KeyDocumentsDeck(cards: library.cards, actions: actions, namespace: namespace)
+                KeyDocumentsDeck(cards: library.cards, actions: actions)
 
                 SiriTipSection(hasReadDocuments: library.hasReadDocuments)
 
@@ -49,7 +48,6 @@ struct VaultShelves: View {
 private struct KeyDocumentsDeck: View {
     let cards: [VaultCard]
     let actions: VaultActions
-    let namespace: Namespace.ID
 
     var body: some View {
         if !cards.isEmpty {
@@ -64,10 +62,11 @@ private struct KeyDocumentsDeck: View {
                 }
                 .padding(.horizontal, 20)
                 WalletDeck(
-                    cards: cards, namespace: namespace, lifted: actions.focused?.hash,
+                    cards: cards, lifted: actions.lifted?.hash, isForward: actions.isForward,
                     onSelect: { actions.bringForward($0) },
                     onReorder: { hashes in KeyDocuments.update { $0.reorder(hashes) } }
                 )
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { actions.deckFrame = $0 }
                 .padding(.horizontal, 16)
             }
         }
@@ -228,6 +227,8 @@ struct ShelfTile: View {
             Text(tile.subtitle)
                 .font(.footnote)
                 .lineLimit(1)
+                // "Until 14 Mar 2029" is a little too wide for a tile.
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(tile.badge == .expiring ? Color.dsWarning : .secondary)
         }
         .padding(12)

@@ -25,6 +25,11 @@ nonisolated final class VaultKeys: Sendable {
 
     static let shared = VaultKeys()
 
+    /// The Keychain refuses the standard key, as it does while the iPhone is locked. For tests.
+    private let isRefused: Bool
+
+    init(isRefused: Bool = false) { self.isRefused = isRefused }
+
     private let service = "liziyue.Dossier.vault"
     private let standardAccount = "standard-key"
     private let sensitiveTag = Data("liziyue.Dossier.sensitive-key".utf8)
@@ -47,8 +52,9 @@ nonisolated final class VaultKeys: Sendable {
     private let kept = OSAllocatedUnfairLock(uncheckedState: KeptKey())
 
     func standardKey() throws -> SymmetricKey {
+        guard !isRefused else { throw KeyError.keychain(errSecInteractionNotAllowed) }
         // The lock also stops two threads from each creating a key.
-        try kept.withLockUnchecked { kept in
+        return try kept.withLockUnchecked { kept in
             if let key = kept.key { return key }
             let key = try readStandardKey().map { SymmetricKey(data: $0) } ?? createStandardKey()
             if kept.mayStay { kept.key = key }

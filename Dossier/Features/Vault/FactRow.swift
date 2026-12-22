@@ -10,8 +10,8 @@ struct FactRow: View {
     var onEdit: (() -> Void)?
     var onCopy: (() -> Void)?
 
-    private var value: String? { field.isNumber ? reveal.value(for: field.id) : field.value }
-    private var alternate: String? { field.isNumber ? reveal.alternate(for: field.id) : field.alternate }
+    private var value: String? { field.isNumber ? reveal.value(for: field) : field.value }
+    private var alternate: String? { field.isNumber ? reveal.alternate(for: field) : field.alternate }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -78,6 +78,7 @@ struct FactRow: View {
                     .buttonStyle(.bordered)
                 Button("Looks Right", systemImage: "checkmark") { onConfirm(nil) }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.dsTintFill)
             }
             .buttonBorderShape(.capsule)
             .controlSize(.small)

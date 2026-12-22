@@ -87,7 +87,7 @@ struct Profile {
                     entry.references = [Reference(document: current.document, fact: fact)]
                 }
             case .currentAddress:
-                if let home = timeline.home(on: timeline.today) ?? timeline.homes.last {
+                if let home = timeline.currentHome {
                     entry.value = home.address
                     entry.status = home.needsReview ? .uncertain : .single
                     entry.sources = [home.source]

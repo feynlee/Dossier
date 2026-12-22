@@ -3,14 +3,17 @@ import SwiftUI
 
 @main
 struct DossierApp: App {
-    private let container = VaultStore.container
+    private let container: ModelContainer
     @State private var importer = ImportCoordinator()
     @State private var appLock = AppLock()
 
     init() {
+        Speed.begin(.firstFrame)
+        Speed.begin(.vault)
+        container = VaultStore.container
         ReminderTaps.listen()
         #if DEBUG
-        if SampleVault.isRequested { SampleVault.load(into: VaultStore.container) }
+        if SampleVault.isRequested { SampleVault.load(into: VaultStore.container) } else { SampleVault.putKeyDocumentsBack() }
         #endif
     }
 
@@ -29,28 +32,21 @@ struct DossierApp: App {
 enum VaultStore {
     static let container = makeContainer()
 
-    private static var hasReadAhead = false
-
-    /// Fetches every document with its facts and trips together. Call it before the first pass over the
-    /// documents: without it, that pass fetches each document's facts on their own, and then each fact. Only
-    /// the first call after a launch does something.
-    static func readAhead(in context: ModelContext) {
-        guard !hasReadAhead else { return }
-        hasReadAhead = true
-        var everything = FetchDescriptor<SourceDocument>()
-        everything.relationshipKeyPathsForPrefetching = [\.facts, \.travel]
-        let documents = try? context.fetch(everything)
-        // They stay until the first screens have read them.
-        Task {
-            try? await Task.sleep(for: .seconds(10))
-            withExtendedLifetime(documents) {}
-        }
+    /// Dossier was started with made-up documents. They are kept apart from yours.
+    nonisolated static var isSample: Bool {
+        #if DEBUG
+        SampleVault.isRequested
+        #else
+        false
+        #endif
     }
 
     /// The vault store lives in Application Support with complete file protection (unreadable while the
     /// phone is locked) and is excluded from iCloud and device backups.
     private static func makeContainer() -> ModelContainer {
-        var directory = URL.applicationSupportDirectory.appending(path: "Vault", directoryHint: .isDirectory)
+        let mark = Speed.start(.store)
+        defer { mark.end() }
+        var directory = URL.applicationSupportDirectory.appending(path: isSample ? "Sample Vault" : "Vault", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,

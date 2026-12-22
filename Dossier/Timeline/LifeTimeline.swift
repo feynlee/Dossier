@@ -94,6 +94,9 @@ nonisolated struct LifeTimeline: Sendable {
         homes.first { $0.start <= date && date <= ($0.end ?? today) }
     }
 
+    /// Where you live now or, without a record of that, the last home you had. A lease that starts later isn't one.
+    var currentHome: Home? { home(on: today) ?? homes.last { $0.start <= today } }
+
     func homes(in year: Int) -> [Home] {
         homes.filter { overlaps(start: $0.start, end: $0.end, year: year) }
     }
@@ -174,10 +177,27 @@ nonisolated struct LifeTimeline: Sendable {
         }
     }
 
+    /// The crossings in the order they happened, each one once. Two travel histories list the same crossing, and the
+    /// row with what you typed is kept. Of two on one day the arrival comes first when you were away.
+    private static func inOrder(_ rows: [TravelRow]) -> [TravelRow] {
+        let days = Dictionary(grouping: rows, by: \.date)
+        var sorted: [TravelRow] = []
+        for day in days.keys.sorted() {
+            let crossings = days[day] ?? []
+            func crossing(isArrival: Bool) -> TravelRow? {
+                let same = crossings.filter { $0.isArrival == isArrival }
+                return same.first { $0.destination != nil } ?? same.first { !$0.needsReview } ?? same.first
+            }
+            let wasAway = sorted.last.map { !$0.isArrival } ?? false
+            sorted += [crossing(isArrival: wasAway), crossing(isArrival: !wasAway)].compactMap { $0 }
+        }
+        return sorted
+    }
+
     /// Pairs each departure with the arrival that follows it. A departure followed by another departure has
     /// a missing return record; only the very last departure can mean "still away".
     static func pair(_ rows: [TravelRow]) -> [Trip] {
-        let sorted = rows.sorted { $0.date < $1.date }
+        let sorted = inOrder(rows)
         var trips: [Trip] = []
         for (index, row) in sorted.enumerated() where !row.isArrival {
             let next = sorted.indices.contains(index + 1) ? sorted[index + 1] : nil
@@ -189,6 +209,13 @@ nonisolated struct LifeTimeline: Sendable {
             ))
         }
         return trips
+    }
+
+    /// The same house, also when one of them is spelled another way ("88 Pine Ave" and "88 Pine Avenue").
+    static func sameHome(_ lhs: String, _ rhs: String) -> Bool {
+        if sameAddress(lhs, rhs) { return true }
+        let start = { (value: String) in String(value.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(8)) }
+        return start(lhs).count == 8 && start(lhs) == start(rhs) && start(lhs).first?.isNumber == true
     }
 
     static func sameAddress(_ lhs: String, _ rhs: String) -> Bool {
@@ -205,10 +232,16 @@ nonisolated extension SimpleDate {
 
     init(_ date: Date) { self.init(utc: date) }
 
-    static var today: SimpleDate {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: .now)
-        return SimpleDate(year: parts.year!, month: parts.month!, day: parts.day!)!
+    /// The day it is here at a moment. In the calendar documents use: an iPhone set to the Buddhist or the Japanese
+    /// calendar counts other years.
+    init(local date: Date) {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        year = parts.year ?? 1970
+        month = parts.month ?? 1
+        day = parts.day ?? 1
     }
+
+    static var today: SimpleDate { SimpleDate(local: .now) }
 
     func adding(days: Int) -> SimpleDate {
         SimpleDate(utc: date.addingTimeInterval(TimeInterval(days) * 86_400))

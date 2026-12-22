@@ -41,6 +41,7 @@ struct OnboardingView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
+                    .tint(Color.dsTintFill)
                     Button("Choose Files") { isPickingFiles = true }
                         .font(.headline)
                         .padding(.vertical, 4)

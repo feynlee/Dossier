@@ -269,6 +269,7 @@ struct WebFillView: View {
                 .animation(.snappy, value: session.fillableCount)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Color.dsTintFill)
             // A slow page can be filled as soon as its fields show.
             .disabled(session.isFilling || (session.isLoading && session.fillableCount == 0))
         }
@@ -555,6 +556,7 @@ struct WebFillReview: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
+                    .tint(Color.dsTintFill)
                     .padding()
                     .background(.bar)
                 }

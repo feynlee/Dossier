@@ -35,7 +35,7 @@ struct FormDrawing: View {
         ZStack(alignment: .topLeading) {
             page
             ForEach(Self.fields.indices, id: \.self) { fieldView(Self.fields[$0], order: $0) }
-            fillBar.placed(48, 240, 244, 42)
+            fillBar.placed(38, 240, 264, 42)
             faceID.placed(134, 100, 72, 72)
             GuideFinger(
                 point: step == .empty ? CGPoint(x: 264, y: 200) : CGPoint(x: 178, y: 262),

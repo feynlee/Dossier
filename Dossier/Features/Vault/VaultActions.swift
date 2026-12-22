@@ -5,8 +5,16 @@ import SwiftUI
 /// one object, so a view is drawn again only when something that it reads here changes.
 @Observable
 final class VaultActions {
-    /// The Key document brought forward from the wallet.
-    private(set) var focused: VaultCard?
+    /// The Key document that is out of the deck: in front, or on its way there or back. `WalletFocusView` draws it,
+    /// and the deck leaves its place empty.
+    private(set) var lifted: VaultCard?
+    /// Whether it's in front, or on its way there. False as soon as it goes back.
+    private(set) var isForward = false
+    /// Where the deck is in the window, so a card knows where it flies from and back to. It changes with each step
+    /// of a scroll, so no view watches it.
+    @ObservationIgnored var deckFrame = CGRect.zero
+    /// Counts the flights there and back, so the end of one doesn't end the next.
+    @ObservationIgnored private var flights = 0
     /// Documents on their way to another shelf, from a drop or Move to….
     var moving: MoveRequest?
     /// Documents waiting for you to confirm removing them.
@@ -58,20 +66,29 @@ final class VaultActions {
     // MARK: Key documents
 
     /// How a card moves between the deck and the front.
-    private static let cardSpring = Animation.spring(duration: 0.5, bounce: 0.16)
+    static let cardSpring = Animation.spring(duration: 0.5, bounce: 0.16)
 
     /// Brings a Key document forward, after Face ID when "Face ID for each screen" is on.
     func bringForward(_ card: VaultCard) {
         Task {
             guard await ScreenCheck.pass(reason: "Show \(card.kind.displayName)") else { return }
-            withAnimation(Self.cardSpring) { focused = card }
+            flights += 1
+            withAnimation(Self.cardSpring) {
+                lifted = card
+                isForward = true
+            }
         }
     }
 
+    /// Flies the card back; once it's in its place, the deck draws it again. Then runs the action, if any.
     func putCardsBack(then action: (() -> Void)? = nil) {
-        withAnimation(Self.cardSpring) {
-            focused = nil
-        } completion: {
+        flights += 1
+        let flight = flights
+        // With no action, the card lies still before the deck takes it over. An action doesn't wait for that.
+        withAnimation(Self.cardSpring, completionCriteria: action == nil ? .removed : .logicallyComplete) {
+            isForward = false
+        } completion: { [self] in
+            if flight == flights { lifted = nil }
             action?()
         }
     }

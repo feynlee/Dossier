@@ -45,7 +45,7 @@ struct GuidePlayer<Step: GuideStep, Drawing: View, Captions: View>: View {
             ZStack {
                 ForEach([picture], id: \.self) { picture in
                     drawing(moment.step)
-                        .transition(FadeOver())
+                        .transition(.fadeOver)
                         .zIndex(picture.order)
                 }
             }
@@ -76,14 +76,11 @@ nonisolated private struct GuidePicture: Hashable {
     var order: Double { start.timeIntervalSinceReferenceDate + Double(number) }
 }
 
-/// The next picture fades in over the last one, which stays solid until it's covered. In a plain crossfade the
-/// stage would show through both of them halfway.
-private struct FadeOver: Transition {
-    func body(content: Content, phase: TransitionPhase) -> some View {
-        content
-            .opacity(phase == .willAppear ? 0 : 1)
-            // Something has to change, or the last picture would go at once.
-            .offset(y: phase == .didDisappear ? 0.01 : 0)
+private extension AnyTransition {
+    /// The next picture fades in over the last one, which stays solid until it's covered, then goes. In a plain
+    /// crossfade the stage would show through both of them halfway.
+    static var fadeOver: AnyTransition {
+        .asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.01).delay(0.35)))
     }
 }
 

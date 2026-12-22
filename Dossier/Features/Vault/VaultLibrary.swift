@@ -189,11 +189,15 @@ final class VaultLibraryMaker {
 
     /// The library of these documents, given newest first, with the saved Key documents and categories.
     func library(of documents: [SourceDocument], keys: String, categories: String) -> VaultLibrary {
+        let mark = Speed.start(.library)
+        defer { mark.end() }
         let dates = VaultItem.Dates()
         let keyDocuments = KeyDocuments(json: keys)
         // The first pass can come before Dossier is active, when the key isn't kept in memory yet.
         let items = VaultKeys.shared.keepingStandardKey {
-            documents.compactMap { $0.isGone ? nil : VaultItem($0, keys: keyDocuments, dates: dates) }
+            VaultFacts.reuse(for: documents) {
+                documents.compactMap { $0.isGone ? nil : VaultItem($0, keys: keyDocuments, dates: dates) }
+            }
         }
         let source = Source(items: items, keys: keys, categories: categories, today: dates.today).hashValue
         if let made, made.source == source { return made.library }

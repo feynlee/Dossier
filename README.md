@@ -79,7 +79,19 @@ Debug builds only. The UI tests use them.
 | --- | --- |
 | `-SampleVault` | Starts with made-up documents and nothing else, without the app lock |
 | `-SampleVaultStale` | With `-SampleVault`: Dossier reads the samples again, as after an update that changes how documents are read |
+| `-SampleVaultLarge` | In place of `-SampleVault`: about 160 documents in every category, to measure the speed with. They are made at the first start and stay |
 | `-FillSetupPreview` | With `-SampleVault`: the filling guide opens with every switch off, and never leaves Dossier. The first Open Settings changes nothing; the second turns the switch on |
+
+Made-up documents have a database of their own, so the documents you added stay.
+
+## Measuring speed
+
+- `DossierUITests/SpeedTests.swift` measures the launch, scrolling, and opening a folder and a document. A normal
+  test run skips it; the comment at its top has the command.
+- Dossier marks its slow steps (`Dossier/App/Speed.swift`). Instruments shows them under os_signpost, in the
+  category Speed. After a run in the Simulator, this lists them:
+  `xcrun simctl spawn booted log show --last 5m --signpost --predicate 'category == "Speed"'`.
+- Xcode's Run makes a Debug build, which can be several times slower than the app you use every day.
 
 ## Privacy decisions
 

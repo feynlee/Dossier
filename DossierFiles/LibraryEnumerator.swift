@@ -13,7 +13,14 @@ final class LibraryEnumerator: NSObject, NSFileProviderEnumerator {
     func invalidate() {}
 
     func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
-        let index = LibraryIndex.load()
+        let index: LibraryIndex?
+        do {
+            index = try LibraryIndex.read()
+        } catch {
+            // Locked. An empty list would remove everything from Files.
+            observer.finishEnumeratingWithError(FileProviderExtension.answer(error))
+            return
+        }
         let entries = index?.entries ?? []
         if container == .workingSet {
             let folders = (index?.folders ?? []).map { LibraryItem(folder: $0) }
@@ -29,18 +36,19 @@ final class LibraryEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
-        if anchor == Self.currentAnchor() {
+        do {
+            guard anchor == (try Self.currentAnchor()) else { throw NSFileProviderError(.syncAnchorExpired) }
             observer.finishEnumeratingChanges(upTo: anchor, moreComing: false)
-        } else {
-            observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
+        } catch {
+            observer.finishEnumeratingWithError(FileProviderExtension.answer(error))
         }
     }
 
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
-        completionHandler(Self.currentAnchor())
+        completionHandler(try? Self.currentAnchor())
     }
 
-    private static func currentAnchor() -> NSFileProviderSyncAnchor {
-        NSFileProviderSyncAnchor(Data("\(LibraryIndex.load()?.updated.timeIntervalSince1970 ?? 0)".utf8))
+    private static func currentAnchor() throws -> NSFileProviderSyncAnchor {
+        NSFileProviderSyncAnchor(Data("\(try LibraryIndex.read()?.updated.timeIntervalSince1970 ?? 0)".utf8))
     }
 }

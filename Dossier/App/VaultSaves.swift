@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftData
 import Synchronization
 
@@ -20,4 +21,22 @@ nonisolated enum VaultSaves {
             saves.withLock { $0 += 1 }
         }
     }()
+}
+
+/// The same count for a view. One that read it is drawn again after the next save.
+@Observable
+final class ShownSaves {
+    static let shared = ShownSaves()
+    private(set) var count = 0
+
+    private init() {
+        _ = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: nil, queue: nil) { _ in
+            // At once for a save on the main thread, so that a view is drawn once for the change and the save.
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { Self.shared.count += 1 }
+            } else {
+                Task { @MainActor in Self.shared.count += 1 }
+            }
+        }
+    }
 }

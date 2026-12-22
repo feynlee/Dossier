@@ -121,6 +121,7 @@ enum VaultReader {
     static func memoryWarning() {
         opened.dropOrdinary()
         dropCollections()
+        VaultFacts.forget()
         PagePictures.shared.dropMemory()
     }
 
@@ -128,6 +129,7 @@ enum VaultReader {
     static func forgetAll() {
         opened.dropAll()
         dropCollections()
+        VaultFacts.forget()
         PagePictures.shared.forgetAll()
     }
 
@@ -147,6 +149,9 @@ enum VaultReader {
 
     /// The search ended, or a document changed.
     static func dropSearchText() { searchText = nil }
+
+    /// You typed this number, so it's open already.
+    static func keep(number: String, for sealed: Data) { opened.keep(number: number, for: sealed) }
 
     fileprivate static func checkStarted(_ numbers: [Data: String]) { opened.startKeepingNumbers(numbers) }
 
@@ -230,6 +235,8 @@ final class VaultSession {
 
     /// Counts the times Dossier locked, so that a check that was still starting isn't kept after a lock.
     @ObservationIgnored private var ends = 0
+    /// The pages that show numbers in full, or are about to.
+    @ObservationIgnored private var pages: [() -> RevealState?] = []
 
     /// Keeps a check that just passed, if it can open numbers. An unlock with the passcode can't (the
     /// number key needs Face ID), so the first number then asks for Face ID once, and that check is kept.
@@ -248,10 +255,19 @@ final class VaultSession {
         return true
     }
 
+    /// This page hides its numbers when the check ends. With the app lock off nothing else hides them, because
+    /// Dossier then never locks.
+    func hidesAtEnd(_ page: RevealState) {
+        pages.removeAll { $0() == nil || $0() === page }
+        pages.append { [weak page] in page }
+    }
+
     /// Dossier locked: numbers need a new check, and the ones that were open are dropped.
     func end() {
         ends += 1
         VaultReader.checkEnded()
+        for page in pages { page()?.hide() }
+        pages = []
         context?.invalidate()
         context = nil
     }

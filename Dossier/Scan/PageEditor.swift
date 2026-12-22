@@ -40,6 +40,7 @@ struct PageEditor: View {
                     } actions: {
                         Button("Scan Pages", systemImage: "doc.viewfinder") { isScanning = true }
                             .buttonStyle(.borderedProminent)
+                            .tint(Color.dsTintFill)
                     }
                     .padding(.top, 60)
                 } else {

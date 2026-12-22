@@ -294,7 +294,9 @@ nonisolated enum Verifier {
 
     static func matches(_ lhs: String, _ rhs: String, key: FactKey) -> Bool {
         if key.isDate { return SimpleDate(iso: lhs) == SimpleDate(iso: rhs) }
-        return compact(lhs) == compact(rhs)
+        // The zone says "F" and "LI" where the page can say "Female" or "女/F", and "李/LI".
+        if key == .sex { return TwoScripts.sex(lhs) == TwoScripts.sex(rhs) }
+        return compact(TwoScripts.latin(lhs)) == compact(TwoScripts.latin(rhs))
     }
 
     /// Uppercased letters and digits only: "X12 345-678" and "x12345678" compare equal.

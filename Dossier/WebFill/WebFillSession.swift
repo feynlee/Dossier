@@ -85,6 +85,8 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         finishUpload(nil)
         answer(nil)
         webView.stopLoading()
+        // The site has them now, or never will.
+        UploadFiles.clear()
     }
 
     // MARK: Reading and writing

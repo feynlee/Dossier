@@ -40,6 +40,7 @@ private struct ScreenCheckGate: ViewModifier {
                         } actions: {
                             Button("Unlock") { Task { await check() } }
                                 .buttonStyle(.borderedProminent)
+                                .tint(Color.dsTintFill)
                                 .disabled(isChecking)
                         }
                     }

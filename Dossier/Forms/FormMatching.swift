@@ -829,12 +829,13 @@ nonisolated enum FormMatcher {
         switch kind {
         case .date: return date(value, part: part, field: field)
         case .sex:
-            switch value.uppercased().first {
+            switch TwoScripts.sex(value) {
             case "F": return ["F", "Female", "FEMALE", "Woman"]
             case "M": return ["M", "Male", "MALE", "Man"]
             default: return [value, "X", "Unspecified", "Another gender"]
             }
         case .country:
+            let value = TwoScripts.latin(value)
             guard let names = Countries.names(for: value) else { return [value, value.capitalized] }
             if !field.options.isEmpty { return [value] + names.filter { $0 != value } }
             if let length = field.maxLength, length == 2 || length == 3 { return [names[names.count - (length == 2 ? 1 : 2)]] }

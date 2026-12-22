@@ -56,7 +56,7 @@ private struct FillStartPage: View {
     let close: () -> Void
 
     var body: some View {
-        GuidePage(hasButtons: setup.isAllOn) {
+        GuidePage(hasButtons: setup.isAllOn, hasBar: !setup.isAllOn) {
             GuideTitle(
                 title: setup.isAllOn ? "Ready to fill" : "Fill forms in one tap",
                 text: setup.isAllOn
@@ -348,6 +348,8 @@ private struct OtherAppsGuidePage: View {
 private struct GuidePage<Content: View, Buttons: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var hasButtons = true
+    /// Without a title and a button at the top, the page keeps its own distance from the edge of the sheet.
+    var hasBar = true
     @ViewBuilder let content: Content
     @ViewBuilder let buttons: Buttons
 
@@ -359,6 +361,7 @@ private struct GuidePage<Content: View, Buttons: View>: View {
             }
             .frame(maxWidth: 480)
             .padding(.horizontal, 20)
+            .padding(.top, hasBar ? 0 : 20)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
@@ -422,6 +425,7 @@ private struct GuideButton: View {
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
+            .tint(Color.dsTintFill)
         } else {
             Button(title, action: action)
                 .font(.headline)

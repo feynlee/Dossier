@@ -367,6 +367,7 @@ struct RefileSheet: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
+                            .tint(Color.dsTintFill)
                             .accessibilityIdentifier("refile move")
                             Button("Keep Current Shelves") {
                                 Task {

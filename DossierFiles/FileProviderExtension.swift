@@ -19,10 +19,12 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) -> Progress {
-        if let item = LibraryItem.make(identifier, in: LibraryIndex.load()) {
+        do {
+            let index = identifier == .rootContainer ? nil : try LibraryIndex.read()
+            guard let item = LibraryItem.make(identifier, in: index) else { throw NSFileProviderError(.noSuchItem) }
             completionHandler(item, nil)
-        } else {
-            completionHandler(nil, NSFileProviderError(.noSuchItem))
+        } catch {
+            completionHandler(nil, Self.answer(error))
         }
         return Progress()
     }
@@ -33,17 +35,21 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         request: NSFileProviderRequest,
         completionHandler: @escaping (URL?, NSFileProviderItem?, Error?) -> Void
     ) -> Progress {
-        guard let index = LibraryIndex.load(), case .entry(let id)? = LibraryItem.place(of: itemIdentifier),
-              let entry = index.entries.first(where: { $0.id == id }), let source = LibraryIndex.fileURL(for: entry)
-        else {
-            completionHandler(nil, nil, NSFileProviderError(.noSuchItem))
+        let found: (entry: LibraryIndex.Entry, source: URL)
+        do {
+            guard let index = try LibraryIndex.read(), case .entry(let id)? = LibraryItem.place(of: itemIdentifier),
+                  let entry = index.entries.first(where: { $0.id == id }), let source = LibraryIndex.fileURL(for: entry)
+            else { throw NSFileProviderError(.noSuchItem) }
+            found = (entry, source)
+        } catch {
+            completionHandler(nil, nil, Self.answer(error))
             return Progress()
         }
         do {
             guard let manager = NSFileProviderManager(for: domain) else { throw NSFileProviderError(.providerNotFound) }
             let copy = try manager.temporaryDirectoryURL().appending(path: UUID().uuidString)
-            try FileManager.default.copyItem(at: source, to: copy)
-            completionHandler(copy, LibraryItem(entry), nil)
+            try FileManager.default.copyItem(at: found.source, to: copy)
+            completionHandler(copy, LibraryItem(found.entry), nil)
         } catch {
             // The copy was cleared to free space. Dossier makes it again the next time it opens.
             logger.error("Couldn't serve a file: \(String(describing: error), privacy: .public)")
@@ -51,6 +57,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         }
         return Progress()
     }
+
+    /// While the iPhone is locked the library can't be read. Files asks again after this answer; after "no such item"
+    /// it would remove the document.
+    static func answer(_ error: Error) -> NSFileProviderError { error as? NSFileProviderError ?? NSFileProviderError(.serverUnreachable) }
 
     // The library is read-only in Files: you rename and move documents in Dossier.
 
