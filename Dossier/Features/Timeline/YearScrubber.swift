@@ -52,7 +52,7 @@ struct YearScrubber: View {
             }
             .chartDateSelection { date in
                 let year = SimpleDate(utc: date).year
-                if years.contains(year) { selectedYear = year }
+                if year != selectedYear, years.contains(year) { selectedYear = year }
             }
             .frame(height: 70)
 

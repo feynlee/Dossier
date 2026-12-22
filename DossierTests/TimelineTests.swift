@@ -69,6 +69,26 @@ struct TimelineTests {
         #expect(timeline.daysAbroad(in: 2022) == 9)
     }
 
+    @Test func aDayOnTheOverviewLightsTheBandsItIsIn() {
+        let lanes = TimelineLanes(LifeTimeline(
+            homes: [home("412 Alder St, Seattle", "2020-08-01", "2022-07-31"), home("88 Pine Ave, Portland", "2023-01-01", nil)],
+            statuses: [.init(id: "ead", name: "EAD C09", start: Self.day("2021-03-01"), end: Self.day("2023-03-01"), source: "EAD card")],
+            documents: [.init(id: "passport", name: "Passport", start: nil, end: Self.day("2029-03-14"), source: "passport.pdf")],
+            travel: [row("2021-06-12", arrival: false), row("2021-07-03", arrival: true)], today: today
+        ))
+        #expect(lanes.count == 4 && lanes.gaps.count == 1 && lanes.trips.map(\.departure) == [Self.day("2021-06-12")])
+        #expect(lanes.homes.map(\.name) == ["412 Alder St", "88 Pine Ave"])
+        #expect(lanes.documents[0].lane == "Passport" && lanes.documents[0].name.isEmpty, "The lane has its name")
+        #expect(lanes.documents[0].start == Self.day("2020-01-01"), "Without a first day, from the start of the chart")
+        #expect(lanes.range == Self.day("2020-01-01").date...Self.day("2027-01-01").date)
+
+        let first = "Homes|412 Alder St, Seattle", current = "Homes|88 Pine Ave, Portland", card = "Status|ead", passport = "Passport|passport"
+        #expect(lanes.active(on: nil) == [current], "Without a date: what has no end yet")
+        #expect(lanes.active(on: Self.day("2022-07-31")) == [first, card, passport], "The last day counts")
+        #expect(lanes.active(on: Self.day("2022-10-01")) == [card, passport])
+        #expect(lanes.active(on: today) == [current, passport])
+    }
+
     @Test func treatsTheLastDepartureAsStillAway() {
         let timeline = LifeTimeline(homes: [], statuses: [], documents: [], travel: [row("2026-09-13", arrival: false)], today: today)
         #expect(timeline.trips.first?.isOngoing == true)

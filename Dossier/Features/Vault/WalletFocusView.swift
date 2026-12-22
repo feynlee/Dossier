@@ -9,22 +9,18 @@ import SwiftUI
 struct WalletFocusView: View {
     /// The card forward; nil while the cards are in the deck. The view stays in place either way, so its parts
     /// fade and slide as they come and go.
-    let focused: SourceDocument?
+    let focused: VaultCard?
+    /// The focused card's document, for its fields.
+    let document: SourceDocument?
     let namespace: Namespace.ID
     /// Puts the cards back in the deck; then runs the action, if any.
     let onClose: (_ then: (() -> Void)?) -> Void
     /// Opens the document's page, after the cards are back.
-    let onOpen: (SourceDocument) -> Void
+    let onOpen: (VaultCard) -> Void
 
-    /// The field just copied: it reads "Copied" for a moment.
-    @State private var copied: PersistentIdentifier?
-    /// How far you've pulled the card down.
-    @State private var pull: CGFloat = 0
+    @State private var pull = CardPull()
 
     private static let barHeight: CGFloat = 52
-    /// Pull the card down this far to put it back.
-    private static let pullToClose: CGFloat = 110
-
 
     var body: some View {
         GeometryReader { geometry in
@@ -36,10 +32,9 @@ struct WalletFocusView: View {
             }
         }
         .allowsHitTesting(focused != nil)
-        .onChange(of: focused) { copied = nil }
     }
 
-    @ViewBuilder private func content(_ focused: SourceDocument, size: CGSize) -> some View {
+    @ViewBuilder private func content(_ focused: VaultCard, size: CGSize) -> some View {
         let width = size.width - 32
         let cardTop = Self.barHeight + 8
         Color(.systemGroupedBackground)
@@ -53,7 +48,7 @@ struct WalletFocusView: View {
         details(focused)
             .frame(width: size.width, height: max(size.height - cardTop - WalletStack.cardHeight - 16, 120))
             .offset(y: cardTop + WalletStack.cardHeight + 16)
-            .opacity(1 - min(pull / Self.pullToClose, 1) * 0.6)
+            .modifier(FadesWithPull(pull: pull))
             .transition(.asymmetric(
                 // The fields follow the card in, once it's nearly there; they go at once when it goes back.
                 insertion: .opacity.combined(with: .offset(y: 30)).animation(.easeOut(duration: 0.3).delay(0.15)),
@@ -62,12 +57,12 @@ struct WalletFocusView: View {
 
         // The card, placed with `position` (a layout change), so matchedGeometryEffect sees where it is.
         // Only this card shows: the others stay in the deck, faded, until you put it back.
-        WalletCard(document: focused, isFront: true)
+        WalletCard(card: focused, isFront: true)
             .frame(width: width, height: WalletStack.cardHeight)
-            .matchedGeometryEffect(id: focused.contentHash, in: namespace)
+            .matchedGeometryEffect(id: focused.hash, in: namespace)
+            .modifier(MovesWithPull(pull: pull))
             .transition(.identity)
             .position(x: size.width / 2, y: cardTop + WalletStack.cardHeight / 2)
-            .offset(y: pull)
             .zIndex(50)
             .onTapGesture { onClose(nil) }
             .gesture(pullDown)
@@ -82,23 +77,23 @@ struct WalletFocusView: View {
             .onChanged { value in
                 // Down follows the finger; up gives a little.
                 let y = value.translation.height
-                pull = y > 0 ? y : y / 6
+                pull.distance = y > 0 ? y : y / 6
             }
             .onEnded { value in
-                if value.translation.height > Self.pullToClose || value.predictedEndTranslation.height > Self.pullToClose * 2 {
+                if value.translation.height > CardPull.toClose || value.predictedEndTranslation.height > CardPull.toClose * 2 {
                     onClose(nil)
-                    pull = 0
+                    pull.distance = 0
                 } else {
-                    withAnimation(.spring(duration: 0.3, bounce: 0.3)) { pull = 0 }
+                    withAnimation(.spring(duration: 0.3, bounce: 0.3)) { pull.distance = 0 }
                 }
             }
     }
 
     // MARK: Parts
 
-    private func topBar(_ focused: SourceDocument) -> some View {
+    private func topBar(_ focused: VaultCard) -> some View {
         HStack {
-            Text(focused.kind == .other ? focused.title : focused.kind.displayName)
+            Text(focused.type)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -109,30 +104,16 @@ struct WalletFocusView: View {
         .padding(.horizontal, 16)
     }
 
-    private func details(_ focused: SourceDocument) -> some View {
+    private func details(_ focused: VaultCard) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                VStack(spacing: 0) {
-                    let fields = Self.fields(of: focused)
-                    if fields.isEmpty {
-                        Text("No fields read from this document yet.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                    }
-                    ForEach(Array(fields.enumerated()), id: \.element.fact.persistentModelID) { index, field in
-                        if index > 0 { Divider().padding(.leading, 14) }
-                        fieldRow(field.fact, value: field.value)
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.dsSurface))
+                CardFieldsReader(document: document)
                 Text("Tap a field to copy it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                 Button {
-                    let document = focused
-                    onClose { onOpen(document) }
+                    onClose { onOpen(focused) }
                 } label: {
                     Label("Open Document", systemImage: "doc.text")
                         .font(.body.weight(.semibold))
@@ -143,8 +124,7 @@ struct WalletFocusView: View {
                 .tint(Color.dsTint)
                 .accessibilityIdentifier("open document")
                 Button(role: .destructive) {
-                    let document = focused
-                    onClose { KeyDocuments.update { $0.remove(document.contentHash, kind: document.kind) } }
+                    onClose { KeyDocuments.update { $0.remove(focused.hash, kind: focused.kind) } }
                 } label: {
                     Label("Remove from Key Documents", systemImage: "rectangle.stack.badge.minus")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -157,23 +137,114 @@ struct WalletFocusView: View {
         }
         .scrollIndicators(.hidden)
     }
+}
 
-    /// The fields that have a value, in the document's order.
-    private static func fields(of document: SourceDocument) -> [(fact: Fact, value: String)] {
+// MARK: Pulling the card
+
+/// How far you've pulled the card down. It changes with every move of the finger, so only the two modifiers
+/// below read it: the card moves and the fields fade, and none of them is made again.
+@Observable
+private final class CardPull {
+    /// Pull the card down this far to put it back.
+    static let toClose: CGFloat = 110
+
+    var distance: CGFloat = 0
+}
+
+private struct MovesWithPull: ViewModifier {
+    let pull: CardPull
+
+    func body(content: Content) -> some View {
+        content.offset(y: pull.distance)
+    }
+}
+
+private struct FadesWithPull: ViewModifier {
+    let pull: CardPull
+
+    func body(content: Content) -> some View {
+        content.opacity(1 - min(pull.distance / CardPull.toClose, 1) * 0.6)
+    }
+}
+
+// MARK: Fields
+
+/// A field of the card in front, ready to show.
+nonisolated struct CardField: Identifiable, Equatable, Sendable {
+    let id: PersistentIdentifier
+    let key: FactKey
+    let label: String
+    let value: FieldValue
+    let isSensitive: Bool
+
+    /// The fields that have a value, in the document's order. Each fact is read once.
+    @MainActor
+    static func all(of document: SourceDocument) -> [CardField] {
         document.facts
             .filter { $0.status != .superseded }
-            .sorted { ($0.key.sortOrder, $0.position) < ($1.key.sortOrder, $1.position) }
-            .compactMap { fact in VaultReader.cardValue(fact).map { (fact, VaultReader.display($0, for: fact.key)) } }
+            .map { (fact: $0, order: ($0.key.sortOrder, $0.position)) }
+            .sorted { $0.order < $1.order }
+            .compactMap { fact, _ in
+                guard let value = FieldValue(fact) else { return nil }
+                let key = fact.key
+                return CardField(id: fact.persistentModelID, key: key, label: fact.displayLabel, value: value.displayed(for: key), isSensitive: fact.isSensitive)
+            }
+    }
+}
+
+/// Reads the document's fields when its card comes forward, and again only when the document changes.
+private struct CardFieldsReader: View {
+    let document: SourceDocument?
+
+    var body: some View {
+        CardFieldList(fields: document.map { CardField.all(of: $0) } ?? [])
+    }
+}
+
+private struct CardFieldList: View {
+    let fields: [CardField]
+
+    /// The field just copied: it reads "Copied" for a moment.
+    @State private var copied: PersistentIdentifier?
+
+    /// More rows than fit the screen are made as you scroll to them, so a long health record comes forward as
+    /// fast as a passport.
+    private static let mostRowsAtOnce = 30
+
+    var body: some View {
+        Group {
+            if fields.count > Self.mostRowsAtOnce {
+                LazyVStack(spacing: 0) { rows }
+            } else {
+                VStack(spacing: 0) { rows }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.dsSurface))
     }
 
-    private func fieldRow(_ fact: Fact, value: String) -> some View {
-        let isCopied = copied == fact.persistentModelID
+    @ViewBuilder private var rows: some View {
+        if fields.isEmpty {
+            Text("No fields read from this document yet.")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+        }
+        ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+            if index > 0 { Divider().padding(.leading, 14) }
+            FieldValueReader(value: field.value) { value in
+                row(field, value: value)
+            }
+        }
+    }
+
+    private func row(_ field: CardField, value: String) -> some View {
+        let isCopied = copied == field.id
         return Button {
-            VaultReader.copy(value, sensitive: fact.isSensitive)
-            withAnimation(.snappy) { copied = fact.persistentModelID }
+            VaultReader.copy(value, sensitive: field.isSensitive)
+            withAnimation(.snappy) { copied = field.id }
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
-                if copied == fact.persistentModelID { withAnimation(.snappy) { copied = nil } }
+                if copied == field.id { withAnimation(.snappy) { copied = nil } }
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -182,10 +253,10 @@ struct WalletFocusView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Color.dsTint)
                 } else {
-                    Text(fact.displayLabel).font(.footnote).foregroundStyle(.secondary)
+                    Text(field.label).font(.footnote).foregroundStyle(.secondary)
                 }
                 Text(value)
-                    .font(fact.isSensitive ? .dsFieldValue : .body)
+                    .font(field.isSensitive ? .dsFieldValue : .body)
                     .foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -195,7 +266,7 @@ struct WalletFocusView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isCopied ? "\(fact.displayLabel) copied" : "\(fact.displayLabel), \(value)")
+        .accessibilityLabel(isCopied ? "\(field.label) copied" : "\(field.label), \(value)")
         .accessibilityHint("Copies the value.")
     }
 }

@@ -220,21 +220,36 @@ enum KnowledgeIndexer {
 
     static var isOn: Bool { UserDefaults.standard.bool(forKey: settingKey) }
 
+    /// False when it stopped before the end: its task was cancelled, or something was saved meanwhile.
     @MainActor
-    static func refresh() async {
-        let index = CSSearchableIndex.default()
-        guard isOn, let knowledge = try? KnowledgeSnapshot.knowledge(in: VaultStore.container.mainContext) else {
-            try? await index.deleteAppEntities(ofType: KnowledgeEntity.self)
-            return
+    static func refresh() async -> Bool {
+        guard isOn else {
+            await clear()
+            return true
         }
-        let entities = knowledge.topics.map { KnowledgeEntity($0, knowledge: knowledge) }.filter { !$0.isSensitive }
-        try? await index.deleteAppEntities(ofType: KnowledgeEntity.self)
+        guard let knowledge = await KnowledgeSnapshot.prepare(in: VaultStore.container.mainContext) else { return false }
+        var entities: [KnowledgeEntity] = []
+        var turns = ShortTurns()
+        for topic in knowledge.topics {
+            await turns.pause()
+            let entity = KnowledgeEntity(topic, knowledge: knowledge)
+            if !entity.isSensitive { entities.append(entity) }
+        }
+        guard !Task.isCancelled else { return false }
+        await clear()
         do {
-            try await index.indexAppEntities(entities)
+            try await CSSearchableIndex.default().indexAppEntities(entities)
             SiriLog.logger.notice("Spotlight: indexed \(entities.count) facts")
         } catch {
             SiriLog.logger.error("Spotlight: indexing failed: \(error.localizedDescription, privacy: .public)")
         }
+        return !Task.isCancelled
+    }
+
+    /// Takes every fact out of the index, as when the setting is off or all data is deleted.
+    @MainActor
+    static func clear() async {
+        try? await CSSearchableIndex.default().deleteAppEntities(ofType: KnowledgeEntity.self)
     }
 }
 

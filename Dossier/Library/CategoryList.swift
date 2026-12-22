@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// One filing line for a category: what goes in it, or what goes in another category instead.
 nonisolated struct FilingLine: Codable, Equatable, Hashable, Sendable, Identifiable {
@@ -55,9 +56,24 @@ nonisolated struct CategoryList: Codable, Equatable, Sendable {
     }
 
     /// The saved list, or the defaults when nothing is saved.
-    static var current: CategoryList {
-        CategoryList(json: UserDefaults.standard.string(forKey: storageKey) ?? "")
+    static var current: CategoryList { saved(UserDefaults.standard.string(forKey: storageKey) ?? "") }
+
+    /// The list saved as this JSON. The last one stays decoded: screens ask for the same list many times.
+    static func saved(_ json: String) -> CategoryList {
+        lastDecoded.withLock { last in
+            if let last, last.json == json { return last.list }
+            let list = CategoryList(json: json)
+            last = Decoded(json: json, list: list)
+            return list
+        }
     }
+
+    private struct Decoded {
+        var json: String
+        var list: CategoryList
+    }
+
+    private static let lastDecoded = Mutex<Decoded?>(nil)
 
     /// Changes the saved list.
     static func update(_ change: (inout CategoryList) -> Void) {

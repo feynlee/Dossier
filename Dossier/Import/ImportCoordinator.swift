@@ -174,17 +174,19 @@ final class ImportCoordinator {
         }
         migrateFolderDocuments(context: context)
 
-        let documents = (try? context.fetch(FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt)]))) ?? []
-        await checkSources(documents)
-        markChangedFiles(documents)
-        queueOutdated(documents, preferPrivateCloud: preferPrivateCloud)
+        let all = (try? context.fetch(FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt)]))) ?? []
+        await checkSources(all)
         // Files waiting for Private Cloud Compute stay queued until it can be used.
-        let status = preferPrivateCloud ? DocumentExtractor.privateCloudStatus() : nil
-        cloudStatus = status
+        let status = preferPrivateCloud ? await DocumentExtractor.checkPrivateCloud() : nil
+        if cloudStatus != status { cloudStatus = status }
+        // You can remove documents while their files are looked at.
+        let documents = all.filter { !$0.isGone }
+        queueOutdated(documents, canUsePrivateCloud: preferPrivateCloud && !privateCloudFailed && status == nil)
         for document in documents where document.waitsForCloud && (status == nil || !preferPrivateCloud) {
             document.waitsForCloud = false
         }
-        waitingForCloud = documents.filter { $0.waitsForCloud && !$0.isGone }.count
+        let waitingCount = documents.filter(\.waitsForCloud).count
+        if waitingForCloud != waitingCount { waitingForCloud = waitingCount }
         var queue = documents.filter { [.queued, .downloading, .reading].contains($0.state) && !$0.waitsForCloud }
         var waiting = 0
 
@@ -192,12 +194,14 @@ final class ImportCoordinator {
             let document = queue.removeFirst()
             // Removed from the vault while waiting.
             guard !document.isGone else { continue }
-            guard let bookmark = document.bookmark, let resolved = FileAccess.resolve(bookmark) else {
+            let file = await Self.find(document.bookmark)
+            guard !document.isGone else { continue }
+            guard let resolved = file?.resolved else {
                 fail(document, "The file can’t be found. It may have been moved or deleted.")
                 continue
             }
             if let refreshed = resolved.refreshed { document.bookmark = refreshed }
-            let info = await Self.info(resolved.url)
+            let info = file?.info
 
             if let error = info?.downloadError {
                 fail(document, "iCloud couldn’t download it: \(error)")
@@ -259,7 +263,7 @@ final class ImportCoordinator {
                 fail(document, error.localizedDescription)
             }
         }
-        try? context.save()
+        if context.hasChanges { try? context.save() }
         // Every pass ends with the library up to date, including documents from before it existed.
         if !Task.isCancelled { await organizer.organize(context: context) }
         return waiting
@@ -392,8 +396,7 @@ final class ImportCoordinator {
     /// Compute failed during this launch, so the same documents aren't read on this iPhone over and over.
     @ObservationIgnored private var privateCloudFailed = false
 
-    private func queueOutdated(_ documents: [SourceDocument], preferPrivateCloud: Bool) {
-        let canUsePrivateCloud = preferPrivateCloud && !privateCloudFailed && DocumentExtractor.privateCloudStatus() == nil
+    private func queueOutdated(_ documents: [SourceDocument], canUsePrivateCloud: Bool) {
         let wanted = canUsePrivateCloud ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
         for document in documents where document.isReady && !document.sourceMissing && document.bookmark != nil && document.kind != .addedByYou {
             guard document.readVersion < wanted, !document.facts.contains(where: { $0.check == .userConfirmed }) else { continue }
@@ -404,17 +407,6 @@ final class ImportCoordinator {
     private func fail(_ document: SourceDocument, _ reason: String) {
         document.state = .failed
         document.failureReason = reason
-    }
-
-    /// A file you edited since it was read is read again, so each file has one current result.
-    private func markChangedFiles(_ documents: [SourceDocument]) {
-        for document in documents where document.state == .ready {
-            guard let bookmark = document.bookmark, let url = FileAccess.resolve(bookmark)?.url, let info = FileAccess.info(for: url),
-                  let modified = info.modified, let before = document.fileModifiedAt else { continue }
-            if abs(modified.timeIntervalSince(before)) >= 1 || (info.size != nil && info.size != document.fileSize && document.fileSize > 0) {
-                document.state = .queued
-            }
-        }
     }
 
     // MARK: Saving
@@ -621,8 +613,12 @@ final class ImportCoordinator {
         cancel()
         Self.deleteAllRecords(context: context)
         VaultKeys.shared.destroyAll()
+        VaultReader.forgetAll()
         AutoFillStore.clear()
-        Task { await LibraryPublisher.remove() }
+        Task {
+            await LibraryPublisher.remove()
+            await KnowledgeIndexer.clear()
+        }
         FolderAccess.forgetLegacyFolders()
         unsupportedFiles = []
         duplicates = []
@@ -647,18 +643,19 @@ final class ImportCoordinator {
 
     // MARK: Source files
 
-    /// Notices files that were deleted, and follows files that were moved: a bookmark resolves to a moved or
-    /// renamed file's new location, which is saved.
+    /// Notices files that were deleted, follows files that were moved, and queues files that you edited since
+    /// they were read (see `SourceCheck`).
     private func checkSources(_ documents: [SourceDocument]) async {
-        for document in documents {
+        for document in documents where !document.isGone {
             guard let bookmark = document.bookmark else {
-                document.sourceMissing = !document.relativePath.isEmpty
+                let isMissing = !document.relativePath.isEmpty
+                if document.sourceMissing != isMissing { document.sourceMissing = isMissing }
                 continue
             }
-            let status = await Self.sourceStatus(bookmark)
-            if !status.missing { document.missingAcknowledged = false }
-            document.sourceMissing = status.missing
-            if let refreshed = status.refreshed { document.bookmark = refreshed }
+            let check = await SourceCheck.of(bookmark)
+            guard !Task.isCancelled else { return }
+            // You can remove the document, or give it another file, while this one is looked at.
+            if !document.isGone, document.bookmark == bookmark { check.apply(to: document) }
         }
     }
 
@@ -698,15 +695,11 @@ final class ImportCoordinator {
 
     // MARK: Off the main actor
 
+    /// The file behind a bookmark, and what iCloud and the file system say about it.
     @concurrent
-    private static func sourceStatus(_ bookmark: Data) async -> (missing: Bool, refreshed: Data?) {
-        guard let resolved = FileAccess.resolve(bookmark) else { return (true, nil) }
-        return (!FileAccess.exists(resolved.url), resolved.refreshed)
-    }
-
-    @concurrent
-    private static func info(_ url: URL) async -> FileAccess.Info? {
-        FileAccess.info(for: url)
+    private static func find(_ bookmark: Data?) async -> (resolved: (url: URL, refreshed: Data?), info: FileAccess.Info?)? {
+        guard let resolved = bookmark.flatMap({ FileAccess.resolve($0) }) else { return nil }
+        return (resolved, FileAccess.info(for: resolved.url))
     }
 
     @concurrent

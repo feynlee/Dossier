@@ -96,7 +96,7 @@ extension TileBadge {
 }
 
 /// How a row's subtitle is drawn: plain, or in a status color with its symbol in front.
-enum SubtitleTone {
+nonisolated enum SubtitleTone: Sendable {
     case plain
     /// Expiring soon, a gap, a problem: warning color and a clock.
     case warning
@@ -114,7 +114,7 @@ enum SubtitleTone {
         }
     }
 
-    var color: Color {
+    @MainActor var color: Color {
         switch self {
         case .plain: .secondary
         case .warning: .dsWarning

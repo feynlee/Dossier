@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
+import os
 
 /// Holds the two vault keys, both of which stay in this device's Keychain and never sync:
 /// - a 256-bit AES key for ordinary facts, readable whenever the device is unlocked;
@@ -31,8 +32,58 @@ nonisolated final class VaultKeys: Sendable {
 
     // MARK: Standard key
 
+    /// The standard key, while it may stay in memory. The Keychain takes about a millisecond to read it, and
+    /// one screen can open hundreds of values.
+    private nonisolated struct KeptKey {
+        var key: SymmetricKey?
+        /// Dossier is on screen. The extensions never set this: they read the key for each value.
+        var isAppOpen = false
+        /// Reads of the whole vault that keep the key until they end.
+        var longReads = 0
+
+        var mayStay: Bool { isAppOpen || longReads > 0 }
+    }
+
+    private let kept = OSAllocatedUnfairLock(uncheckedState: KeptKey())
+
     func standardKey() throws -> SymmetricKey {
-        if let data = try readStandardKey() { return SymmetricKey(data: data) }
+        // The lock also stops two threads from each creating a key.
+        try kept.withLockUnchecked { kept in
+            if let key = kept.key { return key }
+            let key = try readStandardKey().map { SymmetricKey(data: $0) } ?? createStandardKey()
+            if kept.mayStay { kept.key = key }
+            return key
+        }
+    }
+
+    /// Dossier came to the front: from now on the standard key stays in memory after its first use.
+    /// The key for sensitive values never leaves the Secure Enclave.
+    func keepCachedKeys() {
+        kept.withLockUnchecked { $0.isAppOpen = true }
+    }
+
+    /// Drops the standard key from memory. The app calls this when it leaves the screen and when the iPhone
+    /// locks. The next value that opens reads the key from the Keychain again, which a locked iPhone refuses.
+    func forgetCachedKeys() {
+        kept.withLockUnchecked { kept in
+            kept.isAppOpen = false
+            kept.key = nil
+        }
+    }
+
+    /// Keeps the standard key for one read of many values, also when Dossier is not on screen (Siri).
+    func keepingStandardKey<T>(_ read: () throws -> T) rethrows -> T {
+        kept.withLockUnchecked { $0.longReads += 1 }
+        defer {
+            kept.withLockUnchecked { kept in
+                kept.longReads -= 1
+                if !kept.mayStay { kept.key = nil }
+            }
+        }
+        return try read()
+    }
+
+    private func createStandardKey() throws -> SymmetricKey {
         let key = SymmetricKey(size: .bits256)
         let data = key.withUnsafeBytes { Data($0) }
         let query: [String: Any] = [
@@ -43,6 +94,8 @@ nonisolated final class VaultKeys: Sendable {
             kSecValueData as String: data,
         ]
         let status = SecItemAdd(query as CFDictionary, nil)
+        // An extension created the key a moment ago: use that one.
+        if status == errSecDuplicateItem, let data = try readStandardKey() { return SymmetricKey(data: data) }
         guard status == errSecSuccess else { throw KeyError.keychain(status) }
         return key
     }
@@ -139,7 +192,10 @@ nonisolated final class VaultKeys: Sendable {
 
     /// Deletes both keys, which makes every sealed value unreadable. Used by "Delete all extracted data".
     func destroyAll() {
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
-        SecItemDelete([kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: sensitiveTag] as CFDictionary)
+        kept.withLockUnchecked { kept in
+            kept.key = nil
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
+            SecItemDelete([kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: sensitiveTag] as CFDictionary)
+        }
     }
 }

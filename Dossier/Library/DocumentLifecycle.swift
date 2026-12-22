@@ -32,7 +32,7 @@ nonisolated enum DocumentLifecycle {
         }
     }
 
-    struct Entry: Sendable {
+    struct Entry: Hashable, Sendable {
         var id: String
         /// Documents with the same series are versions of one document; nil for documents that aren't renewed.
         var series: String?
@@ -45,7 +45,8 @@ nonisolated enum DocumentLifecycle {
         var expiredOn: SimpleDate?
     }
 
-    /// Each document's status, by id.
+    /// Each document's status, by id. Documents not read yet, or not placed in the library, are current unless
+    /// expired.
     static func statuses(_ entries: [Entry], today: SimpleDate) -> [String: Status] {
         var result: [String: Status] = [:]
         for entry in entries {
@@ -140,33 +141,41 @@ extension DocumentLifecycle.Status {
     }
 }
 
-extension Array where Element == SourceDocument {
-    /// Each document's status by content hash. Documents not read yet, or not placed in the library, are
-    /// current unless expired.
-    func lifecycle(today: Date = .now) -> [String: DocumentLifecycle.Status] {
-        DocumentLifecycle.statuses(map(\.lifecycleEntry), today: SimpleDate(utc: today))
+extension DocumentLifecycle {
+    /// A document's entry, from what was read from it. `isRead` is false for one that is waiting to be read.
+    nonisolated static func entry(
+        id: String, kind: DocumentKind, person: String?, nationality: String?, address: String?,
+        expiry: Date?, period: DocumentPeriod, isReady: Bool, isRead: Bool, now: Date
+    ) -> Entry {
+        guard isRead else { return Entry(id: id, series: nil, isExpired: false, expiredOn: nil) }
+        let isPastExpiry = isReady && (expiry.map { $0 < now } ?? false)
+        // A lease or an EAD card can end on a date that isn't labelled an expiry date.
+        let hasEnded = period.until.map { $0.date < now } ?? false
+        return Entry(
+            id: id, series: person.flatMap { series(kind: kind, person: $0, nationality: nationality, address: address) },
+            from: period.from, until: period.until,
+            isExpired: isPastExpiry || hasEnded, expiredOn: expiry.map { SimpleDate(utc: $0) } ?? period.until
+        )
     }
+}
+
+extension DocumentLifecycle.Entry {
+    /// The status from this document alone, without its renewals.
+    nonisolated var status: DocumentLifecycle.Status { isExpired ? .expired(on: expiredOn) : .current }
 }
 
 extension SourceDocument {
     var lifecycleEntry: DocumentLifecycle.Entry {
-        let printedExpiry = expiryDate.map { SimpleDate(utc: $0) }
-        // A document being read again keeps what was read before, so it doesn't look in use meanwhile.
-        let wasRead = isReady || (!facts.isEmpty && state != .failed && state != .awaitingDecision)
-        guard wasRead else { return DocumentLifecycle.Entry(id: contentHash, series: nil, isExpired: false, expiredOn: nil) }
-        let facts = libraryFacts
-        // A lease or an EAD card can end on a date that isn't labelled an expiry date.
-        let ended = facts.until.map { $0.date < .now } ?? false
-        let series = placement.flatMap { placement in
-            DocumentLifecycle.series(
-                kind: kind, person: placement.person,
-                nationality: kind == .passport ? fact(.nationality).flatMap { VaultReader.value(of: $0) } : nil,
-                address: facts.address
-            )
-        }
-        return DocumentLifecycle.Entry(
-            id: contentHash, series: series, from: facts.from, until: facts.until,
-            isExpired: isExpired || ended, expiredOn: printedExpiry ?? facts.until
+        let facts = CurrentFacts(self)
+        let kind = kind, state = state
+        return DocumentLifecycle.entry(
+            id: contentHash, kind: kind, person: placement?.person,
+            nationality: kind == .passport ? facts[.nationality].flatMap { VaultReader.value(of: $0) } : nil,
+            address: facts.text(.address),
+            expiry: facts[.expiryDate]?.plainDate, period: facts.period(of: kind),
+            // A document being read again keeps what was read before, so it doesn't look in use meanwhile.
+            isReady: state == .ready, isRead: state == .ready || (!facts.isEmpty && state != .failed && state != .awaitingDecision),
+            now: .now
         )
     }
 }

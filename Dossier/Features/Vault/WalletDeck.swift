@@ -1,4 +1,3 @@
-import SwiftData
 import SwiftUI
 import UIKit
 
@@ -11,13 +10,13 @@ import UIKit
 ///   when you let go.
 struct WalletDeck: View {
     /// Top of the screen first.
-    let cards: [SourceDocument]
+    let cards: [VaultCard]
     /// The namespace the deck and the focus view share, so a card can fly between them.
     let namespace: Namespace.ID
     /// The card brought forward, by content hash: the focus view draws it, and the deck keeps its place.
     /// The other cards fade and sink while it's forward, so only that card shows.
     let lifted: String?
-    let onSelect: (SourceDocument) -> Void
+    let onSelect: (VaultCard) -> Void
     /// The new order, top of the screen first, as content hashes.
     let onReorder: ([String]) -> Void
 
@@ -32,8 +31,8 @@ struct WalletDeck: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            ForEach(Array(cards.enumerated()), id: \.element.persistentModelID) { index, card in
-                if card.contentHash != lifted {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                if card.hash != lifted {
                     cardView(card, index: index)
                         .opacity(lifted == nil ? 1 : 0)
                         .offset(y: lifted == nil ? 0 : 60)
@@ -47,13 +46,13 @@ struct WalletDeck: View {
         .sensoryFeedback(.selection, trigger: target)
     }
 
-    private func cardView(_ card: SourceDocument, index: Int) -> some View {
-        let isDragged = dragged == card.contentHash
+    private func cardView(_ card: VaultCard, index: Int) -> some View {
+        let isDragged = dragged == card.hash
         let slot = displayIndex(of: index)
         let isFront = slot == cards.count - 1 && dragged == nil
-        return WalletCard(document: card, isFront: isFront)
+        return WalletCard(card: card, isFront: isFront)
             .frame(height: WalletStack.cardHeight)
-            .matchedGeometryEffect(id: card.contentHash, in: namespace)
+            .matchedGeometryEffect(id: card.hash, in: namespace)
             // `transition(.identity)`: the card doesn't fade; matchedGeometryEffect moves it.
             .transition(.identity)
             .scaleEffect(isDragged ? 1.03 : 1)
@@ -66,7 +65,7 @@ struct WalletDeck: View {
             .gesture(reorder(card, index: index))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("card \(card.libraryName ?? card.title)")
+            .accessibilityIdentifier("card \(card.name)")
             .accessibilityHint("Brings the card forward. Touch and hold, then drag, to move it.")
             .accessibilityActions {
                 if index > 0 {
@@ -82,7 +81,7 @@ struct WalletDeck: View {
 
     /// Where the card you're moving would go if you let go now.
     private var target: Int? {
-        guard let dragged, let from = cards.firstIndex(where: { $0.contentHash == dragged }) else { return nil }
+        guard let dragged, let from = cards.firstIndex(where: { $0.hash == dragged }) else { return nil }
         return Self.target(from: from, offset: dragOffset, count: cards.count)
     }
 
@@ -94,7 +93,7 @@ struct WalletDeck: View {
 
     /// The slot a card is drawn in while another card is moved: the cards between make room.
     private func displayIndex(of index: Int) -> Int {
-        guard let dragged, let from = cards.firstIndex(where: { $0.contentHash == dragged }), let to = target else { return index }
+        guard let dragged, let from = cards.firstIndex(where: { $0.hash == dragged }), let to = target else { return index }
         if index == from { return to }
         if from < to, index > from, index <= to { return index - 1 }
         if to < from, index >= to, index < from { return index + 1 }
@@ -103,17 +102,17 @@ struct WalletDeck: View {
 
     /// Touch and hold, then drag. A UIKit long press, so the Vault still scrolls when you drag a card
     /// straight away: SwiftUI's long press and drag held on to the touch and stopped the scroll.
-    private func reorder(_ card: SourceDocument, index: Int) -> HoldAndDrag {
+    private func reorder(_ card: VaultCard, index: Int) -> HoldAndDrag {
         HoldAndDrag { offset in
-            if dragged != card.contentHash {
-                withAnimation(.snappy(duration: 0.2)) { dragged = card.contentHash }
+            if dragged != card.hash {
+                withAnimation(.snappy(duration: 0.2)) { dragged = card.hash }
             }
             dragOffset = offset
         } onEnded: {
-            guard dragged == card.contentHash else { return }
+            guard dragged == card.hash else { return }
             let to = Self.target(from: index, offset: dragOffset, count: cards.count)
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) {
-                if to != index { onReorder(Self.moved(cards.map(\.contentHash), from: index, to: to)) }
+                if to != index { onReorder(Self.moved(cards.map(\.hash), from: index, to: to)) }
                 dragged = nil
                 dragOffset = 0
             }
@@ -121,7 +120,7 @@ struct WalletDeck: View {
     }
 
     private func move(_ index: Int, to destination: Int) {
-        withAnimation(.snappy) { onReorder(Self.moved(cards.map(\.contentHash), from: index, to: destination)) }
+        withAnimation(.snappy) { onReorder(Self.moved(cards.map(\.hash), from: index, to: destination)) }
     }
 
     /// The hashes with one moved from `from` to `to`.

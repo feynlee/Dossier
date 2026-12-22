@@ -42,7 +42,7 @@ nonisolated final class WalletThumbnails: @unchecked Sendable {
 
 /// A document's first page in a small rounded frame, or its kind's symbol when there's no file.
 struct WalletThumbnail: View {
-    let document: SourceDocument
+    let card: VaultCard
     var width: CGFloat = 58
     var height: CGFloat = 72
 
@@ -57,7 +57,7 @@ struct WalletThumbnail: View {
                     .scaledToFill()
             } else {
                 shape.fill(.white.opacity(0.18))
-                Image(systemName: document.kind.symbol)
+                Image(systemName: card.kind.symbol)
                     .font(.system(size: width * 0.4, weight: .medium))
                     .foregroundStyle(.white)
             }
@@ -66,11 +66,10 @@ struct WalletThumbnail: View {
         .clipShape(shape)
         .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
         .accessibilityHidden(true)
-        .task(id: document.contentHash) {
-            let hash = document.contentHash
-            image = WalletThumbnails.shared.cached(hash)
+        .task(id: card.hash) {
+            image = WalletThumbnails.shared.cached(card.hash)
             guard image == nil else { return }
-            image = await WalletThumbnails.shared.thumbnail(hash: hash, bookmark: document.bookmark, fileName: document.fileName)
+            image = await WalletThumbnails.shared.thumbnail(hash: card.hash, bookmark: card.bookmark, fileName: card.fileName)
         }
     }
 }

@@ -24,9 +24,12 @@ private struct RemoveDocumentsModifier: ViewModifier {
     @Environment(ImportCoordinator.self) private var importer
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
-    @Query private var all: [SourceDocument]
 
-    private var removesEverything: Bool { !all.isEmpty && documents.count >= all.count }
+    /// Counted only while the question shows. A query here would read every document again after each change.
+    private var removesEverything: Bool {
+        guard !documents.isEmpty, let all = try? modelContext.fetchCount(FetchDescriptor<SourceDocument>()) else { return false }
+        return all > 0 && documents.count >= all
+    }
 
     private var title: String {
         if documents.count == 1 { return "Remove “\(documents[0].title)”?" }
