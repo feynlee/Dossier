@@ -35,7 +35,7 @@ struct FormDrawing: View {
         ZStack(alignment: .topLeading) {
             page
             ForEach(Self.fields.indices, id: \.self) { fieldView(Self.fields[$0], order: $0) }
-            fillButton.placed(88, 244, 164, 34)
+            fillBar.placed(48, 240, 244, 42)
             faceID.placed(134, 100, 72, 72)
             GuideFinger(
                 point: step == .empty ? CGPoint(x: 264, y: 200) : CGPoint(x: 178, y: 262),
@@ -84,23 +84,43 @@ struct FormDrawing: View {
         .animation(.snappy(duration: 0.35).delay(Double(order) * 0.18), value: isFilled)
     }
 
-    private var fillButton: some View {
-        HStack(spacing: 6) {
-            ZStack {
-                DossierMark().fill(.white).opacity(isFilled ? 0 : 1)
-                Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).opacity(isFilled ? 1 : 0)
+    /// The bar that Dossier shows on a page, word for word as DossierSafari/content.js writes it: what one tap
+    /// fills, then what it did, with Undo.
+    private var fillBar: some View {
+        ZStack {
+            HStack(spacing: 9) {
+                DossierMark().fill(.white).frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(FillBarText.offer(5)).font(.system(size: 14, weight: .semibold))
+                    Text(FillBarText.includes("passport number")).font(.system(size: 10.5, weight: .medium)).opacity(0.86)
+                }
+                Spacer(minLength: 0)
+                cross
             }
-            .frame(width: 20, height: 20)
-            ZStack {
-                Text("Fill 5 fields").opacity(isFilled ? 0 : 1)
-                Text("Filled 5 fields").opacity(isFilled ? 1 : 0)
+            .foregroundStyle(.white)
+            .drawnBar(Color.dsTintFill)
+            .opacity(isFilled ? 0 : 1)
+            HStack(spacing: 9) {
+                Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.green).frame(width: 20, height: 20)
+                Text(FillBarText.done(5)).font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 0)
+                Text(FillBarText.undo)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.dsTint)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Color.dsTintSoft, in: Capsule())
+                cross.foregroundStyle(.secondary)
             }
-            .font(.system(size: 14, weight: .semibold))
+            .drawnBar(Color(light: 0xFFFFFF, dark: 0x3A3A3C))
+            .opacity(isFilled ? 1 : 0)
         }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.dsTintFill, in: Capsule())
+        .lineLimit(1)
         .scaleEffect(step == .pressFill ? 0.94 : 1)
+    }
+
+    private var cross: some View {
+        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).opacity(0.75).frame(width: 24, height: 42)
     }
 
     private var faceID: some View {
@@ -112,6 +132,24 @@ struct FormDrawing: View {
             .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
             .scaleEffect(step == .faceID ? 1 : 0.8)
             .opacity(step == .faceID ? 1 : 0)
+    }
+}
+
+/// What Dossier's bar on a web page says. The page script writes the same words, which a test compares.
+nonisolated enum FillBarText {
+    static let undo = "Undo"
+    static func offer(_ count: Int) -> String { "Fill \(count) fields" }
+    static func includes(_ number: String) -> String { "Includes your \(number)" }
+    static func done(_ count: Int) -> String { "Filled \(count) fields" }
+}
+
+private extension View {
+    func drawnBar(_ color: Color) -> some View {
+        padding(.leading, 15)
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(color, in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
     }
 }
 

@@ -190,10 +190,8 @@ struct KnowledgeEntityQuery: EntityStringQuery {
             if topic.person == knowledge.owner { return 0 }
             return topic.person == KnowledgeBuilder.household ? 1 : 2
         }
-        return Array(topics.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element).prefix(limit))
+        return Array(topics.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element).prefix(SiriPhrases.facts))
     }
-
-    nonisolated static let limit = 400
 }
 
 struct GetFactIntent: AppIntent {
@@ -208,8 +206,10 @@ struct GetFactIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
         SiriLog.logger.notice("Get a fact: \(fact.id, privacy: .public)")
-        let spoken = "\(fact.name) is \(fact.value)."
-        return .result(value: fact.value, dialog: "\(spoken)")
+        let knowledge = try KnowledgeSnapshot.knowledge(in: VaultStore.container.mainContext)
+        // The name in the list is yours to say ("My passport expires"); Siri says "Your passport expires…".
+        let spoken = knowledge.topic(fact.id).flatMap { topic in topic.current.map { KnowledgeSpeech.sentence(topic, $0, knowledge: knowledge) } } ?? fact.value
+        return .result(value: fact.value, dialog: "\(spoken).")
     }
 }
 

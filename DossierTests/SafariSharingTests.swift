@@ -62,4 +62,20 @@ struct SafariSharingTests {
             #expect(missing.isEmpty, "Copy WebFillScript changes into DossierSafari/content.js: \(missing.prefix(3))")
         }
     }
+
+    /// The setup guide draws the bar that the page script shows, and says the same.
+    @Test func theGuideDrawsTheRealBar() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "DossierSafari/content.js")
+        let script = try String(contentsOf: url, encoding: .utf8)
+        let words = [
+            (FillBarText.offer(5), "`Fill ${count} fields`"), (FillBarText.includes("passport number"), "`Includes your ${numbers[0]}`"),
+            (FillBarText.done(5), "`Filled ${filled}${filled === 1 ? ' field' : ' fields'}`"), (FillBarText.undo, "'Undo'"),
+        ]
+        for (drawn, real) in words {
+            #expect(script.contains(real), "The page's bar changed: change FillBarText too")
+            let said = [("${count}", "5"), ("${numbers[0]}", "passport number"), ("${filled}", "5"), ("${filled === 1 ? ' field' : ' fields'}", " fields"), ("`", ""), ("'", "")]
+                .reduce(real) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+            #expect(said == drawn)
+        }
+    }
 }

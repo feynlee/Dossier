@@ -266,18 +266,18 @@ private nonisolated struct VaultQuestion {
         return facts.first.map { VaultAnswer(main: $0, others: Array(facts.dropFirst())) }
     }
 
-    /// Days away in a year, or trips since one.
+    /// Days away in a year, or trips since one: a fact for each person asked about.
     private var trips: VaultAnswer? {
-        guard let count = RuleAnswerer.tripCount(question, knowledge),
-              let topic = knowledge.topics.first(where: { question.people.contains($0.person) && $0.id.hasSuffix("|travel|trips") }),
-              let claim = topic.current else { return nil }
-        switch count {
-        case .days(let days, let trips, let year):
-            return VaultAnswer(main: fact(topic, claim, label: "Days outside the US in \(year)", text: "\(days) \(days == 1 ? "day" : "days")",
-                                          detail: trips > 1 ? "\(trips) trips" : nil))
-        case .trips(let trips, let since):
-            return VaultAnswer(main: fact(topic, claim, label: since.map { "Trips abroad since \($0)" } ?? "Trips abroad", text: "\(trips)"))
+        let facts = RuleAnswerer.tripCounts(question, knowledge).compactMap { count -> VaultFact? in
+            guard let topic = knowledge.topics.first(where: { $0.person == count.person && $0.id.hasSuffix("|travel|trips") }), let claim = topic.current else { return nil }
+            switch count.counted {
+            case .days(let days, let trips, let year):
+                return fact(topic, claim, label: "Days outside the US in \(year)", text: "\(days) \(days == 1 ? "day" : "days")", detail: trips > 1 ? "\(trips) trips" : nil)
+            case .trips(let trips, let since):
+                return fact(topic, claim, label: since.map { "Trips abroad since \($0)" } ?? "Trips abroad", text: "\(trips)")
+            }
         }
+        return facts.first.map { VaultAnswer(main: $0, others: Array(facts.dropFirst().prefix(3))) }
     }
 
     /// "How many flu shots": the number, and when they were.

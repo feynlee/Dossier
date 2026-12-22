@@ -46,16 +46,8 @@ nonisolated enum RuleAnswerer {
             return make("\(subject.capitalizedFirst) \(subject == "you" ? "have" : "has") \(claims.count) on file: \(dates.joined(separator: ", ")).", topic, claims)
         }
         guard let claim = picked(from: topic, question) else { return nil }
-        var text: String
-        if topic.behavior == .event, let date = claim.date {
-            text = "\(subject.possessive.capitalizedFirst) \(KnowledgeSpeech.topicName(topic)) was on \(date.spoken)" + (claim.label.map { " (\($0))" } ?? "")
-        } else if let sentence = KnowledgeSpeech.dateSentence(topic, claim, subject: subject, today: knowledge.today) {
-            text = sentence
-        } else {
-            text = "\(subject.possessive.capitalizedFirst) \(KnowledgeSpeech.topicName(topic)) is \(KnowledgeSpeech.value(claim.value))"
-        }
-        text += claim.source.title.isEmpty ? "." : ", from \(claim.source.title)."
-        return make(text, topic, [claim])
+        let end = claim.source.title.isEmpty ? "." : ", from \(claim.source.title)."
+        return make(KnowledgeSpeech.sentence(topic, claim, knowledge: knowledge) + end, topic, [claim])
     }
 
     /// Words that say what kind of answer is wanted rather than what it's about.
@@ -170,7 +162,8 @@ nonisolated enum RuleAnswerer {
         // The lease's own date, shortened by an addendum or the next lease when one ended it early.
         guard let date = (out ? claim.validUntil : claim.validFrom) ?? claim.value.text.flatMap(KnowledgeText.date) else { return nil }
         let subject = question.isEveryone ? "you" : KnowledgeSpeech.subject(topic.person, knowledge: knowledge)
-        let verb = out ? (date < knowledge.today ? "moved out" : "move out") : (date < knowledge.today ? "moved in" : "move in")
+        let move = date < knowledge.today ? "moved" : subject == "you" ? "move" : "moves"
+        let verb = "\(move) \(out ? "out" : "in")"
         return make("\(subject.capitalizedFirst) \(verb) on \(date.spoken), from \(claim.source.title).", topic, [claim])
     }
 
@@ -214,36 +207,49 @@ nonisolated enum RuleAnswerer {
         )
     }
 
-    /// What a question about trips abroad counts.
-    enum TripCount: Equatable {
-        case days(Int, trips: Int, year: Int)
-        case trips(Int, since: Int?)
+    /// What a question about trips abroad counts, for one person.
+    struct TripCount: Equatable {
+        enum Counted: Equatable {
+            case days(Int, trips: Int, year: Int)
+            case trips(Int, since: Int?)
+        }
+
+        var person: String
+        var counted: Counted
     }
 
-    static func tripCount(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> TripCount? {
+    /// Trips are counted for each person asked about, the owner first: yours are never added to Mei's.
+    static func tripCounts(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> [TripCount] {
         let words = Set(question.words)
-        let trips = knowledge.trips.filter { question.people.contains($0.person) }
-        guard !trips.isEmpty else { return nil }
+        let travellers = question.people
+            .sorted { ($0 == knowledge.owner ? 0 : 1, $0) < ($1 == knowledge.owner ? 0 : 1, $1) }
+            .map { person in (person: person, trips: knowledge.trips.filter { $0.person == person }) }
+            .filter { !$0.trips.isEmpty }
         if question.wantsDays, let year = question.year, words.contains("outside") || words.contains("abroad") || words.contains("away") {
-            let days = trips.map { $0.daysAbroad(in: year, today: knowledge.today) }
-            return .days(days.reduce(0, +), trips: days.count { $0 > 0 }, year: year)
+            return travellers.map { person, trips in
+                let days = trips.map { $0.daysAbroad(in: year, today: knowledge.today) }
+                return TripCount(person: person, counted: .days(days.reduce(0, +), trips: days.count { $0 > 0 }, year: year))
+            }
         }
-        if question.wantsCount, words.contains("trips") || words.contains("trip") {
-            return .trips(trips.count { trip in question.sinceYear.map { trip.departure.year >= $0 } ?? true }, since: question.sinceYear)
+        guard question.wantsCount, words.contains("trips") || words.contains("trip") else { return [] }
+        return travellers.map { person, trips in
+            let count = trips.count { trip in question.sinceYear.map { trip.departure.year >= $0 } ?? true }
+            return TripCount(person: person, counted: .trips(count, since: question.sinceYear))
         }
-        return nil
     }
 
     static func travel(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
-        let text: String
-        switch tripCount(question, knowledge) {
-        case .days(let days, let trips, let year):
-            text = "In \(year) you spent \(days) days outside the US, over \(trips) trip\(trips == 1 ? "" : "s")."
-        case .trips(let count, let since):
-            text = "You've taken \(count) trip\(count == 1 ? "" : "s") abroad\(since.map { " since \($0)" } ?? "")."
-        case nil: return nil
+        let sentences = tripCounts(question, knowledge).map { count in
+            let subject = KnowledgeSpeech.subject(count.person, knowledge: knowledge)
+            switch count.counted {
+            case .days(let days, let trips, let year):
+                return "In \(year) \(subject) spent \(days) day\(days == 1 ? "" : "s") outside the US, over \(trips) trip\(trips == 1 ? "" : "s")."
+            case .trips(let trips, let since):
+                return "\(subject == "you" ? "You’ve" : "\(subject) has") taken \(trips) trip\(trips == 1 ? "" : "s") abroad\(since.map { " since \($0)" } ?? "")."
+            }
         }
-        return KnowledgeAnswer(text: text, method: .rules, topicIDs: [], sources: [], found: true)
+        guard !sentences.isEmpty else { return nil }
+        return KnowledgeAnswer(text: sentences.joined(separator: " "), method: .rules, topicIDs: [], sources: [], found: true)
     }
 }
 
@@ -262,6 +268,17 @@ nonisolated enum KnowledgeSpeech {
         case .event: return "last " + parts.last!.lowercased() + (parts.first == "Vaccinations" ? " dose" : "")
         default: return parts.map { $0.lowercased() }.joined(separator: " ")
         }
+    }
+
+    /// A topic's value as a sentence without its full stop: "Your blood type is O Rh positive", "Mei’s passport
+    /// expires 14 March 2029".
+    static func sentence(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, knowledge: Knowledge) -> String {
+        let subject = subject(topic.person, knowledge: knowledge)
+        if topic.behavior == .event, let date = claim.date {
+            return "\(subject.possessive.capitalizedFirst) \(topicName(topic)) was on \(date.spoken)" + (claim.label.map { " (\($0))" } ?? "")
+        }
+        return dateSentence(topic, claim, subject: subject, today: knowledge.today)
+            ?? "\(subject.possessive.capitalizedFirst) \(topicName(topic)) is \(value(claim.value))"
     }
 
     /// "Your passport expires 14 March 2029", "Your lease ended 30 June 2026": dates read naturally.
@@ -472,8 +489,9 @@ nonisolated enum KnowledgeContext {
             person.isOwner ? "\(person.name) (the person asking)" : "\(person.name) (\(person.relation?.label.lowercased() ?? "family"))"
         }
         lines.append("People: \(family.joined(separator: ", ")).")
-        let trips = knowledge.trips.filter { question.people.contains($0.person) }
-        if !trips.isEmpty {
+        for person in question.people.sorted() {
+            let trips = knowledge.trips.filter { $0.person == person }
+            guard !trips.isEmpty else { continue }
             let years = Set(trips.flatMap { [$0.departure.year, ($0.arrival ?? knowledge.today).year] }).sorted()
             var days: [String] = []
             for year in years {
@@ -481,8 +499,8 @@ nonisolated enum KnowledgeContext {
                 for trip in trips { total += trip.daysAbroad(in: year, today: knowledge.today) }
                 days.append("\(year): \(total) days")
             }
-            lines.append("Days outside the US by year (travel days count as in the US): \(days.joined(separator: ", ")).")
-            lines.append("Trips abroad: " + trips.map { "left \($0.departure.spoken), back \($0.arrival?.spoken ?? "not yet")" }.joined(separator: "; ") + ".")
+            lines.append("\(person)’s days outside the US by year (travel days count as in the US): \(days.joined(separator: ", ")).")
+            lines.append("\(person)’s trips abroad: " + trips.map { "left \($0.departure.spoken), back \($0.arrival?.spoken ?? "not yet")" }.joined(separator: "; ") + ".")
         }
         let header = lines
         lines.append("Facts:")
