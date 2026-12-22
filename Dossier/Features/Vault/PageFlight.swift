@@ -202,9 +202,13 @@ private struct Rising: ViewModifier {
         content
             .opacity(isOpen ? 1 - (pull?.amount(.facts) ?? 0) : 0)
             .offset(y: isOpen ? max(pull?.offset.height ?? 0, 0) * follows : distance)
-            // The facts of a card wait until the folders are past them.
-            .moves(with: isOpen) { _ in isOpen ? .spring(duration: 0.46, bounce: 0.1).delay(flight.isCard ? 0.14 : 0.09) : .easeOut(duration: 0.2) }
+            .moves(with: isOpen) { _ in isOpen ? comes : goes }
     }
+
+    /// The facts of a card wait until the folders are past them. They are gone before the last folder is past them on
+    /// its way back.
+    private var comes: Animation { .spring(duration: 0.46, bounce: 0.1).delay(flight.isCard ? 0.14 : 0.09) }
+    private var goes: Animation { .easeOut(duration: flight.isCard ? 0.14 : 0.2) }
 }
 
 /// The bar of a document's page. A page that was pushed has the system's bar. One that grew out of the Vault has its
