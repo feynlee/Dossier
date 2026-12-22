@@ -137,8 +137,8 @@ final class ImportCoordinator {
         reread([document], context: context, preferPrivateCloud: preferPrivateCloud)
     }
 
-    /// Reads documents again from their files, replacing what was read. What you confirmed or corrected stays, unless
-    /// the file has changed and says something else.
+    /// Reads documents again from their files, replacing what was read. What you confirmed or corrected stays. When the
+    /// file has changed and says something else, you're asked which is right.
     func reread(_ documents: [SourceDocument], context: ModelContext, preferPrivateCloud: Bool) {
         for document in documents where Self.canReread(document) {
             askedToRead.insert(document.contentHash)
@@ -566,18 +566,27 @@ final class ImportCoordinator {
         }
 
         // The same file again: what you confirmed or corrected on it stays. An edited file, or another one: a value
-        // that isn't what you confirmed is for you to check.
+        // that isn't what you confirmed is for you to check, and so is one that isn't found any more.
         let isSameFile = document.contentHash == hash
-        let confirmed = document.facts.filter { $0.check == .userConfirmed }
+        let yours = document.facts.filter { [.userConfirmed, .differsFromYours].contains($0.check) }
         if isSameFile {
-            let kept = Set(confirmed.map(\.fieldID))
+            let kept = Set(yours.map(\.fieldID))
             facts.removeAll { kept.contains($0.fieldID) }
         } else {
-            Self.compare(facts, with: confirmed)
+            try compare(facts, with: yours, readsTheSame: document.contentSignature == contentSignature)
         }
         Self.keepDestinations(of: document.travel, on: travel)
 
-        for fact in document.facts where !isSameFile || fact.check != .userConfirmed { context.delete(fact) }
+        let found = Set(facts.map(\.fieldID))
+        for fact in document.facts {
+            if found.contains(fact.fieldID) || !yours.contains(where: { $0 === fact }) {
+                context.delete(fact)
+            } else if !isSameFile {
+                fact.status = .needsReview
+                // Another line can be in its place now, one with a number too.
+                fact.cropPage = nil
+            }
+        }
         for event in document.travel { context.delete(event) }
 
         // It turned out to be something else: the library finds another place for it, unless you chose this one.
@@ -609,25 +618,61 @@ final class ImportCoordinator {
         try context.save()
     }
 
-    /// Marks new readings with what you confirmed on the file before this one: the same value stays confirmed, and
-    /// another one is for you to check. A number can be compared only when both have a fingerprint.
-    private static func compare(_ facts: [Fact], with confirmed: [Fact]) {
-        for before in confirmed {
+    /// Brings what you confirmed on the file before this one to the new readings. The same value stays confirmed, and so
+    /// does a correction when the pages still say what you corrected. Any other value is for you to check, with yours as
+    /// its second reading.
+    private func compare(_ facts: [Fact], with yours: [Fact], readsTheSame: Bool) throws {
+        for before in yours {
             guard let fact = facts.first(where: { $0.fieldID == before.fieldID }) else { continue }
-            let isSame: Bool
-            if fact.isSensitive || before.isSensitive {
-                isSame = fact.fingerprint != nil && fact.fingerprint == before.fingerprint
-            } else {
-                guard let old = VaultReader.value(of: before), let new = VaultReader.value(of: fact) else { continue }
-                isSame = Verifier.matches(old, new, key: fact.key)
+            // A detail can be a number in one reading and plain text in the other. Then both are numbers.
+            if fact.isSensitive != before.isSensitive {
+                try sealAsNumber(fact)
+                try sealAsNumber(before)
             }
-            if isSame {
+            // When you haven't chosen since the last reading, yours is still the second one.
+            let isOpen = before.check == .differsFromYours
+            guard let value = isOpen ? before.sealedAlternate : before.sealedValue else { continue }
+            let text = fact.isSensitive ? nil : VaultReader.open(value)
+            guard fact.isSensitive || text != nil else { continue }
+
+            let isSame: Bool?
+            if let text {
+                let readings = [VaultReader.value(of: fact), VaultReader.alternate(of: fact, context: nil)].compactMap { $0 }
+                isSame = readings.contains { Verifier.matches(text, $0, key: fact.key) }
+            } else if !isOpen, let old = before.fingerprint, let new = fact.fingerprint {
+                isSame = old == new
+            } else {
+                // Two numbers with the same end can be the same one. Without Face ID nothing tells.
+                isSame = !isOpen && VaultReader.masked(before) == VaultReader.masked(fact) ? nil : false
+            }
+
+            let staysConfirmed = isSame == true || (readsTheSame && before.status == .verified && fact.key != .detail)
+            // Check digits or a barcode say that a number or a date is right. For any other value, only you can.
+            if !staysConfirmed, fact.key.isMonospaced, [.mrz, .barcode, .conflict].contains(fact.check) { continue }
+            if staysConfirmed || isSame == nil {
+                fact.sealedValue = value
+                fact.sealedHint = before.sealedHint
+                fact.fingerprint = before.fingerprint
+                if fact.key.isDate, fact.key != .dateOfBirth { fact.plainDate = text.flatMap(SimpleDate.init(iso:))?.date }
                 FactEditor.markConfirmed(fact)
-            } else if ![.mrz, .barcode].contains(fact.check) {
-                // Check digits or a barcode say that a reading is right. For any other, only you can.
+                if !staysConfirmed { fact.status = .needsReview }
+            } else {
                 fact.status = .needsReview
+                fact.check = .differsFromYours
+                fact.sealedAlternate = value
             }
         }
+    }
+
+    /// Seals the value of a detail that was plain text until now.
+    private func sealAsNumber(_ fact: Fact) throws {
+        guard !fact.isSensitive, let value = VaultReader.value(of: fact) else { return }
+        let sealed = try sealer.seal(value, sensitive: true)
+        fact.sealedHint = try sealer.seal(Verifier.hint(value), sensitive: false)
+        fact.sealedAlternate = try VaultReader.alternate(of: fact, context: nil).map { try sealer.seal($0, sensitive: true) }
+        fact.sealedValue = sealed
+        fact.sealedContext = nil
+        fact.isSensitive = true
     }
 
     /// Where you said you went belongs to the trip, not to one reading of it. Departures on the same day are the

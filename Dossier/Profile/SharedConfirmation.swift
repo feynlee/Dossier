@@ -105,7 +105,7 @@ enum SharedConfirmation {
             return true
         }
         // Two readings disagreed, and you already confirmed one of them elsewhere: use that one.
-        if let alternate = VaultReader.alternate(of: fact, context: nil), values.contains(where: { same($0, alternate, for: key) }),
+        if fact.check == .conflict, let alternate = VaultReader.alternate(of: fact, context: nil), values.contains(where: { same($0, alternate, for: key) }),
            let sealed = try? Sealer.shared.seal(alternate, sensitive: false) {
             fact.sealedValue = sealed
             FactEditor.markConfirmed(fact)
