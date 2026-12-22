@@ -131,8 +131,10 @@ test('Offers the next step of a form on one page, with the same Face ID', async 
     await open('steps.html');
     await waitForBar(page, /^Fill 4 fields/);
     await shoot(page, 'Steps 1');
-    const [button, footer] = [(await layer(page, 'bar')).nodes.find((n) => n.class.startsWith('bar')).box, await page.locator('footer').boundingBox()];
-    ok(button.y + button.height <= footer.y, 'The button is above the site’s own bar');
+    // The button slides in, so this waits for it to arrive.
+    const footer = await page.locator('footer').boundingBox();
+    const isAbove = async () => { const { box } = (await layer(page, 'bar')).nodes.find((n) => n.class.startsWith('bar')); return box.y + box.height <= footer.y; };
+    ok(await until(isAbove), 'The button is above the site’s own bar');
     await tap(page, 'bar', 'main');
     await waitForBar(page, /^Filled 4 fields/);
     same(await valuesOf(page), [['a', 'ANNA'], ['b', 'ERIKSSON'], ['c', '08/12/1990'], ['d', 'anna@example.com']], 'The first step');
@@ -365,6 +367,9 @@ for (const form of forms) test(`${form}: for Jon it gets only Jon’s values`, a
     await open(form + '.html');
     ok(await waitForBar(page, /^Fill \d+ fields(Includes|$)/), `At first it’s you: ${await barText(page)}`);
     await chooseFor(page, 'Jon');
+    // The popup showed your values before you chose. What counts is what happens from here.
+    native.log.length = 0;
+    await native.test({ clearPrompts: true });
     ok(await waitForBar(page, /^Fill \d+ fields for Jon/), `The button says who: ${await barText(page)}`);
     ok(!/your /.test(await barText(page)), 'And whose number');
     await shoot(page, `Jon ${form} 1 button`);
@@ -377,7 +382,8 @@ for (const form of forms) test(`${form}: for Jon it gets only Jon’s values`, a
     // The page: a field that would hold a value of Anna's has another one now, or none.
     const kept = await page.evaluate(() => Array.from(document.querySelectorAll('[data-want]')).filter((el) => el.dataset.want && (el.type === 'radio' ? el.checked && el.dataset.want === 'yes' : el.value === el.dataset.want)).map((el) => el.value));
     same(kept.filter((value) => ANNAS.test(value)), [], 'None of Anna’s values is on the page');
-    ok((await native.prompts()).every((reason) => / for Jon | Jon’s values /.test(reason)), `Face ID says who: ${await native.prompts()}`);
+    const reasons = native.sent('reveal').map(({ message }) => message.reason);
+    ok(reasons.every((reason) => / for Jon /.test(reason)), `Face ID would say who: ${reasons}`);
     await shoot(page, `Jon ${form} 2 filled`);
 });
 
@@ -431,7 +437,10 @@ test('Two people’s values never meet in one form', async ({ page, open }) => {
     await shoot(page, 'Jon list');
     await tap(page, 'panel', 'all');
     ok(await waitForBar(page, /^Filled \d+ fields for Jon/, undefined, 8000), 'The rest of the form');
-    same((await valuesOf(page)).filter(([, value]) => typeof value === 'string' && ANNAS.test(value)), [], 'Nothing of Anna’s');
+    // Jon's spouse is Anna, so those boxes take her name and birth date.
+    const [spouse, own] = [true, false].map((isSpouse) => async () => (await valuesOf(page)).filter(([name]) => /^s[123]$/.test(name) === isSpouse));
+    same(await spouse(), [['s1', 'ANNA MARIA'], ['s2', 'ERIKSSON'], ['s3', '08/12/1990']], 'His spouse');
+    same((await own()).filter(([, value]) => typeof value === 'string' && ANNAS.test(value)), [], 'Nothing else of Anna’s');
 });
 
 test('A new choice while Face ID shows writes nothing', async ({ page, open }) => {

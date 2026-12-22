@@ -396,6 +396,8 @@
     // is for one person. `people` are those you can choose from.
     let person = null;
     let people = [];
+    // Grows with each new choice, so that a fill that was under way for someone else writes nothing more.
+    let switches = 0;
     const forWhom = (name) => name ? ` for ${name}` : '';
 
     const readPage = async () => {
@@ -463,11 +465,11 @@
     // Face ID on the native side, then the values go into the page. Nothing is written before that. `quiet` never
     // shows Face ID: it's for fields that come up while the ones you asked for are filled.
     const reveal = async (picks, { quiet = false, onValues } = {}) => {
-        const whose = person, reason = `Fill ${picks.length === 1 ? lower(picks[0].label) : picks.length + ' fields'}${forWhom(whose)} on ${page}`;
+        const since = switches, whose = person, reason = `Fill ${picks.length === 1 ? lower(picks[0].label) : picks.length + ' fields'}${forWhom(whose)} on ${page}`;
         const reply = await ask({ type: 'reveal', fields, picks: picks.map(({ token, entry }) => ({ token, entry })), person: whose || undefined, reason, quiet });
         if (reply.error) return { filled: 0, error: reply.error, detail: reply.detail || '' };
         // You chose someone else in the meantime.
-        if (whose !== person) return { filled: 0, error: 'cancelled' };
+        if (since !== switches) return { filled: 0, error: 'cancelled' };
         if (onValues) onValues();
         return { filled: await put((reply.values || []).map(({ token, candidates }) => ({ token, candidates })), quiet) };
     };
@@ -475,11 +477,11 @@
     // Every empty field Dossier has a value for, then the ones that came up because of it, such as the state after
     // the country.
     const fillForm = async (onValues) => {
-        const picks = openMatches(), whose = person;
+        const picks = openMatches(), since = switches;
         const result = picks.length ? await reveal(picks, { onValues }) : { filled: 0 };
         if (!result.error) {
             await refresh();
-            const late = whose === person ? openMatches().filter((m) => !picks.some((p) => p.token === m.token)) : [];
+            const late = since === switches ? openMatches().filter((m) => !picks.some((p) => p.token === m.token)) : [];
             if (late.length && result.filled) {
                 result.filled += (await reveal(late, { quiet: true })).filled;
                 await refresh();
@@ -965,12 +967,15 @@
         // You chose someone else in the popup. What Dossier wrote on this page goes out first, so that the values of two
         // people never meet in one form.
         person: async () => {
+            // At once: `person` changes only when Dossier has answered, and Face ID may answer before that.
+            switches += 1;
+            matches = new Map();
+            list.hide();
             while (isWriting) await new Promise((done) => { setTimeout(done, 100); });
             isWriting = true;
             undoAll();
             isWriting = false;
             refused.clear();
-            list.hide();
             clearTimeout(ending);
             [state, asked, seen, written] = ['ready', '', [], new Set()];
             await refresh();
