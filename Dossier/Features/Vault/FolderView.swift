@@ -514,6 +514,7 @@ private struct PaperInFolder: View {
         .contextMenu { menu }
         .opacity(isAway ? 0 : 1)
         .animation(nil, value: isAway)
+        .overlay { if isAway, !isBehind { EmptyPlace { actions.open(paper, in: category, stage: stage) } } }
         .modifier(Placed(place: place, role: role(open: open, closed: closed), stage: stage, isMoved: isFolderOpen))
         .moves(with: isFolderOpen) { _ in .spring(duration: 0.46, bounce: 0.14).delay(isFolderOpen ? 0.03 + 0.022 * Double(min(index, 12)) : 0) }
         .allowsHitTesting(isFolderOpen && !isBehind)
