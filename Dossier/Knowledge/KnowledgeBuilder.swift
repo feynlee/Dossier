@@ -20,7 +20,8 @@ nonisolated enum KnowledgeBuilder {
         let forms = Dictionary(documents.compactMap { document in document.fields[.formType]?.text.map { (document.id, $0) } },
                                uniquingKeysWith: { first, _ in first })
         let topics = builder.topics.map { withSourceTerms($0, forms: forms) }
-        return Knowledge(today: today, owner: owner, people: builder.people, topics: topics, trips: builder.trips)
+        let holders = Dictionary(documents.map { ($0.id, builder.person(of: $0)) }, uniquingKeysWith: { first, _ in first })
+        return Knowledge(today: today, owner: owner, people: builder.people, topics: topics, trips: builder.trips, holders: holders)
     }
 
     /// Readings with nothing in them say nothing: a field or entry with an empty value (seen in testing: a

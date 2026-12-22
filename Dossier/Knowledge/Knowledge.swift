@@ -160,6 +160,8 @@ nonisolated struct Knowledge: Sendable, Codable {
     var people: [KnowledgePerson]
     var topics: [KnowledgeTopic]
     var trips: [KnowledgeTrip]
+    /// Whose each document is, by its id. The household's are the owner's.
+    var holders: [String: String] = [:]
 
     func topics(for person: String) -> [KnowledgeTopic] { topics.filter { $0.person == person } }
     func topic(_ id: String) -> KnowledgeTopic? { topics.first { $0.id == id } }

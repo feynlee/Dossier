@@ -12,6 +12,8 @@ struct VaultList: View {
     @Binding var selection: Set<PersistentIdentifier>
     @Binding var isPickingFiles: Bool
     @Binding var isScanning: Bool
+    let answers: VaultAnswers
+    let onOpen: (VaultRoute) -> Void
 
     private var isSearching: Bool { found != nil }
 
@@ -20,6 +22,8 @@ struct VaultList: View {
         // selection as well as the link's push, so a folder row (which has no selection tag) opened twice
         // and the stack got out of step with the path: Back then did nothing.
         List(selection: isSelecting ? $selection : nil) {
+            if isSearching, !isSelecting { VaultAnswerSection(answers: answers, onOpen: onOpen) }
+
             // Rows above the documents stay put while documents are read, so a tap lands on the row you
             // aimed at: reading progress is shown at the end of the list.
             if !isSearching, !isSelecting {
