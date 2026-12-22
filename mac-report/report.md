@@ -49,6 +49,23 @@ Tested: `c8cf351` = `59cbe09` + my three commits (`0991f7a`, `4041123`, `c579e9a
 - VoiceOver reads the icon of "Expired" as "Close" (`xmark.circle` without its own label).
 - While the search is open, the tab bar shows through the bottom of the keyboard (`search.jpg`).
 
+## Films of the movements (`c8cf351`, Debug build)
+
+Sheets with 30 pictures per second: `motion-card-open`, `motion-card-close`, `motion-folder-open`, `motion-paper-open`, `motion-page-pull`, `motion-folder-close`, `motion-search-pull`, `motion-search-cancel` (.jpg).
+
+Slit pictures: `motion-slits.jpg` and `motion-slit-search.jpg`. One thin column of the screen for each 1/60 s, from left to right. A smooth movement is a smooth curve. A flat part followed by a step is a standstill. `motion-slits.jpg` shows: folder opens, folder closes / card opens, card closes.
+
+The movements make sense: each part comes from its place and goes back there. Smooth: card opens, card closes, folder opens, paper opens, page follows the finger and flies back.
+
+Faults, the largest first:
+
+1. **The search opens with two standstills and jumps.** Warm: 330 ms, the stack jumps up 55 pt and the field lies over the passport's card, 250 ms, then two more jumps. The first time: 750 ms and 390 ms. The keyboard comes at once, without its slide. Probable cause, not measured: the keyboard starts in the middle of the movement and blocks the main thread. Idea: set the focus when the movement is done.
+2. **The folder closes with a standstill.** It makes one step, stands still for about 80 ms (5 frames), then jumps. The bars come back at that moment.
+3. The edges of the papers change their color. At rest they are white (`PaperEdges`). In flight they show the real top of each paper, dark green for these cards. They go back to white 1.3 s after the tap that closes the folder.
+4. The front of the folder is see-through for about 100 ms when it opens or closes. The folder behind it shows, and "Immigration" lies over "EAD card".
+5. When a card or a folder opens, the Siri tip below the stack jumps up for 2 frames.
+6. When a card opens, a strip of its page shows below the last folder for 1 or 2 frames.
+
 ## My step before this one
 
 **Speed of the OLD look** (optimized build of `059fff0`, simulator, `-SampleVaultLarge`, about 160 documents). Main thread:
