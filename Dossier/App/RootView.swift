@@ -34,6 +34,7 @@ struct RootView: View {
         .onAppear {
             // The first frame goes to the screen right after this.
             DispatchQueue.main.async { Speed.end(.firstFrame) }
+            AppLock.learnMethodName()
             if !hasOnboarded, !documents.isEmpty || FolderAccess.hasLegacyFolders { hasOnboarded = true }
             if !isSetUp { lock.release() }
             updateCover()
