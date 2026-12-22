@@ -77,7 +77,7 @@ struct RootView: View {
     private func updateCover() {
         if lock.isLocked, isSetUp {
             CoverWindow.shared.show(LockedView(lock: lock))
-        } else if scenePhase == .background || (scenePhase == .inactive && !Authenticator.isPrompting && !lock.isAuthenticating) {
+        } else if scenePhase == .background || (scenePhase == .inactive && !Authenticator.isPrompting && !lock.isAuthenticating && !ReminderScheduler.isAsking) {
             CoverWindow.shared.show(PrivacyCover())
         } else {
             CoverWindow.shared.hide()
@@ -117,6 +117,7 @@ struct MainTabView: View {
         }
         // Keep what AutoFill, Files, Siri and Spotlight have of the vault up to date.
         .modifier(VaultUpdates())
+        .reminders()
     }
 }
 

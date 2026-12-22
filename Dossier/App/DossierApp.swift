@@ -8,6 +8,7 @@ struct DossierApp: App {
     @State private var appLock = AppLock()
 
     init() {
+        ReminderTaps.listen()
         #if DEBUG
         if SampleVault.isRequested { SampleVault.load(into: VaultStore.container) }
         #endif

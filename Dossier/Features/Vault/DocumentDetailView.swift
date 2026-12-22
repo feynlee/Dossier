@@ -337,6 +337,8 @@ private struct DocumentScreen: View {
                 }
             }
 
+            DocumentReminderSection(document: document)
+
             groups(page.sections)
 
             if !shown(page.details).isEmpty {
