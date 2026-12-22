@@ -24,6 +24,8 @@ nonisolated struct DocumentPage: Equatable, Sendable {
     let strongestCheck: FactCheck
     /// The file or a field shows a number, so the page opens with Face ID.
     let needsFaceID: Bool
+    /// Every number on the page, still sealed. They change when one is edited or read again.
+    let numbers: Set<Data>
     /// Which fields it's read with now.
     let fieldSource: FieldSource
     /// The document as a row, while it's being read or needs you. Nil when it's ready.
@@ -87,14 +89,16 @@ nonisolated struct DocumentPage: Equatable, Sendable {
         let kind = document.kind
         var entries: [Entry] = []
         var checks: Set<FactCheck> = []
-        var uncertainCount = 0, needsFaceID = false
+        var uncertainCount = 0, needsFaceID = false, numbers: Set<Data> = []
         for fact in document.facts {
             let isNumber = fact.isSensitive, check = fact.check, status = fact.status
             checks.insert(check)
             if isNumber || fact.cropRevealsNumber { needsFaceID = true }
             guard status != .superseded else { continue }
             if status == .needsReview { uncertainCount += 1 }
-            entries.append(Entry(fact, field: DocumentField(fact, on: kind, isNumber: isNumber, needsReview: status == .needsReview, check: check)))
+            let field = DocumentField(fact, on: kind, isNumber: isNumber, needsReview: status == .needsReview, check: check)
+            numbers.formUnion([field.sealedValue, field.sealedAlternate].compactMap { $0 })
+            entries.append(Entry(fact, field: field))
         }
         entries.sort { $0.order < $1.order }
 
@@ -112,6 +116,7 @@ nonisolated struct DocumentPage: Equatable, Sendable {
         self.uncertainCount = uncertainCount
         strongestCheck = [FactCheck.mrz, .barcode, .userConfirmed, .pageText].first { checks.contains($0) } ?? .model
         self.needsFaceID = needsFaceID
+        self.numbers = numbers
         fieldSource = document.fieldSource
         row = document.isReady && !document.sourceMissing ? nil : VaultItem(document).row()
     }
@@ -169,6 +174,8 @@ nonisolated struct DocumentField: Identifiable, Equatable, Sendable {
     let alternateSource: String
     /// `•••• •• 4821` for a number, which stays sealed here: the page opens it with Face ID (`RevealState`).
     let masked: String?
+    let sealedValue: Data?
+    let sealedAlternate: Data?
     /// Dossier wasn't sure about it.
     let needsReview: Bool
     let check: FactCheck
@@ -188,6 +195,8 @@ nonisolated struct DocumentField: Identifiable, Equatable, Sendable {
         alternate = isNumber ? nil : VaultReader.alternate(of: fact, context: nil)
         alternateSource = kind == .driversLicense ? "From the licence barcode" : "From the machine-readable zone"
         masked = isNumber ? VaultReader.masked(fact) : nil
+        sealedValue = isNumber ? fact.sealedValue : nil
+        sealedAlternate = isNumber ? fact.sealedAlternate : nil
         self.needsReview = needsReview
         self.check = check
         spot = if let page = fact.cropPage, let rect = fact.cropRect { PageSpot(page: page, rect: rect) } else { nil }
