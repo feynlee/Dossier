@@ -146,15 +146,25 @@ final class SearchPull {
     private(set) var isFar = false
     /// Your finger is still on the Vault.
     @ObservationIgnored var isHeld = false
+    @ObservationIgnored private var isAtTop = true
+    /// The Vault lay still at its top before this movement. After a fast scroll up, it also goes past its top and springs
+    /// back, and that's not a pull.
+    @ObservationIgnored private var startedAtTop = true
 
     /// Past this, it's far enough.
     static let toOpen: CGFloat = 70
 
+    /// `distance` is less than 0 when the Vault is scrolled down.
     func update(_ distance: CGFloat) {
-        let distance = max(distance, 0), isFar = distance > Self.toOpen
+        isAtTop = distance >= 0
+        if !isAtTop { startedAtTop = false }
+        let isFar = distance > Self.toOpen && (isHeld || startedAtTop || self.isFar), distance = max(distance, 0)
         if self.distance != distance { self.distance = distance }
         if self.isFar != isFar { self.isFar = isFar }
     }
+
+    /// The Vault lies still.
+    func rest() { startedAtTop = isAtTop }
 
     var opensSearch: Bool { isFar && !isHeld }
 }
