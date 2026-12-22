@@ -55,13 +55,16 @@ extension FormCatalog {
         }
 
         // Where you live, then where you lived.
-        let current = timeline.home(on: timeline.today) ?? timeline.homes.last
+        var current = timeline.currentHome
         let address = profile.value(.currentAddress, context: nil) ?? current?.address
+        // An address that you typed and that no document shows: since when is for you to say, and the home on record
+        // is one you lived in before.
+        if let address, let home = current, !LifeTimeline.sameHome(address, home.address) { current = nil }
         if let address {
             builder.addAddress(prefix: "address", label: "", group: "Current address", address: address, row: nil)
             builder.add("address.from", "Lived at the current address since", group: "Current address", current?.start.iso, kind: .date)
         }
-        let previous = timeline.homes.filter { $0.id != current?.id }.sorted { $0.start > $1.start }
+        let previous = timeline.homes.filter { $0.id != current?.id && $0.start <= timeline.today }.sorted { $0.start > $1.start }
         for (row, home) in previous.enumerated() {
             let group = "Previous address \(row + 1)"
             builder.addAddress(prefix: "previousAddress", label: "Previous address", group: group, address: home.address, row: row)

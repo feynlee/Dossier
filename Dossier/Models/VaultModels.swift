@@ -154,8 +154,8 @@ final class SourceDocument {
         facts.first { $0.key == key && $0.status != .superseded }
     }
 
-    /// Read, and past its expiry date.
-    var isExpired: Bool { isReady && (expiryDate.map { $0 < .now } ?? false) }
+    /// Read, and past its expiry date. It's still valid on that day.
+    var isExpired: Bool { isReady && (expiryDate.map { SimpleDate(utc: $0) < .today } ?? false) }
 
     var expiryDate: Date? {
         facts.first { $0.key == .expiryDate && $0.status != .superseded }?.plainDate
