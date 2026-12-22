@@ -95,7 +95,8 @@ struct WebFillTarget: Identifiable {
 }
 
 /// The browser: the site, with a Fill button that writes what Dossier knows in one tap. A bar then says what it did,
-/// with Undo, and Review for checking the values, choosing others and attaching files.
+/// with Undo, and Review for checking the values, choosing others and attaching files. When the vault has details for
+/// more people than you, a menu says whom the form is for.
 struct WebFillView: View {
     let start: URL
 
@@ -109,6 +110,11 @@ struct WebFillView: View {
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
     @State private var session = WebFillSession()
     @State private var catalog = FormCatalog(entries: [])
+    /// Whose forms can be filled, you first, and whom `catalog` is for: nil for you.
+    @State private var people: [String] = []
+    @State private var other: String?
+    /// Grows with each save of the vault.
+    @State private var saves = 0
     @State private var note: WebFillNote?
     @State private var review: WebFillPlan?
     /// What you chose in the review. It goes in once the sheet is gone, so you see it happen.
@@ -146,11 +152,24 @@ struct WebFillView: View {
         }
         .sensoryFeedback(.success, trigger: fills)
         .task {
-            session.onPageLoaded = { Task { await session.countFillable(catalog: catalog) } }
+            session.onPageLoaded = {
+                Task {
+                    await update()
+                    await session.countFillable(catalog: catalog)
+                }
+            }
             session.onFieldsChanged = { Task { await session.countFillable(catalog: catalog) } }
             session.open(start.absoluteString)
             UploadFiles.clear()
-            catalog = FormCatalog.build(documents: documents, overrides: overrides)
+            await update()
+        }
+        .onChange(of: session.pageSite) { Task { await update() } }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in saves += 1 }
+        // Someone can leave the vault, or join it, while a page is open.
+        .task(id: saves) {
+            guard saves > 0, (try? await Task.sleep(for: .seconds(1))) != nil, !session.isFilling, review == nil, chosen == nil,
+                  people != VaultPeople.names(in: documents) else { return }
+            await update()
         }
         .onDisappear { session.close() }
         .onChange(of: session.isLoading) { _, isLoading in
@@ -253,13 +272,18 @@ struct WebFillView: View {
                 .disabled(!session.canGoForward)
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
+        if people.count > 1 {
+            ToolbarItem(placement: .bottomBar) { personMenu }
+            ToolbarSpacer(.fixed, placement: .bottomBar)
+        }
         ToolbarItem(placement: .bottomBar) {
             Button {
                 Task { await fillPage() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: isReviewNext ? "checklist" : "wand.and.sparkles")
-                    Text(session.fillableCount > 0 ? "Fill \(session.fillableCount)" : isReviewNext ? "Review" : "Fill")
+                    Text(fillLabel)
+                        .lineLimit(1)
                         .contentTransition(.numericText())
                 }
                 .fontWeight(.semibold)
@@ -278,18 +302,76 @@ struct WebFillView: View {
     /// Everything Dossier knows is on the page: the button opens the review.
     private var isReviewNext: Bool { session.hasFilled && session.fillableCount == 0 }
 
+    private var fillLabel: String {
+        let count = session.fillableCount
+        if count == 0, isReviewNext { return "Review" }
+        let fill = count > 0 ? "Fill \(count)" : "Fill"
+        return other.map { "\(fill) for \($0)" } ?? fill
+    }
+
+    // MARK: Whom it's for
+
+    private var personMenu: some View {
+        let name = other ?? people.first ?? ""
+        return Menu {
+            Picker("Filling for", selection: Binding(get: { name }, set: { chosen in Task { await choose(chosen) } })) {
+                ForEach(people, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "person")
+                Text(name).lineLimit(1)
+            }
+            .font(.subheadline)
+        }
+        .disabled(session.isFilling)
+        .accessibilityLabel("Filling for: \(name)")
+        .accessibilityIdentifier("fill for")
+    }
+
+    private func choose(_ name: String) async {
+        WebFillChoice.choose(name == people.first ? nil : name, for: session.pageSite)
+        show(nil)
+        await update()
+    }
+
+    /// Reads who is in the vault, and builds the catalog of this site's person. When that's someone else than before,
+    /// what's on the page is taken back first. False when the person chosen for this site has left the vault.
+    @discardableResult
+    private func update() async -> Bool {
+        people = VaultPeople.names(in: documents)
+        let (name, isGone) = WebFillChoice.person(for: session.pageSite, among: people)
+        let isSwitch = name != other
+        other = name
+        catalog = catalog(for: name)
+        if isSwitch {
+            await session.takeBack()
+            await session.countFillable(catalog: catalog)
+        }
+        if isGone { show(WebFillNote("Now filling for you", symbol: "person.crop.circle")) }
+        return !isGone
+    }
+
+    /// Yours, or what someone else's own documents say. Never a mix.
+    private func catalog(for name: String?) -> FormCatalog {
+        guard let name else { return FormCatalog.build(documents: documents, overrides: overrides) }
+        return VaultPeople(documents: documents, overrides: overrides).catalog(for: name)
+    }
+
     // MARK: Filling
 
     /// One tap: fills what Dossier knows. When that's nothing, the review opens, where Dossier asks the model and you
     /// can choose.
     private func fillPage() async {
-        catalog = FormCatalog.build(documents: documents, overrides: overrides)
+        // You asked for someone who is gone: nothing goes in until you've seen that.
+        guard await update() else { return }
         let result = await session.fillPage(from: catalog)
-        if result.isEmpty { await openReview() } else { show(WebFillNote(result)) }
+        if result.isEmpty { await openReview() } else { show(WebFillNote(result, for: other)) }
     }
 
     private func openReview() async {
-        catalog = FormCatalog.build(documents: documents, overrides: overrides)
+        guard await update() else { return }
         let plan = await session.plan(for: catalog)
         guard !plan.fields.isEmpty else {
             show(WebFillNote("There are no fields on this page", symbol: "rectangle.dashed"))
@@ -302,7 +384,7 @@ struct WebFillView: View {
     private func fillChosen() {
         guard let chosen else { return }
         self.chosen = nil
-        Task { show(WebFillNote(await session.fill(chosen.items, attaching: chosen.files, from: catalog))) }
+        Task { show(WebFillNote(await session.fill(chosen.items, attaching: chosen.files, from: catalog), for: other)) }
     }
 
     private func undo() async {
@@ -357,11 +439,12 @@ struct WebFillNote: Identifiable, Equatable {
         self.symbol = symbol
     }
 
-    init(_ result: WebFillResult) {
+    /// `name` is whom it was filled for, when that isn't you.
+    init(_ result: WebFillResult, for name: String? = nil) {
         func count(_ number: Int, _ one: String, _ many: String) -> String { "\(number) \(number == 1 ? one : many)" }
         isFill = true
         if result.filled > 0 {
-            title = "Filled \(count(result.filled, "field", "fields"))"
+            title = "Filled \(count(result.filled, "field", "fields"))" + (name.map { " for \($0)" } ?? "")
         } else if result.attached > 0 {
             title = "Attached \(count(result.attached, "file", "files"))"
         } else {

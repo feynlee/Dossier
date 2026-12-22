@@ -51,6 +51,21 @@ struct SafariSharingTests {
         #expect(SafariSharing.lastSeen == start + 61 && SafariSharing.hasAllSites == true)
     }
 
+    /// Whom you can choose: nobody while it's only you, and nobody with nothing you share.
+    @Test func offersTheOthersWithSomethingToFill() {
+        func person(_ name: String, _ slots: [String]) -> AutoFillStore.Family.Person {
+            .init(name: name, entries: slots.map { FormEntry(slot: $0, label: $0, group: name, kind: .text, isSensitive: false, sealed: Data()) })
+        }
+        let kinds: Set<SafariSharing.Kind> = [.names, .numbers]
+        func people(_ others: [AutoFillStore.Family.Person]) -> [String] {
+            SafariSharing.people(in: .init(owner: "Anna", people: others), kinds: kinds)
+        }
+        #expect(SafariSharing.people(in: nil, kinds: kinds) == [])
+        #expect(people([]) == [])
+        #expect(people([person("David", ["address.city"])]) == [])
+        #expect(people([person("Emma", ["you.givenName"]), person("Li", ["address.city"]), person("David", ["passport.number"])]) == ["Anna", "Emma", "David"])
+    }
+
     /// The Safari page script copies the app's scan, fill and undo code. Every line of the app's code must still be
     /// in it, so the two never drift apart.
     @Test func safariPageScriptHasTheAppsCode() throws {

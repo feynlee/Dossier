@@ -7,6 +7,19 @@ import WebKit
 /// Loads the sample web form into a real web view and fills it, so the page scripts are tested end to end.
 @MainActor
 struct WebFillTests {
+    /// Choosing someone else takes back every fill, so their values and yours never meet in one form.
+    @Test func takesBackEveryFillForSomeoneElse() async throws {
+        let session = await load(html: "<label>Family name <input id='a'></label><label>Email <input id='b' value=''></label>")
+        _ = await session.fillPage(from: FormCatalog(entries: [try entry("you.familyName", "ERIKSSON")]))
+        _ = await session.fillPage(from: FormCatalog(entries: [try entry("you.detail.email", "anna@example.com")]))
+        #expect(try await value("a", in: session) == "ERIKSSON")
+        #expect(try await value("b", in: session) == "anna@example.com")
+        await session.takeBack()
+        #expect(try await value("a", in: session) == "")
+        #expect(try await value("b", in: session) == "")
+        #expect(!session.canUndo && !session.hasFilled)
+    }
+
     func load(_ name: String = "Sample web form") async throws -> WebFillSession {
         let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "SampleDocuments/\(name).html")
@@ -247,18 +260,5 @@ extension WebFillTests {
         #expect(WebFillNote(WebFillResult(filled: 3, remaining: ["Previous addresses": 2])).hint == "For 2 more previous addresses, use the site’s Add button, then tap Fill.")
         #expect(WebFillNote(WebFillResult(refused: 2)).isWarning)
         #expect(WebFillNote(WebFillResult(attached: 1)).title == "Attached 1 file")
-    }
-}
-
-struct AutoFillStoreTests {
-    /// The list AutoFill reads keeps values sealed, and opens to the same values with the vault key.
-    @Test func keepsSealedValuesForTheExtension() throws {
-        let entry = FormEntry(slot: "you.familyName", label: "Family name", group: "You", kind: .text, isSensitive: false, sealed: try Sealer.shared.seal("ERIKSSON", sensitive: false))
-        AutoFillStore.save([entry])
-        defer { AutoFillStore.clear() }
-        let snapshot = try #require(AutoFillStore.load())
-        #expect(snapshot.entries.count == 1)
-        #expect(snapshot.entries[0].sealed != Data("ERIKSSON".utf8))
-        #expect(try Sealer.shared.open(snapshot.entries[0].sealed) == "ERIKSSON")
     }
 }

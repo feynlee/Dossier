@@ -435,4 +435,14 @@ nonisolated enum WebFillScript {
         els[0].dispatchEvent(new Event('change', { bubbles: true }));
         return true;
         """#
+
+    /// Takes the file out of an upload field again. A site that has uploaded it already keeps its copy.
+    static let detach = helpers + #"""
+        const els = find(token);
+        if (!els.length) return false;
+        els[0].value = '';
+        els[0].dispatchEvent(new Event('input', { bubbles: true }));
+        els[0].dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+        """#
 }

@@ -65,7 +65,8 @@ final class VaultPublisher {
     /// AutoFill's sealed copy of your values, for other apps and Safari, and your family's for Safari if you share them.
     func updateAutoFill(in context: ModelContext, sharesFamily: Bool) async {
         guard let signature = await signature(in: context),
-              autoFill?.signature != signature || autoFill?.sharesFamily != sharesFamily,
+              // Turning it off removes your family's copy at once. Turned on again, it has to be written again.
+              autoFill?.signature != signature || autoFill?.sharesFamily != sharesFamily || (sharesFamily && AutoFillStore.loadFamily() == nil),
               let documents = try? context.fetch(FetchDescriptor<SourceDocument>()),
               let overrides = try? context.fetch(FetchDescriptor<ProfileOverride>()),
               var facts = await VaultFacts.read(documents),

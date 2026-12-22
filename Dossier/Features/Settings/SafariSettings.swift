@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Settings › AutoFill › Safari: what Dossier's Safari extension may fill, and how to turn it on. The choice
@@ -8,6 +9,8 @@ struct SafariSettingsView: View {
     @State private var shared = SafariSharing.shared
     @State private var showsFillButton = SafariSharing.showsFillButton
     @State private var showsSuggestions = SafariSharing.showsSuggestions
+    @AppStorage(SafariSharing.familyKey, store: SafariSharing.defaults) private var sharesFamily = false
+    @Query private var documents: [SourceDocument]
 
     var body: some View {
         List {
@@ -30,12 +33,28 @@ struct SafariSettingsView: View {
                     )) {
                         TileRow(symbol: kind.symbol, badge: nil, title: kind.title, subtitle: kind.subtitle)
                     }
-                    .accessibilityIdentifier("safari share \(kind.rawValue)")
+                    .accessibilityIdentifier("safari kind \(kind.rawValue)")
                 }
             } header: {
                 Text("What Safari can fill")
             } footer: {
                 Text("Face ID before Dossier shows or fills anything. Dossier types values into the page only; it never presses Submit.")
+            }
+
+            // Only when there's someone else to fill for, or to turn it off.
+            if sharesFamily || VaultPeople.names(in: documents).count > 1 {
+                Section {
+                    Toggle(isOn: Binding(get: { sharesFamily }, set: { on in
+                        sharesFamily = on
+                        // Their copy goes at once.
+                        if !on { AutoFillStore.save(nil as AutoFillStore.Family?) }
+                    })) {
+                        TileRow(symbol: "person.2", badge: nil, title: "Family members’ details", subtitle: "Fill a form for someone else in your vault")
+                    }
+                    .accessibilityIdentifier("safari share family")
+                } footer: {
+                    Text("In Safari you then choose who a form is for. The choices above count for them too, and Face ID works as before.")
+                }
             }
 
             Section {
