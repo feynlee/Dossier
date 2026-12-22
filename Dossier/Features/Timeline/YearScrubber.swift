@@ -52,23 +52,29 @@ struct YearScrubber: View {
             }
             .chartDateSelection { date in
                 let year = SimpleDate(utc: date).year
-                if year != selectedYear, years.contains(year) { selectedYear = year }
+                if year != selectedYear, years.contains(year) { select(year) }
             }
             .frame(height: 70)
 
             HStack {
-                Button("Previous year", systemImage: "chevron.left") { selectedYear -= 1 }
+                Button("Previous year", systemImage: "chevron.left") { select(selectedYear - 1) }
                     .disabled(selectedYear <= years.lowerBound)
                 Spacer()
                 Text(String(selectedYear)).font(.headline).monospacedDigit()
+                    .contentTransition(.numericText(value: Double(selectedYear)))
                 Spacer()
-                Button("Next year", systemImage: "chevron.right") { selectedYear += 1 }
+                Button("Next year", systemImage: "chevron.right") { select(selectedYear + 1) }
                     .disabled(selectedYear >= years.upperBound)
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
         }
         .sensoryFeedback(.selection, trigger: selectedYear)
+    }
+
+    /// The band slides to the year, and what stays on record from one year to the next stays in the list.
+    private func select(_ year: Int) {
+        withAnimation(.snappy(duration: 0.3)) { selectedYear = year }
     }
 }
 

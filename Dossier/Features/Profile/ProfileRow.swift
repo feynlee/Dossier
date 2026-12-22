@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The sources of the values, where a document grows from when you open it.
+    @Entry var profileSources: Namespace.ID?
+}
+
 /// One value in Personal information. Tap it to copy it; the source on the right opens the document it comes
 /// from. Press and hold it, or swipe it, to edit it.
 struct ProfileRow: View {
@@ -24,7 +29,7 @@ struct ProfileRow: View {
                 CopiedLabel()
                     .fixedSize()
             } else {
-                SourceButton(item: item) { actions.open($0) }
+                SourceButton(item: item) { actions.open($0, item) }
                     .fixedSize()
             }
         }
@@ -43,7 +48,7 @@ struct ProfileRow: View {
             if let date = item.usDate {
                 Button("Copy as \(date)", systemImage: "calendar") { actions.copyUSDate(of: item) }
             }
-            SourceMenu(sources: item.sources) { actions.open($0) }
+            SourceMenu(sources: item.sources) { actions.open($0, item) }
             Button("Edit", systemImage: "pencil") { actions.edit(item) }
             if item.key == nil {
                 Button("Delete", systemImage: "trash", role: .destructive) { actions.deleting = item }
@@ -72,7 +77,17 @@ private struct SourceButton: View {
     let item: ProfileItem
     let open: (ProfileSource) -> Void
 
+    @Environment(\.profileSources) private var sources
+
     var body: some View {
+        if let sources {
+            button.matchedTransitionSource(id: item.id, in: sources)
+        } else {
+            button
+        }
+    }
+
+    @ViewBuilder private var button: some View {
         if item.sources.count == 1, let source = item.sources.first {
             Button { open(source) } label: { text }
                 .buttonStyle(.borderless)
