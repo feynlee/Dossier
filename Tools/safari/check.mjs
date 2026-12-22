@@ -291,6 +291,32 @@ test('Says when it can’t', async ({ page, open }) => {
     same((await valuesOf(page)).filter(([, value]) => value && value !== 'on').length, (await (async () => { await page.reload(); return valuesOf(page); })()).filter(([, value]) => value && value !== 'on').length, 'Nothing was written');
 });
 
+test('A fill ends on a site that draws its form again and puts a list back', async ({ page, open }) => {
+    await open('redraw.html');
+    await waitForBar(page, /^Fill 4 fields/);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 3 fields/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    same(await valuesOf(page), [['a', 'ANNA'], ['b', 'ERIKSSON'], ['c', '88 Pine Ave Apt 12'], ['d', '']], 'What the site took');
+    same(await page.evaluate(() => changes), 4, 'Tries for the list');
+});
+
+test('A fill that breaks says so', async ({ page, open }) => {
+    for (const how of ['the button', 'the popup']) {
+        await open('focus.html');
+        // A field's name hides what its form can do under that name, here what lights up a field that got a value.
+        await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden" name="animate"><label for="s">Country</label><select id="s" style="opacity: 0"><option></option><option>United States</option></select>'));
+        await waitForBar(page, /^Fill 5 fields/);
+        if (how === 'the button') await tap(page, 'bar', 'main');
+        else {
+            const popup = await openPopup(page);
+            await until(() => popup.evaluate(() => document.body.innerText.includes('ERIKSSON')));
+            await popup.click('#fill').catch(() => {});
+            await page.bringToFront();
+        }
+        ok(await waitForBar(page, /^Dossier couldn’t fill this form/), `With ${how}: ${await barText(page)}`);
+    }
+});
+
 test('A tap from the page itself, or on a button you can’t see, does nothing', async ({ page, open }) => {
     await open('Job application.html');
     await waitForBar(page, /^Fill/);

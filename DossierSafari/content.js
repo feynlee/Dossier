@@ -333,7 +333,8 @@
         const glow = (el) => {
             const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
             const light = { outline: '2px solid #6660E0', outlineOffset: '1px', boxShadow: '0 0 0 5px rgba(102, 96, 224, .22)' };
-            seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
+            // The site can take the field away as soon as it changes.
+            if (seen) seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
         };
         // "A-" → "A negative". "A+" and "A-" differ only in their sign.
         const signed = (s) => s.replace(/\b(ab|a|b|o|rh)\s?\+(ve)?$/i, '$1 positive').replace(/\b(ab|a|b|o|rh)\s?[-−–](ve)?$/i, '$1 negative');
@@ -372,7 +373,12 @@
             const els = find(job.token);
             return Boolean(job.done && els.length) && (els[0].tagName === 'SELECT' ? held(els) === job.held : ![-1, ''].includes(held(els)));
         };
-        const place = (job) => { job.done = put(job); if (job.done && find(job.token).length) job.held = held(find(job.token)); };
+        const place = (job) => {
+            job.done = put(job);
+            if (!job.done) return;
+            job.tries += 1;
+            if (find(job.token).length) job.held = held(find(job.token));
+        };
 
         // From the top of the page. A country goes first, because sites load the states for it. A choice that makes
         // the site load the page again goes last, so it takes the other values along. One that submits the form is
@@ -384,7 +390,7 @@
             const el = find(token)[0], change = (el && el.getAttribute('onchange')) || '';
             const isList = Boolean(el) && (el.tagName === 'SELECT' || el.type === 'radio'), isCountry = isList && /country|nation/i.test([el.name, el.id, el.autocomplete].join(' '));
             const reloads = /__doPostBack/.test(change);
-            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
+            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, tries: 0, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
         }).sort((a, b) => a.rank - b.rank);
         const gap = still || document.hidden ? 0 : Math.min(35, 1600 / jobs.length);
         for (const job of jobs) {
@@ -394,7 +400,8 @@
         // Sites answer a moment later: they load the states, draw fields again, or empty a box they don't accept.
         await pause(60);
         for (let waited = 0; waited < 1500 && jobs.some((job) => job.done && job.isList); waited += 150) {
-            const isOpen = (job) => !isKept(job) && (job.isList || !job.again);
+            // Some sites put a list back each time, so it gets four tries.
+            const isOpen = (job) => !isKept(job) && (job.isList ? job.tries < 4 : !job.again);
             if (waited > 300 && !jobs.some(isOpen)) break;
             await pause(150);
             for (const job of jobs.filter(isOpen)) {
@@ -799,25 +806,31 @@
         if (state !== 'ready') return;
         state = 'busy';
         say('Face ID…');
-        const whose = whoseForm();
-        const total = offered.length || !others.size ? await fillForm(() => say('Filling…')) : { filled: 0, left: 0 };
-        written = new Set(total.filled ? [0] : []);
-        for (const [frame, other] of sameFrames(whose)) {
-            if (total.error) continue;
-            const reply = await askFrame(frame, { type: 'run', target: other.id, person: whose }, 90000);
-            if (reply.filled) written.add(frame);
-            if (reply.error && !total.filled) total.error = reply.error;
-            if (reply.error === 'timeout') others.delete(frame);
-            total.filled += reply.filled || 0;
-            total.left += reply.left || 0;
+        try {
+            const whose = whoseForm();
+            const total = offered.length || !others.size ? await fillForm(() => say('Filling…')) : { filled: 0, left: 0 };
+            written = new Set(total.filled ? [0] : []);
+            for (const [frame, other] of sameFrames(whose)) {
+                if (total.error) continue;
+                const reply = await askFrame(frame, { type: 'run', target: other.id, person: whose }, 90000);
+                if (reply.filled) written.add(frame);
+                if (reply.error && !total.filled) total.error = reply.error;
+                if (reply.error === 'timeout') others.delete(frame);
+                total.filled += reply.filled || 0;
+                total.left += reply.left || 0;
+            }
+            end({ ...total, whose });
+        } catch (e) {
+            end({ error: 'page' });
         }
-        end({ ...total, whose });
     };
     const end = ({ filled, left, whose, error }) => {
         if (error === 'cancelled') { state = 'ready'; offer(); return; }
         // Dossier shares nothing of this person any more: look again whose values there are.
         if (error === 'noPerson') { state = 'ready'; asked = ''; seen = []; later(0); return; }
         if (error === 'faceID') showProblem('Face ID didn’t work');
+        // Something on the page got in the way.
+        else if (error === 'page') showProblem('Dossier couldn’t fill this form');
         else if (error) showProblem('Dossier didn’t answer');
         else if (!filled) showProblem('This site didn’t take the values');
         else showDone({ filled, left, whose });
@@ -1103,12 +1116,16 @@
             written = new Set(parts.map((part) => part.frame));
             setTimeout(async () => {
                 const total = { filled: 0, left: 0 };
-                for (const { frame, id, items } of parts) {
-                    const result = frame === 0 ? await answers.write({ items, person: whose }) : await askFrame(frame, { type: 'write', target: id, items, person: whose }, 20000);
-                    total.filled += result.filled || 0;
-                    total.left += result.left || 0;
+                try {
+                    for (const { frame, id, items } of parts) {
+                        const result = frame === 0 ? await answers.write({ items, person: whose }) : await askFrame(frame, { type: 'write', target: id, items, person: whose }, 20000);
+                        total.filled += result.filled || 0;
+                        total.left += result.left || 0;
+                    }
+                    end({ ...total, whose });
+                } catch (e) {
+                    end({ error: 'page' });
                 }
-                end({ ...total, whose });
             }, 250);
             return { isHeard: true };
         },
