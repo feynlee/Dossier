@@ -18,7 +18,7 @@ struct ReadingAgainTests {
     }
 
     /// The Linux stand-ins have no key for numbers.
-    private static let sealsNumbers = (try? Sealer.shared.seal("1", sensitive: true)) != nil
+    nonisolated private static let sealsNumbers = (try? Sealer.shared.seal("1", sensitive: true)) != nil
 
     // MARK: Made-up documents
 
