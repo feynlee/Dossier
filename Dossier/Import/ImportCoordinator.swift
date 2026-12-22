@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import os
 import SwiftData
+import UIKit
 
 /// Reads the files you add to the vault, one at a time: download from iCloud if needed, read the pages
 /// locally, extract with PCC, verify, and save one sealed result per file. Only files you added are read; a
@@ -29,6 +30,10 @@ final class ImportCoordinator {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Set when files are added or queued while a pass is reading, so another pass picks them up.
     @ObservationIgnored private var needsAnotherPass = false
+    /// Your choice when a pass was last asked for.
+    @ObservationIgnored private var prefersPrivateCloud = true
+    /// Counts the passes, so that one that was stopped doesn't end the one after it.
+    @ObservationIgnored private var passes = 0
     @ObservationIgnored private let logger = Logger(subsystem: "liziyue.Dossier", category: "Import")
 
     init(sealer: Sealer = .shared) { self.sealer = sealer }
@@ -175,6 +180,7 @@ final class ImportCoordinator {
     // MARK: Processing
 
     func start(context: ModelContext, preferPrivateCloud: Bool) {
+        prefersPrivateCloud = preferPrivateCloud
         // A pass is already reading: it took its queue when it began, so ask for another pass for the files
         // added since. Without this, files added while others were being read waited until the next launch.
         guard !isRunning else {
@@ -186,7 +192,7 @@ final class ImportCoordinator {
             var rechecks = 0
             while !Task.isCancelled {
                 needsAnotherPass = false
-                let waiting = await run(context: context, preferPrivateCloud: preferPrivateCloud)
+                let waiting = await run(context: context, preferPrivateCloud: prefersPrivateCloud)
                 if needsAnotherPass { continue }
                 guard waiting > 0 || waitingForCloud > 0 else { break }
                 // Files still downloading from iCloud: look again until they arrive. Files waiting for Private
@@ -199,6 +205,7 @@ final class ImportCoordinator {
 
     func cancel() {
         task?.cancel()
+        passes += 1
         needsAnotherPass = false
         isRunning = false
         current = nil
@@ -206,10 +213,14 @@ final class ImportCoordinator {
 
     /// One pass over the queue. Returns how many files are still downloading.
     private func run(context: ModelContext, preferPrivateCloud: Bool) async -> Int {
+        passes += 1
+        let pass = passes
         isRunning = true
         defer {
-            isRunning = false
-            current = nil
+            if pass == passes {
+                isRunning = false
+                current = nil
+            }
         }
         migrateFolderDocuments(context: context)
 
@@ -262,25 +273,28 @@ final class ImportCoordinator {
                 let loaded = try await Self.load(resolved.url)
                 hash = loaded.hash
                 guard !document.isGone else { continue }
-                if let other = documents.first(where: { $0 !== document && $0.contentHash == loaded.hash && !$0.isGone }) {
+                if let other = documents.first(where: { $0 !== document && !$0.isGone && $0.contentHash == loaded.hash }) {
                     if settle(document, sameAs: other, info: info, context: context) { queue.append(other) }
                     continue
                 }
                 let pages = try await PageReader.read(loaded.data, fileName: document.fileName)
+                // You can remove the document while it's read: then nothing may touch it any more.
+                guard !document.isGone else { continue }
                 guard !pages.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-                let source = await fieldSource(for: document, pages: pages)
-                let (reading, engine) = try await extractor.extract(pages: pages, preferPrivateCloud: preferPrivateCloud, request: .reading(source.fields))
+                guard let source = await fieldSource(for: document, pages: pages) else { continue }
+                // You can turn Private Cloud Compute off while other files are read: no page leaves after that.
+                let usesPrivateCloud = preferPrivateCloud && Settings.usesPrivateCloud
+                let (reading, engine) = try await extractor.extract(pages: pages, preferPrivateCloud: usesPrivateCloud, request: .reading(source.fields))
                 lastEngine = engine
-                if preferPrivateCloud, engine == .onDevice { privateCloudFailed = true }
+                if usesPrivateCloud, engine == .onDevice { privateCloudFailed = true }
+                guard !document.isGone else { continue }
                 document.askedFieldsJSON = source.fields?.json
                 document.fieldSourceRaw = source.raw
                 document.engineNote = engine == .onDevice
-                    ? (preferPrivateCloud
+                    ? (usesPrivateCloud
                         ? (DocumentExtractor.privateCloudStatus() ?? "Private Cloud Compute couldn’t read it right now.")
                         : "Private Cloud Compute is off in Settings.")
                     : nil
-                // Removed from the vault while it was being read: drop the result.
-                guard !document.isGone else { continue }
                 // A document already in the vault that's read again (after an update, or Read Again) stays
                 // where it is: only a newly added file is compared with the others.
                 let isNew = document.contentHash.hasPrefix(SourceDocument.pendingPrefix)
@@ -291,6 +305,13 @@ final class ImportCoordinator {
                 try? context.save()
             } catch {
                 guard !document.isGone else { continue }
+                // The iPhone locked meanwhile, and then neither the file nor the vault key opens. The document stays
+                // in the queue for when you open Dossier again.
+                guard UIApplication.shared.isProtectedDataAvailable else {
+                    if wasAsked { askedToRead.insert(document.contentHash) }
+                    document.state = .queued
+                    break
+                }
                 logger.error("Couldn't read \(document.fileName, privacy: .private): \(error.localizedDescription, privacy: .public)")
                 couldNotRead(document, hash: hash, wasAsked: wasAsked, error.localizedDescription)
             }
@@ -303,14 +324,15 @@ final class ImportCoordinator {
     }
 
     /// The fields to read a document with. A new file in a category that has a rule is identified from its
-    /// first page first, unless that was done before it was added, so the rule applies on its first read.
-    private func fieldSource(for document: SourceDocument, pages: [ReadPage]) async -> FieldSource {
+    /// first page first, unless that was done before it was added, so the rule applies on its first read. Nil when
+    /// the document was removed meanwhile.
+    private func fieldSource(for document: SourceDocument, pages: [ReadPage]) async -> FieldSource? {
         if document.ownFields == nil, document.ruleCategory == nil, !FieldRules.all.isEmpty,
-           let guess = await FileIdentifier.identify(fileName: document.fileName, pages: pages) {
+           let guess = await FileIdentifier.identify(fileName: document.fileName, pages: pages), !document.isGone {
             document.guessedType = guess.type
             document.guessedCategory = guess.category
         }
-        return document.fieldSource
+        return document.isGone ? nil : document.fieldSource
     }
 
     /// Reads the files waiting for Private Cloud Compute on this iPhone now.
