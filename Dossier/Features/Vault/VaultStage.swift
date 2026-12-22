@@ -88,6 +88,8 @@ final class VaultStage {
     }
 
     private func go(to front: Front, page: PersistentIdentifier?, focus: PersistentIdentifier?) {
+        // The same tap twice: it waits for its first frame.
+        if let next, next.front == front, next.page == page { return }
         // A second tap came before the first thing opened: only the last one opens.
         if let next, next.front != front { fronts.removeAll { $0 == next.front } }
         next = (front, page)

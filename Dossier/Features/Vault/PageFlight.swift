@@ -126,6 +126,19 @@ struct FlyingCard: View {
     }
 }
 
+/// The place of a paper or a card while its page goes back there. It looks still before the last little movement is
+/// over, so it already takes a tap: the page turns around and opens again.
+struct EmptyPlace: View {
+    let onTap: () -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A document's page, as a button that opens the whole file.
 struct PaperButton: View {
     /// The viewer grows out of the paper with this name.

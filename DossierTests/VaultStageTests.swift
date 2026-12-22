@@ -112,6 +112,22 @@ struct VaultStageTests {
         #expect(!stage.isOpen && stage.fronts == [identity], "Its papers still go in")
         stage.open(identity)
         #expect(stage.front == identity, "It has its papers, so it needs no first frame")
+
+        let paper = add("a", .passport, in: "Identity").persistentModelID
+        stage.open(page: paper)
+        stage.arrive()
+        stage.back()
+        #expect(stage.page == nil && stage.pages == [paper], "It still flies to its place")
+        stage.open(page: paper)
+        #expect(stage.page == paper && stage.pages == [paper])
+    }
+
+    @Test func theSameTapTwiceWaitsForTheFirstFrame() {
+        stage.open(identity)
+        stage.open(identity)
+        #expect(!stage.isOpen && stage.fronts == [identity])
+        stage.arrive()
+        #expect(stage.front == identity)
     }
 
     @Test func aPullGoesOneStepBackOrNowhere() {

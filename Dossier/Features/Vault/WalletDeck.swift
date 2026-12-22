@@ -51,9 +51,11 @@ struct CardInStack: View {
             .opacity(isAway ? 0 : 1)
             // The first and the last frame of its flight look just like it, so it goes and comes at once.
             .animation(nil, value: isAway)
+            .allowsHitTesting(!isAway)
+            .overlay { if isAway, !stage.isOpen { EmptyPlace { actions.open(card, stage: stage) } } }
             .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
             .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
-            .allowsHitTesting(!isAside && !isAway)
+            .allowsHitTesting(!isAside)
             .accessibilityHidden(while: isAside || isAway || place.opacity == 0)
     }
 
