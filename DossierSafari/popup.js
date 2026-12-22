@@ -97,12 +97,15 @@ function render() {
 
 // One Face ID for every value in the list, other choices included, so switching is instant.
 async function unlock() {
+    // A list for someone else has a map of its own. An answer that comes after that is about the list before it.
+    const mine = values;
     say('');
     for (const [index, part] of page.parts.entries()) {
         const picks = rows.filter((row) => row.part === index).flatMap((row) => row.tokens.flatMap((token) => row.choices.map((choice) => ({ token, entry: choice.entry }))));
         if (!picks.length) continue;
         const reason = `Show ${page.person ? page.person + '’s' : 'your'} values for ${page.page}`;
         const reply = await askDossier({ type: 'reveal', site: part.site, page: page.page, fields: part.fields, picks, person: page.person || undefined, reason });
+        if (values !== mine) return false;
         if (reply.error) {
             if (reply.error === 'faceID') say(`Face ID didn’t work in Safari (${reply.code ?? ''}): ${reply.detail || 'unknown error'}`);
             else if (reply.error !== 'cancelled') say('Dossier couldn’t open your values. ' + (reply.detail || reply.error));
@@ -161,6 +164,7 @@ async function start() {
 async function load() {
     try {
         page = await scanPage();
+        values = new Map();
         if (!page || !page.parts) throw new Error('no answer');
         document.body.classList.remove('loading');
         say('');

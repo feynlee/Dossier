@@ -634,6 +634,24 @@ test('The popup fills for the person you choose', async ({ page, open }) => {
     ok(await waitForBar(page, /^Filled 5 fields for Jon/), `The page says so: ${await barText(page)}`);
 });
 
+test('Your values that come late don’t get into the popup’s list for someone else', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    native.delay = 1500;
+    const popup = await openPopup(page);
+    await popup.waitForSelector('#who:not([hidden])');
+    // Yours are on the way now. Jon's come first.
+    await pause(300);
+    native.delay = 0;
+    await chooseIn(popup, 'Jon');
+    const rows = () => popup.evaluate(() => Array.from(document.querySelectorAll('li .value'), (v) => v.textContent));
+    ok(await until(async () => (await rows()).includes('LINDQVIST')), 'Jon’s are there');
+    await pause(1800);
+    same((await rows()).filter((value) => ANNAS.test(value)), [], 'And yours don’t take their place');
+    await popup.close();
+});
+
 // MARK: How it looks elsewhere
 
 test('Dark, still, and on a page made for a wide screen', async ({ page, open }) => {
