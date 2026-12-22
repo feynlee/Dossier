@@ -326,6 +326,15 @@ nonisolated struct PullShape: Equatable, Sendable {
         return place
     }
 
+    /// The front of the open folder, from the folder's corner. It doesn't follow your finger: like the other folders,
+    /// it's already on its way, from where it fell (`fallen`) to where the folder lies in the stack (`rest`).
+    func front(fallen: CGFloat, rest: CGFloat) -> CGPoint {
+        // A page that you pull leaves its folder where it is.
+        let folder = isPage ? Place() : pulled(Place())
+        let y = fallen + (rest - fallen) * amount(.around)
+        return CGPoint(x: -folder.x / folder.scale, y: (y - folder.y) / folder.scale)
+    }
+
     static func closes(_ offset: CGSize, velocity: CGPoint) -> Bool {
         max(offset.height, offset.width) > toClose || max(velocity.y, velocity.x) > flick
     }
