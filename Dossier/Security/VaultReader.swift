@@ -104,25 +104,31 @@ enum VaultReader {
 
     // MARK: Memory
 
-    /// Dossier is on screen and unlocked: values stay in memory once they are open.
-    static func startKeepingValues() { opened.startKeepingOrdinary() }
+    /// Dossier is on screen and unlocked: values stay in memory once they are open. Pictures of pages too.
+    static func startKeepingValues() {
+        opened.startKeepingOrdinary()
+        PagePictures.shared.open()
+    }
 
     /// Dossier locked or left the screen: the ordinary values go. Numbers go when their check ends.
     static func stopKeepingValues() {
         opened.stopKeepingOrdinary()
         dropCollections()
+        PagePictures.shared.close()
     }
 
     /// The iPhone needs memory: the ordinary values go, and open again when a screen needs them.
     static func memoryWarning() {
         opened.dropOrdinary()
         dropCollections()
+        PagePictures.shared.dropMemory()
     }
 
     /// "Delete all extracted data": nothing that was open stays.
     static func forgetAll() {
         opened.dropAll()
         dropCollections()
+        PagePictures.shared.forgetAll()
     }
 
     /// The text to search and the facts for Siri are made of ordinary values, so they stay and go with them.
