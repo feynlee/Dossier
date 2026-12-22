@@ -369,7 +369,7 @@ final class ImportCoordinator {
         let standard = Set(FactKey.allCases.map { $0.label.lowercased() } + ["name", "full name", "date of birth", "place of birth", "nationality", "sex", "gender"])
         var seen = Set<String>()
         for detail in details.prefix(40) {
-            let label = detail.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = Verifier.masked(detail.label.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !label.isEmpty else { continue }
             let relation = Relation(rawValue: detail.person)
             let personName = relation == nil ? nil : detail.personName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -379,7 +379,7 @@ final class ImportCoordinator {
                   let item = Verifier.verifyDetail(detail.value, isConfident: detail.confidence != "low", page: max(1, detail.page), pages: pageLines, order: order)
             else { continue }
 
-            let sensitive = detail.isNumber == "yes" && Verifier.isIdentifier(detail.value)
+            let sensitive = (detail.isNumber == "yes" && Verifier.isIdentifier(detail.value)) || showsNumber("\(label): \(item.value)")
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
@@ -414,8 +414,8 @@ final class ImportCoordinator {
         var facts: [Fact] = []
         var seen = Set<String>()
         for (position, entry) in entries.prefix(Self.maxEntries).enumerated() {
-            let section = entry.section.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Other"
-            var label = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let section = Verifier.masked(entry.section.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Other")
+            var label = Verifier.masked(entry.label.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !label.isEmpty else { continue }
             // Two rows with the same label, such as two "Dose" rows: number them so both are kept.
             let base = label
@@ -430,7 +430,7 @@ final class ImportCoordinator {
             else { continue }
             seen.insert(id)
 
-            let sensitive = entry.isNumber == "yes" && Verifier.isIdentifier(entry.value)
+            let sensitive = (entry.isNumber == "yes" && Verifier.isIdentifier(entry.value)) || showsNumber("\(label): \(item.value)")
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),

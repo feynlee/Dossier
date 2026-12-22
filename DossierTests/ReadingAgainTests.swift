@@ -37,7 +37,7 @@ struct ReadingAgainTests {
 
     /// One page that shows every value of the reading.
     private func pages(_ reading: DocumentReading) -> [ReadPage] {
-        let lines = reading.fields.map(\.value) + reading.details.map(\.value) + reading.travel.map { "\($0.date) \($0.kind) \($0.port)" }
+        let lines = reading.fields.map(\.value) + reading.details.map(\.value) + reading.contents.map(\.value) + reading.travel.map { "\($0.date) \($0.kind) \($0.port)" }
         return [ReadPage(image: nil, lines: lines, boxes: [], barcodes: [])]
     }
 
@@ -230,6 +230,39 @@ struct ReadingAgainTests {
         _ = try policy("third", "PX 441 200", isNumber: false, into: document)
         let later = try #require(detail("Policy", of: document))
         #expect(later.isSensitive && VaultReader.masked(later) == "•••• •• 1200" && later.sealedAlternate != nil)
+    }
+
+    @Test(.enabled(if: sealsNumbers)) func aNumberInARowIsSealed() throws {
+        func row(_ section: String, _ label: String, _ value: String) -> ReadEntry {
+            ReadEntry(section: section, label: label, value: value, page: 1, confidence: "high", isNumber: "no")
+        }
+        var record = reading(.other, [.surname: "OLSEN"], details: ["Phone": "206-555-0134", "Bank": "Olympic Bank, account 4821 9930 1123"])
+        record.contents = [
+            row("Family", "Ella", "987-65-4321 · Daughter"), row("Card 4111 1111 1111 1234", "Limit", "$2,480.00"),
+            row("Vaccinations", "MMR", "2019-04-02 · Lot 1805029 · King County clinic"),
+        ]
+        let document = try read(record, as: "record")
+
+        for (label, end) in [("Ella", "4321"), ("Bank", "1123")] {
+            let number = try #require(detail(label, of: document))
+            #expect(number.isSensitive && VaultReader.open(number.sealedValue) == nil && number.sealedContext == nil, "\(label)")
+            #expect(VaultReader.masked(number) == "•••• •• \(end)")
+        }
+        for label in ["Phone", "Limit", "MMR"] { #expect(detail(label, of: document).flatMap { VaultReader.value(of: $0) } != nil, "\(label)") }
+        #expect(detail("Limit", of: document)?.section == "Card •••• 1234", "Names of rows are plain text")
+    }
+
+    @Test func aLineThatShowsANumberIsNotKept() throws {
+        let document = SourceDocument.pending(fileName: "Family.pdf", bookmark: Data())
+        context.insert(document)
+        let page = ReadPage(image: nil, lines: ["Ella Olsen  987-65-4321", "Phone 206-555-0134"], boxes: [], barcodes: [])
+        try importer.save(
+            reading(.other, [:], details: ["Daughter": "Ella Olsen", "Phone": "206-555-0134"]), engine: .privateCloudCompute,
+            pages: [page], hash: "family", info: nil, into: document, context: context
+        )
+        let daughter = try #require(detail("Daughter", of: document)), phone = try #require(detail("Phone", of: document))
+        #expect(daughter.sealedContext == nil && daughter.cropRevealsNumber)
+        #expect(VaultReader.context(of: phone) == "Phone 206-555-0134" && !phone.cropRevealsNumber)
     }
 
     @Test func theDayItWasAddedStays() throws {

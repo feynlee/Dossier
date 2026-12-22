@@ -158,7 +158,7 @@ nonisolated enum LibraryNaming {
         let date = #"(\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4})(?!\d)"#
         // "67th" in "12345 67th Ave" belongs to the street.
         let part = #"(?!\#(date)|\d+(?i:st|nd|rd|th)\b)\d[A-Z\d]*"#
-        let pattern = #"\#(date)|[A-Z]*\#(part)([\h\p{Pd}]{1,3}\#(part))*"#
+        let pattern = #"\#(date)|([A-Z]+\p{Pd}?)?\#(part)([\h\p{Pd}]{1,3}\#(part))*"#
         var numbers: [Range<String.Index>] = []
         var rest = text.startIndex..<text.endIndex
         while let found = text.range(of: pattern, options: .regularExpression, range: rest) {
