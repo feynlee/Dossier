@@ -52,6 +52,25 @@ For each movement: a sheet with 30 pictures per second (`motion-….jpg`) and a 
 4. The paper's own name lies on the paper, see above. Cause: the name is at its last place at once, but the paper is still larger.
 5. After a pull, the search field lies over the top of the passport's card for about 60 ms (21 pt), the first time about 100 ms (31 pt). The card shows through the glass.
 
+## 4. Screenshots (version `0e44c00`)
+
+`still-light`, `still-dark`, `still-text` (text size accessibility-large) and `still-many` (`-SampleVaultLarge`: 16 key documents, 13 folders, 28 papers in Immigration). Each one also has a `…-search.jpg`. They show the version with these fixes:
+
+| Commit | What I saw | Now |
+|---|---|---|
+| `fc6a09e` | Many cards: the shadows of 13 edges added up to black on both sides of the thin stack. | Six edges show. The others go out of the screen. |
+| `0e44c00` | Large text: the card cut its date ("14 Mar 2…"). In a deck, the labels of the lower part would show above the next card. | The small picture is left out with large text. The top row grows with the text. The date is complete. |
+| `0e44c00` | Large text: the name of an open folder was 9 pt lower than the buttons beside it. | On one line. |
+| `2c4352d` | Search: the tops of "Name" and "Expires" showed above the papers of the first folder. | They lie behind the papers. |
+| `20e9709` | VoiceOver: the page of a paper had an element without a name, and the search field one for its symbol. | `accessibilityHidden(while:)` only hides. |
+
+Dark mode has no fault that I can see.
+
+**Not changed, please decide:**
+
+- With 16 key documents, the deck is 1,000 pt high. No folder shows until you scroll. A limit (for example the 4 cards that you used last, and "All 16") would keep the folders on the first screen.
+- When you scroll, the title bar gets a grey-blue background with a hard lower edge (`still-many`, second picture). A soft edge (`scrollEdgeEffectStyle(.soft, for: .top)`) could fit the look better.
+
 ## My step before this one
 
 **Speed of the OLD look** (optimized build of `059fff0`, simulator, `-SampleVaultLarge`, about 160 documents). Main thread:
