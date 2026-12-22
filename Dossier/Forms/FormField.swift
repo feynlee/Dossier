@@ -55,37 +55,56 @@ nonisolated struct AddressParts: Equatable, Sendable {
     var city: String?
     var state: String?
     var postalCode: String?
+    /// The country at the end of the address. The United States when there's only a ZIP code.
+    var country: String?
 
-    init(street: String, unit: String? = nil, city: String? = nil, state: String? = nil, postalCode: String? = nil) {
+    init(street: String, unit: String? = nil, city: String? = nil, state: String? = nil, postalCode: String? = nil, country: String? = nil) {
         self.street = street
         self.unit = unit
         self.city = city
         self.state = state
         self.postalCode = postalCode
+        self.country = country ?? (postalCode == nil ? nil : "United States")
     }
 
     init(_ address: String) {
-        var parts = address.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var parts = address.split { $0 == "," || $0.isNewline }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         street = parts.isEmpty ? address : parts.removeFirst()
 
-        if let last = parts.last {
-            let tokens = last.split(separator: " ").map(String.init)
-            if let zip = tokens.last, zip.prefix(5).allSatisfy(\.isNumber), zip.count >= 5 {
-                postalCode = String(zip.prefix(5))
-                if tokens.count >= 2 { state = tokens[tokens.count - 2] }
-                parts.removeLast()
-            } else if tokens.count == 1, last.count == 2 {
-                state = last
-                parts.removeLast()
-            }
-        }
         if let unitIndex = parts.firstIndex(where: { AddressParts.isUnit($0) }) {
             unit = AddressParts.unitNumber(parts.remove(at: unitIndex))
-        } else if let range = street.range(of: #"\s(apt|unit|ste|suite|#)\.?\s*\S+$"#, options: [.regularExpression, .caseInsensitive]) {
+        } else if let range = street.range(of: #"\s(\#(Self.unitWord)|#)\.?\s*\S+$"#, options: [.regularExpression, .caseInsensitive]) {
             unit = AddressParts.unitNumber(String(street[range]).trimmingCharacters(in: .whitespaces))
             street = String(street[..<range.lowerBound])
         }
-        city = parts.last
+        // "GA" and "Georgia" at the end of an address are the state.
+        if let last = parts.last, USStates.state(last) == nil, let names = Countries.names(for: last) {
+            country = names[0]
+            parts.removeLast()
+        }
+        var words = parts.popLast()?.split(separator: " ").map(String.init) ?? []
+        if let zip = words.last, zip.count >= 5, zip.prefix(5).allSatisfy(\.isNumber) {
+            postalCode = String(zip.prefix(5))
+            if country == nil { country = "United States" }
+            words.removeLast()
+            // "Seattle, WA, 98101"
+            if words.isEmpty { words = parts.popLast()?.split(separator: " ").map(String.init) ?? [] }
+        }
+        // "WA", "Seattle WA", "New York" or "District of Columbia". Without a ZIP code, "Washington" alone is the city.
+        let count = [3, 2, 1].first { count in
+            guard words.count >= count, let found = USStates.state(words.suffix(count).joined(separator: " ")) else { return false }
+            return postalCode != nil || (words.count == count && !parts.isEmpty) || words.last == found.code
+        }
+        if let count {
+            let printed = words.suffix(count).joined(separator: " ")
+            state = printed.count == 2 ? printed : USStates.state(printed)?.code
+            words.removeLast(count)
+        } else if postalCode != nil, !parts.isEmpty, !words.isEmpty {
+            // A state of another country.
+            state = words.joined(separator: " ")
+            words = []
+        }
+        city = words.isEmpty ? parts.last : words.joined(separator: " ")
     }
 
     /// "88 Pine Ave, Apt 12, Portland, OR 97205" as you'd write it in two lines: "88 Pine Ave Apt 12" and
@@ -96,14 +115,41 @@ nonisolated struct AddressParts: Equatable, Sendable {
         return (parts.prefix(count).joined(separator: " "), parts.dropFirst(count).joined(separator: ", "))
     }
 
+    /// "Apt 3B" and "Ste.200", but not the cities Aptos and Sterling.
+    private static let unitWord = "(apartment|apt|unit|suite|ste)(?![a-z])"
+
     private static func isUnit(_ part: String) -> Bool {
-        part.range(of: #"^(apt|unit|ste|suite|#)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        part.range(of: #"^(\#(unitWord)|#)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// "Apt 3B" → "3B": the form has its own Apt/Ste/Flr checkbox.
     private static func unitNumber(_ part: String) -> String {
-        part.replacingOccurrences(of: #"^(apt|unit|ste|suite|#)\.?\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        part.replacingOccurrences(of: #"^(\#(unitWord)|#)\.?\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
+}
+
+/// Values that a document prints in two scripts, such as "女/F", "中国/CHINESE" and "四川/SICHUAN" on a Chinese passport.
+nonisolated enum TwoScripts {
+    /// The part in Latin letters, which forms and other documents have. A value in one script stays as it is.
+    static func latin(_ value: String) -> String {
+        guard value.contains(where: isOther), value.contains(where: isLatin) else { return value }
+        return value.split(whereSeparator: isOther)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/|,;·-–()（）[]").union(.whitespacesAndNewlines)) }
+            .filter { $0.contains(where: isLatin) }
+            .joined(separator: " ")
+    }
+
+    /// "F" for "F", "Female", "女/F" and "女", and "M" in the same way. Else its first letter, such as "X".
+    static func sex(_ value: String) -> String? {
+        latin(value).uppercased().first(where: \.isLetter).map { ["女": "F", "男": "M"][$0] ?? String($0) }
+    }
+
+    private static func isLatin(_ character: Character) -> Bool {
+        guard character.isLetter, let code = character.unicodeScalars.first?.value else { return false }
+        return code < 0x250 || (0x1E00..<0x1F00).contains(code)
+    }
+
+    private static func isOther(_ character: Character) -> Bool { character.isLetter && !isLatin(character) }
 }
 
 /// Countries as sites and documents write them: by name, by nationality, and by two- or three-letter code. A
@@ -111,7 +157,7 @@ nonisolated struct AddressParts: Equatable, Sendable {
 nonisolated enum Countries {
     /// The country a value names, or nil: every way to write it, its usual name first and its codes last.
     static func names(for value: String) -> [String]? {
-        index[key(value)].map { rows[$0] }
+        (index[key(value)] ?? index[key(TwoScripts.latin(value))]).map { rows[$0] }
     }
 
     /// "United States", "UNITED STATES" and "united-states" are the same.
