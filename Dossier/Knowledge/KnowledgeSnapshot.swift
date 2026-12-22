@@ -19,7 +19,8 @@ enum KnowledgeSnapshot {
     }
 
     static func documents(_ sources: [SourceDocument], overrides: [ProfileOverride] = []) -> [KnowledgeDocument] {
-        var documents = sources.filter { !$0.isGone && $0.isReady }.map { document($0) }
+        // One that waits to be read again counts with its last reading, or the document before it would answer.
+        var documents = sources.filter { !$0.isGone && $0.hasBeenRead }.map { document($0) }
         if let edited = edits(overrides) { documents.append(edited) }
         return documents
     }
@@ -52,7 +53,7 @@ enum KnowledgeSnapshot {
         var turns = VaultTurns()
         for source in sources {
             guard await turns.pause() else { return nil }
-            if !source.isGone, source.isReady { documents.append(document(source)) }
+            if !source.isGone, source.hasBeenRead { documents.append(document(source)) }
         }
         if let edited = edits(overrides) { documents.append(edited) }
         let knowledge = await build(documents, today: today)

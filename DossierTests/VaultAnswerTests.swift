@@ -152,12 +152,12 @@ extension VaultUpdatesTests {
             context = ModelContext(container)
         }
 
-        private func addPassport(_ hash: String, of person: String, number: String) throws -> SourceDocument {
+        private func addPassport(_ hash: String, of person: String, number: String, until: String = "2031-03-14") throws -> SourceDocument {
             let document = SourceDocument(contentHash: hash, fileName: "\(hash).pdf", kind: .passport, title: "Passport", engine: .privateCloudCompute, pageCount: 1)
             context.insert(document)
             document.state = .ready
             document.placement = LibraryPlacement(person: person, category: "Identity", folder: "Passports", name: "\(person) · Passport")
-            for (key, value) in [(FactKey.documentNumber, number), (.givenNames, person.uppercased()), (.expiryDate, "2031-03-14")] {
+            for (key, value) in [(FactKey.documentNumber, number), (.givenNames, person.uppercased()), (.expiryDate, until)] {
                 // Sealed with the ordinary key, numbers too: a test has no Face ID.
                 let fact = Fact(
                     key: key, sealedValue: try Sealer.shared.seal(value, sensitive: false),
@@ -224,6 +224,25 @@ extension VaultUpdatesTests {
             #expect(await answers.find("passport expires") == VaultAnswers.Found(), "The old one is gone at once")
             #expect(await find("passport expires", answers).answer?.main.text == "14 Mar 2036")
             answers.end()
+        }
+
+        /// A new version of Dossier reads the documents again, one after the other.
+        @Test(arguments: [DocumentState.queued, .downloading, .reading])
+        func aDocumentThatIsReadAgainAnswersMeanwhile(_ state: DocumentState) async throws {
+            VaultReader.startKeepingValues()
+            defer { VaultReader.stopKeepingValues() }
+            let old = try addPassport("old", of: "Li", number: "X1234821", until: "2021-03-14"), new = try addPassport("new", of: "Li", number: "Y7654377")
+            let added = SourceDocument(contentHash: "added", fileName: "added.pdf", kind: .passport, title: "Passport", engine: .privateCloudCompute, pageCount: 1)
+            context.insert(added)
+            (new.state, added.state) = (state, state)
+            try context.save()
+            let answers = VaultAnswers()
+            answers.read([old, new, added]) {}
+            #expect(await find("my passport number", answers).answer?.main.source.documentID == "new", "Not the passport before it")
+            answers.end()
+            #expect(KnowledgeSnapshot.documents([old, new, added]).map(\.id) == ["old", "new"], "Siri's too, and nothing is known of a new file")
+            new.state = .failed
+            #expect(KnowledgeSnapshot.documents([old, new]).map(\.id) == ["old"], "This one is for you to check")
         }
 
         @Test func theSearchShowsTheAnswerWithItsDocument() async throws {
