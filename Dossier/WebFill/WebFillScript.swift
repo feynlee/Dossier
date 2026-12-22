@@ -337,15 +337,19 @@ nonisolated enum WebFillScript {
             const light = { outline: '2px solid #6660E0', outlineOffset: '1px', boxShadow: '0 0 0 5px rgba(102, 96, 224, .22)' };
             seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
         };
+        // "A-" → "A negative". "A+" and "A-" differ only in their sign.
+        const signed = (s) => s.replace(/\b(ab|a|b|o|rh)\s?\+(ve)?$/i, '$1 positive').replace(/\b(ab|a|b|o|rh)\s?[-−–](ve)?$/i, '$1 negative');
         // The choice that says one of the values: the same words, else the shortest that starts with them, has them
         // as the site's own code, or holds them as whole words. `FormMatcher.shown` chooses the same way.
-        const words = (s) => ' ' + (s || '').toString().normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+        const words = (s) => ' ' + signed((s || '').toString().trim()).normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
         const match = (texts, codes, candidates) => {
             const wanted = candidates.map(words).filter((w) => w.trim()), long = wanted.filter((w) => w.length > 5 || /^ \d+ $/.test(w));
             const said = texts.map(words), tight = (w) => w.replace(/ /g, '');
             const same = (list) => { const all = list.map(tight); return wanted.map((w) => all.indexOf(tight(w))).find((i) => i >= 0); };
             const part = (test) => long.map((w) => said.reduce((best, t, i) => test(t, w) && (best < 0 || t.length < said[best].length) ? i : best, -1)).find((i) => i >= 0);
-            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w)) ?? -1;
+            // "Never married" isn't "Married".
+            const denies = (w) => / (never|not?|non|un|formerly|previously) /.test(w);
+            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w) && (denies(w) || !denies(t))) ?? -1;
         };
         // Writes one field, and remembers what it held.
         const put = ({ token, candidates }) => {

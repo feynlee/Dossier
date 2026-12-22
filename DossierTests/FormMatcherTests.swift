@@ -351,6 +351,17 @@ struct FormMatcherTests {
         #expect(choose("12", ["", "Unit 12", "12 (rear)"]) == "12 (rear)")
     }
 
+    /// Choices that differ in a sign or a small word say the opposite.
+    @Test func neverPicksTheOppositeChoice() {
+        func choose(_ value: String, _ options: [String]) -> String? { FormMatcher.shown([value], in: field("x", options: [""] + options)) }
+        let types = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"], named = ["A Positive", "A Negative", "B Positive", "B Negative", "AB Positive", "AB Negative", "O Positive", "O Negative"]
+        for (type, name) in zip(types, named) { #expect(choose(type, types) == type && choose(type, named) == name && choose(name, types) == type) }
+        #expect(choose("O Rh-", ["O Rh+", "O Rh-"]) == "O Rh-" && choose("O-", ["O+ve", "O-ve"]) == "O-ve" && choose("B −", ["B +", "B −"]) == "B −")
+        #expect(choose("Married", ["Never married", "Currently married"]) == "Currently married" && choose("Married", ["Never married", "Formerly married"]) == "Married")
+        #expect(choose("Hispanic or Latino", ["Not Hispanic or Latino", "Yes, Hispanic or Latino"]) == "Yes, Hispanic or Latino")
+        #expect(choose("Not Hispanic or Latino", ["Yes, Hispanic or Latino", "I am not Hispanic or Latino"]) == "I am not Hispanic or Latino")
+    }
+
     @Test func fitsAValueToItsBox() {
         func write(_ value: String, kind: FormValueKind = .text, _ field: FieldDescriptor) -> String? { FormMatcher.candidates(for: value, kind: kind, part: nil, field: field).first }
         #expect(write("(503) 555-0134", field("Phone", max: 10)) == "5035550134")

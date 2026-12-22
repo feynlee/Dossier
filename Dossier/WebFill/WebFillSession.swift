@@ -425,7 +425,7 @@ struct WebFillItem {
 
     /// Whether the field holds this value already, however the site writes it: "(503) 555-0134".
     func isOnPage(in catalog: FormCatalog) -> Bool {
-        let plain = { (text: String) in text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let plain = { (text: String) in FormMatcher.signed(text).lowercased().filter { $0.isLetter || $0.isNumber } }
         let now = plain(field.currentValue)
         guard !now.isEmpty else { return false }
         // Only the last digits of a number are known without Face ID, and a third of one has none of those.

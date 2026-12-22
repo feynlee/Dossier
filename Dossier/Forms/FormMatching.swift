@@ -815,12 +815,19 @@ nonisolated enum FormMatcher {
 
     // MARK: Values
 
+    /// "A-" → "A negative". "A+" and "A-" differ only in their sign.
+    static func signed(_ text: String) -> String {
+        [(#"\+"#, "positive"), ("[-−–]", "negative")].reduce(text.trimmingCharacters(in: .whitespaces)) { text, sign in
+            text.replacingOccurrences(of: #"\b(ab|a|b|o|rh)\s?"# + sign.0 + "(ve)?$", with: "$1 " + sign.1, options: [.regularExpression, .caseInsensitive])
+        }
+    }
+
     /// What will actually be entered: for a dropdown or radio group, the choice that matches. The page script
     /// chooses the same way (`match` in `WebFillScript.fill`).
     static func shown(_ candidates: [String], in field: FieldDescriptor) -> String? {
         guard !field.options.isEmpty else { return candidates.first }
         func words(_ text: String) -> String {
-            let plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased().filter { !"'’.".contains($0) }
+            let plain = signed(text).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased().filter { !"'’.".contains($0) }
             return " " + plain.map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined().split(separator: " ").joined(separator: " ") + " "
         }
         let options = field.options.map { ($0, words($0)) }, wanted = candidates.map(words).filter { $0 != "  " }
@@ -828,7 +835,9 @@ nonisolated enum FormMatcher {
             if let option = options.first(where: { $0.1.filter { $0 != " " } == candidate.filter { $0 != " " } }) { return option.0 }
         }
         let long = wanted.filter { $0.count > 5 || Int($0.trimmingCharacters(in: .whitespaces)) != nil }
-        for test in [{ (option: String, value: String) in option.hasPrefix(value) }, { $0.contains($1) }] {
+        // "Never married" isn't "Married".
+        func denies(_ words: String) -> Bool { words.range(of: " (never|not?|non|un|formerly|previously) ", options: .regularExpression) != nil }
+        for test in [{ (option: String, value: String) in option.hasPrefix(value) }, { $0.contains($1) && (denies($1) || !denies($0)) }] {
             for candidate in long {
                 if let option = options.filter({ test($0.1, candidate) }).min(by: { $0.1.count < $1.1.count }) { return option.0 }
             }

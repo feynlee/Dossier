@@ -131,6 +131,15 @@ for (const name of ['login', 'search', 'article']) test(`Stays away from pages w
     same([await drawn(page), native.log.length], [[], 0], 'Nothing on the page, and Dossier isn’t asked');
 });
 
+test('Picks the choice that says the same, and not the opposite', async ({ page, open }) => {
+    await open('focus.html');
+    await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<p><label>Marital status <select id="m"><option></option><option>Never married</option><option>Currently married</option></select></label></p>'));
+    await waitForBar(page, /^Fill 5 fields/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 5 fields/);
+    same(await page.inputValue('#m'), 'Currently married', 'The list');
+});
+
 test('Offers the next step of a form on one page, with the same Face ID', async ({ page, open }) => {
     await open('steps.html');
     await waitForBar(page, /^Fill 4 fields/);

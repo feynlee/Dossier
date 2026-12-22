@@ -289,6 +289,19 @@ extension WebFillTests {
         #expect(try item("address.state", holds: "Oregon", options: ["", "Ohio", "Oregon"]).isOnPage(in: catalog))
         #expect(try !item("you.familyName", holds: "Svensson").isOnPage(in: catalog))
         #expect(try !item("you.familyName", holds: "").isOnPage(in: catalog))
+        let blood = FormCatalog(entries: [try entry("you.detail.blood-type", "A-")])
+        #expect(!WebFillItem(field: FieldDescriptor(id: "b", memoryKey: "b", label: "Blood type", currentValue: "A+"), entry: blood.entries[0], part: nil).isOnPage(in: blood))
+    }
+
+    /// "A-" isn't "A+", and "Married" isn't "Never married".
+    @Test func picksTheChoiceThatSaysTheSame() async throws {
+        let session = await load(html: """
+            <label>Blood type <select id="a"><option></option><option>A+</option><option>A-</option></select></label>
+            <label>Marital status <select id="b"><option></option><option>Never married</option><option>Currently married</option></select></label>
+            """)
+        _ = await session.fillPage(from: FormCatalog(entries: [try entry("you.detail.blood-type", "A-"), try entry("you.detail.marital-status", "Married")]))
+        #expect(try await value("a", in: session) == "A-")
+        #expect(try await value("b", in: session) == "Currently married")
     }
 
     @Test func saysWhatAFillDid() {
