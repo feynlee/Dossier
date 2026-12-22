@@ -26,8 +26,10 @@ struct WebFillTests {
         return await load(html: try String(contentsOf: url, encoding: .utf8))
     }
 
-    func load(html: String) async -> WebFillSession {
-        let session = WebFillSession()
+    /// In a session that's open already, or in a new one.
+    @discardableResult
+    func load(html: String, in open: WebFillSession? = nil) async -> WebFillSession {
+        let session = open ?? WebFillSession()
         // As wide as a phone, so every field has a size.
         session.webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         await withCheckedContinuation { continuation in
@@ -217,6 +219,28 @@ extension WebFillTests {
         #expect(await session.fillPage(from: catalog).filled == 1)
         #expect(await session.undo() == 1)
         #expect(await session.scan().map(\.currentValue) == ["", "ANNA", "ERIKSSON"])
+    }
+
+    /// Between Dossier's look at a page and the fill, the site can hide a frame or go on to another page. Neither gets
+    /// anything then.
+    @Test func fillsOnlyWhatYouReviewed() async throws {
+        let field = "<label>Family name <input id='a'></label>"
+        let session = await load(html: field + "<iframe width='340' height='300' src=\"data:text/html,<label>First name <input name='b'></label>\"></iframe>")
+        let catalog = FormCatalog(entries: try SamplePerson.entries(isGated: false))
+        var plan = await session.plan(for: catalog)
+        for _ in 0..<50 where plan.fields.count < 2 {
+            try await Task.sleep(for: .milliseconds(100))
+            plan = await session.plan(for: catalog)
+        }
+        #expect(plan.items(in: catalog).count == 2)
+        _ = try await session.webView.evaluateJavaScript("document.querySelector('iframe').style.opacity = 0; true")
+        #expect(await session.fill(plan.items(in: catalog), on: plan.page, from: catalog).filled == 1)
+        #expect(try await value("a", in: session) == "ERIKSSON")
+
+        await load(html: field, in: session)
+        #expect(await session.scan().count == 1)
+        #expect(await session.fill(plan.items(in: catalog), on: plan.page, from: catalog).isEmpty)
+        #expect(try await value("a", in: session) == "")
     }
 
     /// A state that comes up after the country, and one tap takes both.

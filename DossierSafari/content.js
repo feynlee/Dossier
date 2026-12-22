@@ -1003,7 +1003,7 @@
             }
             // One list, and one fill, is for one person: whoever the first part with values is for.
             const whose = (parts.find((p) => p.matches.length) || part).person;
-            return { page, problem, person: whose, people: names.find((list) => list.length) || [], parts: parts.filter((p) => p.person === whose) };
+            return { id: me, page, problem, person: whose, people: names.find((list) => list.length) || [], parts: parts.filter((p) => p.person === whose) };
         },
         // You chose someone else in the popup. What Dossier wrote on this page goes out first, so that the values of two
         // people never meet in one form.

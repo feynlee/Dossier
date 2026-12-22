@@ -124,12 +124,9 @@ async function fill() {
     })).filter((part) => part.items.length);
     values = new Map();
     $('fill').disabled = true;
-    try {
-        await askPage({ type: 'fill', parts, person: page.person });
-        window.close();
-    } catch (error) {
-        say('The page has changed. Open Dossier again to fill it.');
-    }
+    // Only the page that this list is about takes them. The tab can show another one by now.
+    const reply = await askPage({ type: 'fill', target: page.id, parts, person: page.person }).catch(() => null);
+    if (reply?.isHeard) window.close(); else say('The page has changed. Open Dossier again to fill it.');
 }
 
 // Whose values these are, when there are others to choose from. You're the first.

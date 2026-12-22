@@ -421,6 +421,22 @@ test('The popup keeps numbers closed without Face ID, and shows a split date as 
     await popup.close();
 });
 
+test('The popup fills only the page it read', async ({ page, open }) => {
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    const popup = await openPopup(page);
+    await until(() => popup.evaluate(() => document.body.innerText.includes('ERIKSSON')));
+    // The site goes on to another page by itself.
+    await page.goto(site.url('Clinic registration.html', 'elsewhere'));
+    await waitForBar(page, /^Fill/);
+    const empty = await valuesOf(page);
+    await popup.click('#fill').catch(() => {});
+    await pause(1500);
+    same(await valuesOf(page), empty, 'The new page gets nothing');
+    same(popup.isClosed() || await popup.textContent('#message'), 'The page has changed. Open Dossier again to fill it.', 'The popup says why');
+    await popup.close();
+});
+
 // MARK: Filling for someone else
 
 // Anna's own values. Her address is Jon's too, and her name is right where a form asks for his spouse.
