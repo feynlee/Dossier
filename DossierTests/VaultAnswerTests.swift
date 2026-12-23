@@ -140,6 +140,11 @@ struct VaultAnswerTests {
         #expect(VaultAnswer.documents(named: "US visa", in: knowledge) == ["us"] && VaultAnswer.documents(named: "chinese passport", in: knowledge) == ["old", "chinese"])
     }
 
+    @Test func twoPeopleBornInOneCountryAreTwoAnswers() {
+        #expect(VaultAnswer.find("place of birth", in: knowledge)?.facts.map(\.person) == ["Anna", "David", "Emma"])
+        #expect(answer("landlord phone number") == nil, "The phone on the lease is yours")
+    }
+
     /// The label says the year, or that it's the first one: the document may not.
     @Test func aYearAsksForThatYear() throws {
         #expect(answer("rent in 2021") == "Monthly rent in 2021 = $2,150.00")

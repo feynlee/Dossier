@@ -205,7 +205,10 @@ private nonisolated struct VaultQuestion {
         }
         var others = claims.dropFirst().prefix(3).map { fact(top.topic, $0) }
         func add(_ topic: KnowledgeTopic) {
-            guard others.count < 3, let claim = RuleAnswerer.picked(from: topic, question), !claims.contains(where: { RuleAnswerer.sameAnswer($0.value, claim.value) }) else { return }
+            guard others.count < 3, let claim = RuleAnswerer.picked(from: topic, question) else { return }
+            // You all live at one address, but two people born in one country are two answers.
+            let isTheirOwn = topic.behavior == .identity && topic.person != top.topic.person
+            guard isTheirOwn || !claims.contains(where: { RuleAnswerer.sameAnswer($0.value, claim.value) }) else { return }
             let fact = fact(topic, claim)
             // Another address of the same person is an old one, or a mistake.
             guard !([main] + others).contains(where: { $0.person == fact.person && $0.name == fact.name }) else { return }
