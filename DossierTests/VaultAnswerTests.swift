@@ -285,6 +285,66 @@ extension VaultUpdatesTests {
             #expect(await find("passport number", answers) == VaultAnswers.Found(), "Nothing stays after the search")
         }
 
+        /// Personal information shows the number you typed, so the answers have it too, sealed as you saved it.
+        @Test func aNumberThatYouCorrectedWins() async throws {
+            VaultReader.startKeepingValues()
+            defer { VaultReader.stopKeepingValues() }
+            let old = try addPassport("old", of: "Li", number: "X0000001", until: "2021-03-14"), mine = try addPassport("mine", of: "Li", number: "X1234821")
+            let scan = try addPassport("scan", of: "Li", number: "X1234827"), hers = try addPassport("hers", of: "Mei", number: "Y7654377")
+            let sealed = try Sealer.shared.seal("X1234829", sensitive: false)
+            context.insert(ProfileOverride(key: ProfileKey.passportNumber.rawValue, sealedValue: sealed, isSensitive: true))
+            try context.save()
+            let answers = VaultAnswers()
+            answers.read([old, mine, scan, hers]) {}
+            for query in ["my passport number", "li's passport number"] {
+                let answer = try #require(await find(query, answers).answer)
+                #expect(answer.main.text == nil && answer.main.number == SealedNumber(sealed: sealed, hint: nil), "\(query)")
+                #expect(answer.main.sourceLabel == "Edited by you" && answer.main.source.kind == .addedByYou && answer.others.isEmpty)
+                #expect(answers.route(to: answer.main) == .document(mine.persistentModelID) || answers.route(to: answer.main) == .document(scan.persistentModelID))
+            }
+            #expect(await find("mei's passport number", answers).answer?.main.source.documentID == "hers", "The correction is yours")
+            #expect(await find("my old passport number", answers).answer?.main.source.documentID == "old")
+            #expect(await find("when does my passport expire", answers).answer?.main.sourceLabel.hasPrefix("Passport") == true)
+            answers.end()
+
+            let siri = RuleAnswerer.answer(KnowledgeQuestion("What's my passport number?", knowledge: try KnowledgeSnapshot.knowledge(in: context)), in: try KnowledgeSnapshot.knowledge(in: context))
+            #expect(siri?.text == "Your passport document number is a hidden number, edited by you.")
+            #expect(siri?.sources.map(\.title) == ["Edited by you"] && siri?.hiddenFactID != nil)
+        }
+
+        /// Two documents that agree don't win over what you typed. Without a document, it still answers.
+        @Test func whatYouTypedWinsOverEveryDocument() throws {
+            func edit(_ key: ProfileKey, _ value: String) throws -> ProfileOverride {
+                ProfileOverride(key: key.rawValue, sealedValue: try Sealer.shared.seal(value, sensitive: false), isSensitive: key.isSensitive)
+            }
+            func document(_ id: String, _ kind: DocumentKind) -> SourceDocument {
+                let document = SourceDocument(contentHash: id, fileName: "\(id).pdf", kind: kind, title: kind.displayName, engine: .privateCloudCompute, pageCount: 1)
+                context.insert(document)
+                document.state = .ready
+                document.placement = LibraryPlacement(person: "Li", category: "Identity", folder: "Cards", name: id)
+                return document
+            }
+            let sources = [document("card", .greenCard), document("permit", .employmentAuthorization)]
+            for source in sources {
+                for (key, value) in [(FactKey.surname, "CHEN"), (.givenNames, "LI"), (.alienNumber, "A111111111")] {
+                    let fact = Fact(key: key, sealedValue: try Sealer.shared.seal(value, sensitive: false), sealedHint: nil, status: .verified, check: .mrz, page: 1)
+                    if key.isSensitive { fact.fingerprint = Data("same".utf8) }
+                    fact.document = source
+                    context.insert(fact)
+                }
+            }
+            let edits = [try edit(.surname, "CHAN"), try edit(.alienNumber, "A222222222"), try edit(.licenceNumber, "WDL123")]
+            for edit in edits { context.insert(edit) }
+            try context.save()
+            let knowledge = KnowledgeBuilder.build(KnowledgeSnapshot.documents(sources, overrides: edits), today: .today)
+            func fact(_ query: String) -> VaultFact? { VaultAnswer.find(query, in: knowledge)?.main }
+            #expect(fact("my surname")?.text == "CHAN" && fact("my full name")?.text == "LI CHAN")
+            #expect(RuleAnswerer.answer(KnowledgeQuestion("What's my full name?", knowledge: knowledge), in: knowledge)?.text == "Your full name is LI CHAN, edited by you.")
+            #expect(fact("my a-number")?.factID == "edited-by-you|alienNumber" && fact("green card a-number")?.factID == "edited-by-you|alienNumber")
+            #expect(fact("my driver's license number")?.factID == "edited-by-you|licenceNumber")
+            #expect(!knowledge.topics.contains { $0.isConflict } && !knowledge.topics.flatMap(\.claims).contains { $0.value.isSensitive && $0.value.text != nil })
+        }
+
         /// An answer never comes from what was read before a change.
         @Test func aChangeIsReadAgain() async throws {
             VaultReader.startKeepingValues()

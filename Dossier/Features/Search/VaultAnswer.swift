@@ -363,7 +363,8 @@ private nonisolated struct VaultQuestion {
 
     private func fact(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, label: String? = nil, text: String? = nil, detail: String? = nil) -> VaultFact {
         let today = knowledge.today
-        let isEdited = claim.source.kind == .addedByYou
+        let source = claim.origin
+        let isEdited = source.kind == .addedByYou
         // A lease is the household's.
         let isShared = claim.source.kind == .lease || knowledge.people.count < 2
         let label = label ?? self.label(of: topic, claim)
@@ -372,8 +373,8 @@ private nonisolated struct VaultQuestion {
         let value = isHidden ? nil : text ?? Self.written(topic.behavior == .event && claim.value.text?.isEmpty != false ? claim.date?.display ?? "" : claim.value.text ?? claim.value.spoken)
         var fact = VaultFact(
             id: "\(topic.id)#\(claim.id)#\(claim.date?.iso ?? "")", name: label, label: isShared ? label : "\(label) · \(topic.person)", text: value, detail: detail,
-            person: topic.person, source: claim.source,
-            sourceLabel: isShared || isEdited ? claim.source.title : "\(claim.source.title) · \(topic.person)",
+            person: topic.person, source: source,
+            sourceLabel: isShared || isEdited ? source.title : "\(source.title) · \(topic.person)",
             field: claim.field, factID: claim.value.factID
         )
         fact.isCode = isHidden || (text == nil && (key?.isMonospaced == true || value.map(Self.isCode) == true))

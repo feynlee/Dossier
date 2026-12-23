@@ -20,9 +20,7 @@ enum KnowledgeSnapshot {
 
     static func documents(_ sources: [SourceDocument], overrides: [ProfileOverride] = []) -> [KnowledgeDocument] {
         // One that waits to be read again counts with its last reading, or the document before it would answer.
-        var documents = sources.filter { !$0.isGone && $0.hasBeenRead }.map { document($0) }
-        if let edited = edits(overrides) { documents.append(edited) }
-        return documents
+        edited(sources.filter { !$0.isGone && $0.hasBeenRead }.map { document($0) }, by: overrides)
     }
 
     static func knowledge(in context: ModelContext, today: SimpleDate = .today) throws -> Knowledge {
@@ -55,8 +53,7 @@ enum KnowledgeSnapshot {
             guard await turns.pause() else { return nil }
             if !source.isGone, source.hasBeenRead { documents.append(document(source)) }
         }
-        if let edited = edits(overrides) { documents.append(edited) }
-        let knowledge = await build(documents, today: today)
+        let knowledge = await build(edited(documents, by: overrides), today: today)
         guard await turns.pause() else { return nil }
         keep(knowledge, of: context)
         return knowledge
@@ -116,20 +113,55 @@ enum KnowledgeSnapshot {
         )
     }
 
-    /// Values you edited in Personal information: they win over every document.
-    static func edits(_ overrides: [ProfileOverride]) -> KnowledgeDocument? {
+    /// The documents with the values you edited in Personal information, which win over every document. The number of a
+    /// passport or a licence takes the place of the one on the document that Personal information shows, so the ones
+    /// before it stay. The others are a document of their own.
+    private static func edited(_ documents: [KnowledgeDocument], by overrides: [ProfileOverride]) -> [KnowledgeDocument] {
+        var documents = documents
         var fields: [FactKey: KnowledgeValue] = [:]
         var newest = Date.distantPast
-        for override in overrides where !override.isSensitive && !override.isDeleted {
-            guard let key = ProfileKey(rawValue: override.keyRaw), let text = VaultReader.open(override.sealedValue) else { continue }
-            let factKey = key == .currentAddress ? FactKey.address : key.factKey
-            guard let factKey else { continue }
-            fields[factKey] = KnowledgeValue(text: text, strength: .confirmed)
+        // They are yours: a passport of your family keeps its number.
+        let owner = KnowledgeBuilder.ownerName(documents)
+        let mine = documents.indices.filter { index in documents[index].person.map { $0 == owner || $0 == KnowledgeBuilder.household } ?? true }
+        for override in overrides where !override.isDeleted {
+            guard let key = ProfileKey(rawValue: override.keyRaw), let value = value(of: override) else { continue }
+            switch key {
+            case .passportNumber, .licenceNumber:
+                let kinds = mine.filter { key.sources.contains(documents[$0].kind) }
+                let numbered = kinds.filter { documents[$0].fields[.documentNumber] != nil }
+                guard let current = (numbered.isEmpty ? kinds : numbered).max(by: { end(documents[$0]) < end(documents[$1]) }) else {
+                    let kind = key.sources[0]
+                    documents.append(KnowledgeDocument(id: "edited-by-you-\(kind.rawValue)", kind: kind, title: kind.displayName, person: owner, fields: [.documentNumber: value], addedAt: override.editedAt))
+                    continue
+                }
+                // Another scan of it can have the same mistake.
+                let (kind, until) = (documents[current].kind, documents[current].date(.expiryDate))
+                for index in kinds where index == current || until != nil && documents[index].kind == kind && documents[index].date(.expiryDate) == until {
+                    documents[index].fields[.documentNumber] = value
+                }
+            case .alienNumber:
+                // You have one for life.
+                let shown = mine.filter { documents[$0].fields[.alienNumber] != nil }
+                for index in shown { documents[index].fields[.alienNumber] = value }
+                if shown.isEmpty { fields[.alienNumber] = value }
+            default:
+                guard let factKey = key == .currentAddress ? .address : key.factKey else { continue }
+                fields[factKey] = value
+            }
             newest = max(newest, override.editedAt)
         }
-        guard !fields.isEmpty else { return nil }
+        guard !fields.isEmpty else { return documents }
         fields[.issueDate] = KnowledgeValue(text: SimpleDate(utc: newest).iso, strength: .confirmed)
-        return KnowledgeDocument(id: "edited-by-you", kind: .addedByYou, title: "Edited by you", person: nil, fields: fields, addedAt: newest)
+        return documents + [KnowledgeDocument(id: "edited-by-you", kind: .addedByYou, title: "Edited by you", person: nil, fields: fields, addedAt: newest)]
+    }
+
+    private static func end(_ document: KnowledgeDocument) -> Date { document.date(.expiryDate)?.date ?? .distantPast }
+
+    /// A number stays sealed. Without Face ID nothing is known of it, not even its last four characters.
+    private static func value(of override: ProfileOverride) -> KnowledgeValue? {
+        let id = KnowledgeValue.editedPrefix + override.keyRaw
+        if override.isSensitive { return KnowledgeValue(isSensitive: true, strength: .confirmed, factID: id, fingerprint: id) }
+        return VaultReader.open(override.sealedValue).map { KnowledgeValue(text: $0, strength: .confirmed, factID: id) }
     }
 
     /// Opens a sensitive value an answer referred to, after Face ID.

@@ -418,7 +418,7 @@ nonisolated enum KnowledgeBuilder {
                     }
                 }
                 func best(_ group: [(claim: KnowledgeClaim, match: String, priority: Int)]) -> (claim: KnowledgeClaim, match: String, priority: Int) {
-                    group.max { a, b in
+                    group.first { $0.claim.value.isEdited } ?? group.max { a, b in
                         if a.claim.value.strength != b.claim.value.strength { return a.claim.value.strength < b.claim.value.strength }
                         if a.priority != b.priority { return a.priority > b.priority }
                         return (a.claim.value.text?.count ?? 0) < (b.claim.value.text?.count ?? 0)
@@ -426,14 +426,16 @@ nonisolated enum KnowledgeBuilder {
                 }
                 func score(_ group: [(claim: KnowledgeClaim, match: String, priority: Int)]) -> (Int, Int, Int) {
                     let top = best(group)
-                    return (top.claim.value.strength.rawValue >= KnowledgeStrength.checksum.rawValue ? 1 : 0, group.count, -top.priority)
+                    return (top.claim.value.isEdited ? 2 : top.claim.value.strength >= .checksum ? 1 : 0, group.count, -top.priority)
                 }
                 groups.sort { score($0) > score($1) }
                 let winner = best(groups[0])
                 let others = groups.flatMap { $0 }.map { $0.claim }.filter { $0.id != winner.claim.id } + countryOnly
                 var note: String?
                 var isConflict = false
-                if groups.count > 1 {
+                if winner.claim.value.isEdited {
+                    note = "You edited this value."
+                } else if groups.count > 1 {
                     let outliers = groups.dropFirst().flatMap { $0 }
                     let strongOutlier = outliers.contains { $0.claim.value.strength >= .checksum || ($0.priority < winner.priority && groups[0].count == 1) }
                     if strongOutlier || groups[1].count >= groups[0].count {
@@ -455,8 +457,9 @@ nonisolated enum KnowledgeBuilder {
             }
             // The full name, and other names used (a married name on an insurance card).
             if let given = results[.givenNames], let surname = results[.surname], let g = given.value.text, let s = surname.value.text {
-                var full = given
+                var full = surname.value.isEdited ? surname : given
                 full.value = .plain("\(g) \(s)", strength: min(given.value.strength, surname.value.strength))
+                if surname.value.isEdited { full.value.factID = surname.value.factID }
                 full.field = "fullName"
                 let variants = owned.compactMap { document -> KnowledgeClaim? in
                     guard let other = document.fields[.surname]?.text, KnowledgeText.compact(other) != KnowledgeText.compact(s) else { return nil }

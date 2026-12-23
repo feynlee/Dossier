@@ -154,7 +154,7 @@ struct KnowledgeEntity: IndexedEntity {
         name = "\(subject) \(topic.name.replacingOccurrences(of: " · ", with: " "))".lowercased().capitalizedFirst
         value = topic.current.map { claim in
             if topic.behavior == .event, let date = claim.date { return date.display + (claim.label.map { " · \($0)" } ?? "") }
-            return claim.value.text.map { SimpleDate(iso: $0)?.display ?? $0 } ?? "ends in \(claim.value.hint ?? "····")"
+            return claim.value.text.map { SimpleDate(iso: $0)?.display ?? $0 } ?? claim.value.hint.map { "ends in \($0)" } ?? "Hidden number"
         } ?? "Unknown"
         person = topic.person
     }

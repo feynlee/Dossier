@@ -46,6 +46,10 @@ nonisolated struct KnowledgeValue: Sendable, Equatable, Codable {
         return hint.map { "a number ending in \($0)" } ?? "a hidden number"
     }
 
+    /// You typed it in Personal information. The number of a document can then be another one than its page shows.
+    var isEdited: Bool { factID?.hasPrefix(Self.editedPrefix) == true }
+    static let editedPrefix = "edited-by-you|"
+
     /// For comparing two readings: the clear text, or the fingerprint of a sensitive value.
     var comparable: String? { text ?? fingerprint }
 }
@@ -116,6 +120,11 @@ nonisolated struct KnowledgeClaim: Sendable, Codable, Identifiable {
     var label: String?
     /// Its document isn't in use any more: it ended, or a newer one took its place.
     var isEnded = false
+
+    /// Where to say that the value is from: a number that you corrected isn't on its document.
+    var origin: KnowledgeSource {
+        value.isEdited ? KnowledgeSource(documentID: source.documentID, title: "Edited by you", kind: .addedByYou) : source
+    }
 }
 
 nonisolated struct KnowledgeTopic: Sendable, Codable, Identifiable {

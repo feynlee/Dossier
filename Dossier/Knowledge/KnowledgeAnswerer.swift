@@ -47,7 +47,7 @@ nonisolated enum RuleAnswerer {
             return make("\(subject.capitalizedFirst) \(subject == "you" ? "have" : "has") \(events.count) on file: \(dates.joined(separator: ", ")).", topic, events)
         }
         guard let claim = picked(from: topic, question) else { return nil }
-        let end = claim.source.title.isEmpty ? "." : ", from \(claim.source.title)."
+        let end = claim.value.isEdited ? ", edited by you." : claim.source.title.isEmpty ? "." : ", from \(claim.source.title)."
         return make(KnowledgeSpeech.sentence(topic, claim, knowledge: knowledge, question: question) + end, topic, [claim])
     }
 
@@ -244,7 +244,7 @@ nonisolated enum RuleAnswerer {
 
     static func make(_ text: String, _ topic: KnowledgeTopic, _ claims: [KnowledgeClaim]) -> KnowledgeAnswer {
         KnowledgeAnswer(
-            text: text, method: .rules, topicIDs: [topic.id], sources: Array(Set(claims.map(\.source))).sorted { $0.title < $1.title },
+            text: text, method: .rules, topicIDs: [topic.id], sources: Array(Set(claims.map(\.origin))).sorted { $0.title < $1.title },
             hiddenFactID: claims.first { $0.value.isSensitive }?.value.factID, found: true
         )
     }
@@ -510,7 +510,7 @@ nonisolated struct ModelAnswerer {
         }
         return KnowledgeAnswer(
             text: reply.answer, method: engine == .privateCloud ? .privateCloud : .onDevice, topicIDs: used,
-            sources: Array(Set(used.compactMap { knowledge.topic($0)?.current?.source })),
+            sources: Array(Set(used.compactMap { knowledge.topic($0)?.current?.origin })),
             hiddenFactID: used.first.flatMap { knowledge.topic($0)?.current }.flatMap { $0.value.isSensitive ? $0.value.factID : nil }
                 ?? claims.first { $0.value.isSensitive }?.value.factID,
             found: reply.outcome == "answered"
@@ -621,10 +621,10 @@ nonisolated enum KnowledgeContext {
 
     static func describe(_ claim: KnowledgeClaim, behavior: KnowledgeTopic.Behavior) -> String {
         // Dates are written out ("1 March 2031") so the model repeats them instead of re-reading 2031-03-01.
-        let value = claim.value.text != nil ? KnowledgeSpeech.value(claim.value) : "[hidden number ending \(claim.value.hint ?? "????")]"
+        let value = claim.value.text != nil ? KnowledgeSpeech.value(claim.value) : claim.value.hint.map { "[hidden number ending \($0)]" } ?? "[hidden number]"
         var parts = [value]
         if let label = claim.label, behavior == .event, !value.contains(label) { parts.append(label) }
-        var source = claim.source.title
+        var source = claim.origin.title
         if let from = claim.validFrom, let to = claim.validUntil { source += ", \(from.spoken) to \(to.spoken)" }
         else if let date = claim.date, behavior != .event { source += ", \(date.spoken)" }
         parts.append("(\(source))")

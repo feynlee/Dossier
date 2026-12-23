@@ -105,12 +105,19 @@ final class VaultAnswers {
     private func withNumbers(_ answer: VaultAnswer) -> VaultAnswer? {
         func withNumber(_ fact: VaultFact) -> VaultFact? {
             guard fact.isNumber else { return fact }
-            guard let stored = stored(fact) else { return nil }
+            guard let number = number(of: fact) else { return nil }
             var fact = fact
-            fact.number = SealedNumber(sealed: stored.sealedValue, hint: stored.sealedHint)
+            fact.number = number
             return fact
         }
         return withNumber(answer.main).map { VaultAnswer(main: $0, others: answer.others.compactMap(withNumber)) }
+    }
+
+    private func number(of fact: VaultFact) -> SealedNumber? {
+        if let stored = stored(fact) { return SealedNumber(sealed: stored.sealedValue, hint: stored.sealedHint) }
+        // One that you corrected in Personal information is stored there.
+        let edits = try? documents.first?.modelContext?.fetch(FetchDescriptor<ProfileOverride>())
+        return edits?.first { KnowledgeValue.editedPrefix + $0.keyRaw == fact.factID }.map { SealedNumber(sealed: $0.sealedValue, hint: nil) }
     }
 
     private func document(_ hash: String) -> SourceDocument? {
