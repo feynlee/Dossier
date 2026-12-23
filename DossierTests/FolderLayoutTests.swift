@@ -104,6 +104,21 @@ struct FolderLayoutTests {
         #expect(FolderStack.lineHeight(phone) == 46)
     }
 
+    @Test func theTabOfAnOpenFolderHasOnlyItsColor() {
+        let rect = CGRect(x: 0, y: 0, width: 386, height: 600), curve = CGPoint(x: FolderShape.tab + 15, y: FolderShape.step / 2 + 1)
+        let open = FolderOpening(height: 600, lift: FolderOpening.openLift).path(in: rect)
+        #expect(!open.contains(curve))
+        #expect(open.contains(CGPoint(x: curve.x, y: FolderShape.step + 2)))
+        #expect(open.contains(CGPoint(x: 193, y: 599)))
+        // The corners stay round.
+        #expect(!open.contains(CGPoint(x: 1, y: 599)))
+        #expect(!open.contains(CGPoint(x: 385, y: FolderShape.step + 2)))
+        // The papers of a closed folder stick out.
+        let closed = FolderOpening(height: 600, lift: FolderOpening.closedLift).path(in: rect)
+        #expect(closed.contains(curve))
+        #expect(closed.contains(CGPoint(x: 300, y: -20)))
+    }
+
     @Test func eachKindOfPaperStartsUnderItsHeading() {
         let grid = PaperGrid([.init(title: "Cards", aspects: [1.5, 1.5, 1.5]), .init(title: "None", aspects: []), .init(title: "Letters", aspects: [0.77])], metrics: phone)
         #expect(grid.headings.map(\.title) == ["Cards", "Letters"])

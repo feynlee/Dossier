@@ -36,7 +36,7 @@ struct FolderInStack: View {
             if isMade {
                 FolderShape(height: height).fill(style.soft)
                 FolderInside(folder: folder, isOpen: isOpen, style: style, metrics: metrics, stage: stage, actions: actions)
-                    .clipShape(FolderOpening(height: height, lift: isOpen ? 0 : FolderOpening.closedLift))
+                    .clipShape(FolderOpening(height: height, lift: isOpen ? FolderOpening.openLift : FolderOpening.closedLift))
                     .modifier(GoesBack(stage: stage))
             } else {
                 PaperEdges(count: folder.count, metrics: metrics)
