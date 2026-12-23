@@ -957,8 +957,14 @@ nonisolated struct DateFormat {
         }
     }
 
+    /// Letters say it best: in "Before 12/31/2008 (DD/MM/YYYY)" the number is only a limit.
     init?(text: String) {
-        let text = Self.spelled(text.lowercased())
+        let text = text.lowercased()
+        guard let format = DateFormat(letters: text) ?? Self.spelled(text).flatMap(DateFormat.init(letters:)) else { return nil }
+        self = format
+    }
+
+    private init?(letters text: String) {
         if let range = text.range(of: #"\b(mmddyyyy|ddmmyyyy|yyyymmdd)\b"#, options: .regularExpression) {
             let run = text[range]
             self.init(pieces: run.hasPrefix("y") ? ["yyyy", "mm", "dd"] : [String(run.prefix(2)), String(run.dropFirst(2).prefix(2)), "yyyy"], separator: "")
@@ -975,19 +981,20 @@ nonisolated struct DateFormat {
     }
 
     /// An example with its letters: "31/12/1990" says "dd/mm/yyyy". A number over 12 is the day, and a date with dots
-    /// starts with it. "01/02/1990" can be both, so it stays as it is.
-    private static func spelled(_ text: String) -> String {
-        guard let range = text.range(of: #"\b([0-9]{4}|[0-9]{1,2})\s?([/.\-\s])\s?[0-9]{1,2}\s?\2\s?([0-9]{4}|[0-9]{1,2})\b"#, options: .regularExpression) else { return text }
+    /// starts with it. "01/02/1990" can be both, so it says nothing. Nor does "1.2.3", which is the number of a question.
+    private static func spelled(_ text: String) -> String? {
+        guard let range = text.range(of: #"\b([0-9]{4}|[0-9]{1,2})\s?([/.\-\s])\s?[0-9]{1,2}\s?\2\s?([0-9]{4}|[0-9]{1,2})\b"#, options: .regularExpression) else { return nil }
         let example = text[range], numbers = example.split { !$0.isNumber }.compactMap { Int($0) }, year = numbers[2] > 99 ? "yyyy" : "yy"
+        if year == "yy", !example.contains(where: { "/-".contains($0) }) { return nil }
         let letters: [String]
         switch (numbers[0], numbers[1]) {
         case (1000..., 1...12): letters = ["yyyy", "mm", "dd"]
         case (13...31, 1...12): letters = ["dd", "mm", year]
         case (1...12, 13...31): letters = ["mm", "dd", year]
         case (1...12, 1...12) where example.contains("."): letters = ["dd", "mm", year]
-        default: return text
+        default: return nil
         }
-        return text.replacingCharacters(in: range, with: letters.joined(separator: String(example.drop { $0.isNumber }.prefix { !$0.isNumber })))
+        return letters.joined(separator: String(example.drop { $0.isNumber }.prefix { !$0.isNumber }))
     }
 
     func write(_ date: SimpleDate) -> String {

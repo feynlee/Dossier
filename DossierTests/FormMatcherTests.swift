@@ -340,6 +340,8 @@ struct FormMatcherTests {
         #expect(date("Date of birth", hint: "2000-01-01") == "1990-08-12")
         #expect(date("Date of birth (for example 1.2.1990)") == "12.08.1990")
         #expect(date("Date of birth", hint: "01/02/1990") == "08/12/1990")
+        #expect(date("Date of birth, before 12/31/2008 (DD/MM/YYYY)") == "12/08/1990")
+        #expect(date("1.2.3 Date of birth") == "08/12/1990")
         #expect(date("Date of birth", hint: "٣١/١٢/١٩٩٠") == "08/12/1990")
         #expect(FormMatcher.datePart(field("Date of birth (day, month, year)")) == nil)
         #expect(FormMatcher.datePart(field("Date of birth", name: "dob_day")) == .day)
