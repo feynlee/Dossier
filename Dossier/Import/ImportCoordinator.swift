@@ -90,7 +90,7 @@ final class ImportCoordinator {
         }, uniquingKeysWith: { first, _ in first })
         dismissUnsupported()
         dismissDuplicates()
-        let room = unlimited.room(for: (try? context.fetchCount(FetchDescriptor<SourceDocument>())) ?? 0)
+        let room = unlimited.room(in: context)
         var added = 0
         for url in urls {
             guard FileAccess.isReadable(url) else {

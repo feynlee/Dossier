@@ -68,7 +68,7 @@ struct VaultHome: View {
                     .zIndex(1)
                 // It stays in its place during a search: made again, Siri's tip has no text for a moment.
                 VStack(spacing: 22) {
-                    FreeDocumentsNote(count: library.count)
+                    FreeDocumentsNote()
                     SiriTipSection(hasReadDocuments: library.hasReadDocuments)
                     if library.unplaced.isEmpty { WaitingForCloud() }
                 }
