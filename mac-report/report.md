@@ -1,5 +1,49 @@
 # Report from the Mac (not for merge)
 
+## Newest: 22 December, evening (version `6c8cd75`)
+
+| New commit | What it does |
+|---|---|
+| `ebc509f` | With Reduce Motion, the front of a folder that opens and the facts of a page only fade. |
+| `0d8360c` | With Reduce Motion, a folder that closes only fades. Before, its front came up from the bottom. |
+| `6c8cd75` | The 1-pixel line at the tab of an open folder is gone. One new unit test. |
+
+- Build: 0 errors, 0 warnings.
+- FillSetupUITests: 4 of 4 passed. FolderLayoutTests and VaultStageTests: 24 of 24 passed. The full set did not run on this version.
+- With Reduce Motion, small shifts of a few points remain when a paper opens in a folder.
+
+### Speed, new look next to old look
+
+Optimized build, simulator, `-SampleVaultLarge`. "Longest" is the longest time without a pause on the main thread. A pause is 6 ms or more. The work of XCTest is left out. I do not know how the old numbers were split into parts, so compare the parts with care. The steps in the lower part were measured one or two times.
+
+| What | Old look (`059fff0`) | New look (`6c8cd75`) |
+|---|---|---|
+| Launch to first frame, warm | 590–640 ms | 663–707 ms (5 launches, average 684) |
+| Open the database | 56–89 ms | 61–71 ms |
+| Launch until responsive (XCTest) | 3.0–3.15 s | 3.17–3.34 s |
+| Scroll the Vault (XCTest) | 2.55–2.58 s | 2.57–2.58 s |
+| Vault, first time | 480–560 ms of work, longest 325–474 ms | 522 ms of work, longest 91 ms |
+| Open a folder | first 122 ms, then 66 ms | first 57 ms, then 71 ms |
+| Open a document | first 142 + 162 ms, then 39–71 ms | first 49 + 46 ms, then 99 ms |
+| Go back | 39–76 ms | 21–57 ms |
+| Search opens | 228 + 197 + 225 ms (tap) | longest 71 ms (pull), most of it the keyboard |
+| Search: first letters | longest 259 ms | longest 96 ms |
+| Timeline, first time | 189 + 159 ms | 121 + 40 ms |
+
+The launch is about 50–90 ms slower than in the old numbers. The cause is not known: it can be the new version or the Mac (10 of 11 GB of swap were in use).
+
+### The first pull for the search after a launch
+
+On film, the gap after the finger lifts was about 137 ms (jump of 75 pt) for the first pull, and about 65 ms (35 pt) for the second.
+
+**Measured:** the first frame after the lift takes about 120 ms in the first pull and about 38 ms in the second. The renderer gets its first work about 80 ms after the lift, and about 20 ms in the second pull. The spring starts at the lift, so the Vault jumps to where the spring is by then. In this one frame, SwiftUI makes the views of the search (the row of questions, the glass Cancel button), and iOS hides both bars. In the first pull, Swift also looks up types that were not used before, and SwiftUI works out their memory layouts on a second thread for about 600 ms. The main thread does not wait for a lock.
+
+**Not proved:** how much of the 120 ms comes from the type lookups, and how much from memory that comes back from the disk.
+
+**Possible fix, not made:** make the views of the search one time, hidden, when the Vault lies still (as `makePictures` does for the pictures). Then the first pull should be like the second. This needs a test.
+
+# Earlier report
+
 Tested: `2e85e1c` on `claude/project-thread-8cnzr9-mac` = your `f1221c4` + eight commits. Simulator iPhone 17, iOS 27.0, sample data only.
 
 | New commit | What it does |
@@ -85,12 +129,12 @@ Dark mode has no fault that I can see.
 |---|---|---|
 | RereadingTapTests | `2e85e1c` | 3 of 3 passed |
 | SearchAnswerTests | `2e85e1c` | 2 of 2 passed |
-| FillSetupUITests | `2e85e1c` | Not valid: all 4 stopped with an error of the test system ("Error getting main window kAXErrorServerNotFound", "Timed out while fetching snapshot from testmanagerd"). The Mac was blocked by another job, see the end. I run them again. |
-| Unit tests | `21b3712` | 460 tests: 455 passed, 3 skipped, 2 failed. One needed the fix `4ff9e10`. The other (`deletingEverythingRemovesTheFolderAtOnce`) failed because the app needed more than 7 minutes to start; it passed in its own run. I run the whole set again with the last version. |
+| FillSetupUITests | `6c8cd75` | 4 of 4 passed |
+| Unit tests | `2e85e1c` | 462 tests: 459 passed, 3 skipped, 0 failed |
 
 ## My step before this one
 
-The speed table of the new look comes with step 5: the Mac is too busy now to measure (see the end).
+The speed of the new look is at the top of this report.
 
 **Speed of the OLD look** (optimized build of `059fff0`, simulator, `-SampleVaultLarge`, about 160 documents). Main thread:
 
