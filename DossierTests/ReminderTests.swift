@@ -69,7 +69,8 @@ struct ReminderTests {
     @Test func comesAtTenAndNeverLate() {
         let document = subject(.other, ends: "2026-04-01")
         let plan = ExpiryReminder.plan([document], settings: settings(), now: now(hour: 9), calendar: calendar)
-        #expect(plan.first?.time == DateComponents(year: 2026, month: 3, day: 1, hour: 10))
+        #expect(plan.first?.day.iso == "2026-03-01")
+        #expect(plan.first?.time.hour == 10)
         #expect(days([document], settings(), now: now(hour: 11)).isEmpty, "It came an hour ago")
     }
 
@@ -120,6 +121,14 @@ struct ReminderTests {
             #expect(title.replacingOccurrences(of: "I-94", with: "").filter(\.isNumber).count == 1)
         }
         #expect(subject(.other, ends: "2027-06-30", category: "Insurance").publicName == "Your insurance")
+    }
+
+    /// The Buddhist, the Hebrew and the Japanese calendar count other years than documents do.
+    @Test func comesOnItsDayWhateverCalendarTheIPhoneIsSetTo() {
+        let time = ExpiryReminder(document: "a", day: SimpleDate(iso: "2026-03-01")!, title: "").time
+        #expect([time.year, time.month, time.day, time.hour] == [2026, 3, 1, 10])
+        #expect(time.calendar?.identifier == .gregorian)
+        #expect(time.timeZone == nil && time.calendar?.timeZone == .autoupdatingCurrent, "At ten where you are that day")
     }
 
     @Test func aChangedReminderIsANewOne() {

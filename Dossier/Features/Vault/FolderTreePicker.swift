@@ -342,8 +342,10 @@ struct AddDocumentsModifier: ViewModifier {
     /// Says what was added, at the top of the screen, so you know it worked even when the new documents are
     /// further down the list. Files that weren't added are listed in the Vault.
     private func announce(added: Int, of urls: [URL]) {
+        // The unlock screen says how many are waiting.
+        let urls = urls.dropLast(importer.held.count)
         guard !urls.isEmpty else { return }
-        withAnimation { incoming.notice = Self.notice(added: added, of: urls, duplicates: importer.duplicates.count) }
+        withAnimation { incoming.notice = Self.notice(added: added, of: Array(urls), duplicates: importer.duplicates.count) }
         if added > 0 { onAdded() }
     }
 

@@ -32,11 +32,15 @@ const until = async (look, ms = 5000) => {
     }
 };
 const layer = async (page, kind, frame) => (await drawn(page, frame)).find((d) => d.kind === kind);
+const drawnIn = async (page, frame) => (await drawn(page, frame)).map((d) => d.kind);
 const textOf = (shown, name) => shown?.nodes.find((n) => n.class.split(' ').includes(name))?.text;
 const barText = async (page, frame) => textOf(await layer(page, 'bar', frame), 'bar') ?? '';
 const waitForBar = (page, pattern, frame, ms) => until(async () => { const text = await barText(page, frame); return pattern.test(text) && text; }, ms);
 const tap = async (page, kind, name, frame) => {
-    const node = await until(async () => (await layer(page, kind, frame))?.nodes.find((n) => n.class.split(' ').includes(name) || n.text === name));
+    const look = async () => (await layer(page, kind, frame))?.nodes.find((n) => n.class.split(' ').includes(name) || n.text === name);
+    // The button rises into its place: two looks find it there once it's still.
+    let last;
+    const node = await until(async () => { const before = last; last = await look(); return last && JSON.stringify(last.box) === JSON.stringify(before?.box) && last; });
     if (!node) { failures.push(`Nothing to tap: ${name}`); return; }
     await page.touchscreen.tap(node.box.x + node.box.width / 2, node.box.y + node.box.height / 2);
 };
@@ -127,6 +131,38 @@ for (const name of ['login', 'search', 'article']) test(`Stays away from pages w
     same([await drawn(page), native.log.length], [[], 0], 'Nothing on the page, and Dossier isn’t asked');
 });
 
+test('Fills nothing on a page without encryption, and the popup says why', async ({ page }) => {
+    const body = await readFile(path.join(root, 'Tools/safari/pages/focus.html'), 'utf8');
+    // Pages on localhost count as encrypted, so this one comes from elsewhere.
+    await page.route('http://plain.example/**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body }));
+    await page.goto('http://plain.example/');
+    ok(!(await page.evaluate(() => window.isSecureContext)), 'The page has no encryption');
+    const empty = await valuesOf(page);
+    await page.tap('#a');
+    await pause(1200);
+    same(await drawn(page), [], 'No button and no list');
+    const popup = await openPopup(page);
+    ok(await until(() => popup.evaluate(() => /isn’t encrypted/.test(document.getElementById('message').textContent))), 'The popup says why');
+    same(await popup.evaluate(() => [document.querySelectorAll('li').length, document.getElementById('actions').hidden]), [0, true], 'And offers nothing');
+    await popup.close();
+    // A fill that comes all the same, for a field that the script knows.
+    await worker.evaluate(async (url) => {
+        const { id } = (await chrome.tabs.query({})).find((t) => t.url === url), send = (message) => chrome.tabs.sendMessage(id, { to: 'page', ...message }, { frameId: 0 });
+        await send({ type: 'person' });
+        await send({ type: 'write', items: [{ token: 'd1', candidates: ['ANNA'] }] });
+    }, page.url());
+    same([await valuesOf(page), native.sent('reveal').length], [empty, 0], 'Nothing is written or asked for');
+});
+
+test('Picks the choice that says the same, and not the opposite', async ({ page, open }) => {
+    await open('focus.html');
+    await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<p><label>Marital status <select id="m"><option></option><option>Never married</option><option>Currently married</option></select></label></p>'));
+    await waitForBar(page, /^Fill 5 fields/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 5 fields/);
+    same(await page.inputValue('#m'), 'Currently married', 'The list');
+});
+
 test('Offers the next step of a form on one page, with the same Face ID', async ({ page, open }) => {
     await open('steps.html');
     await waitForBar(page, /^Fill 4 fields/);
@@ -147,6 +183,34 @@ test('Offers the next step of a form on one page, with the same Face ID', async 
     same((await native.prompts()).length, 1, 'Face ID prompts');
     await page.tap('#next');
     ok(await until(async () => !(await layer(page, 'bar')), 10000), 'No button without a form');
+});
+
+test('Offers the next step of a form once it has slid in', async ({ page, open }) => {
+    await open('slider.html');
+    ok(await waitForBar(page, /^Fill 2 fields/), `Only the step you see: ${await barText(page)}`);
+    await page.tap('#next');
+    ok(await waitForBar(page, /^Fill 3 fields/), `Then the next one: ${await barText(page)}`);
+});
+
+test('A form in a popover of the site stays open while it’s filled', async ({ page, open }) => {
+    await open('focus.html');
+    await page.evaluate(() => { const form = document.querySelector('form'); form.popover = 'auto'; form.showPopover(); });
+    await waitForBar(page, /^Fill 4 fields/);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 4 fields/), `Says what it did: ${await barText(page)}`);
+    ok(await page.evaluate(() => document.querySelector('form').matches(':popover-open')), 'It’s still there');
+});
+
+test('Fields you can’t see get nothing', async ({ page, open }) => {
+    await open('hidden.html');
+    ok(await waitForBar(page, /^Fill 3 fields$/), `Only what you see: ${await barText(page)}`);
+    native.delay = 700;
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Face ID/);
+    await page.evaluate(() => { document.getElementById('b').style.opacity = 0; });
+    ok(await waitForBar(page, /^Filled 2 fields/), `Says what it did: ${await barText(page)}`);
+    const held = (await valuesOf(page)).concat(await valuesOf(page.frame({ url: /frame-own/ }))).filter(([, value]) => value);
+    same(held, [['a', 'ANNA'], ['c', 'anna@example.com']], 'Not one that the site hid while Face ID showed either');
 });
 
 test('Fills a page and its frames together', async ({ page, open }) => {
@@ -191,7 +255,36 @@ test('A frame you can’t see gets nothing', async ({ page, open }) => {
     ok(/^Fill 3 fields/.test(await barText(page)), 'Also a moment later');
     await tap(page, 'bar', 'main');
     await waitForBar(page, /^Filled 3 fields/);
-    same((await valuesOf(page.frame({ url: /frame-far/ }))).filter(([, value]) => value), [], 'The hidden frame is empty');
+    const hidden = page.frame({ url: /frame-far/ });
+    same([(await valuesOf(hidden)).filter(([, value]) => value), await drawnIn(page, hidden)], [[], []], 'The hidden frame is empty, and has no button of its own');
+});
+
+test('A frame counts only while you see it', async ({ page, open }) => {
+    await open('tall.html');
+    const far = page.frame({ url: /frame-far/ }), show = (opacity) => page.evaluate((opacity) => { document.querySelector('iframe').style.opacity = opacity; }, opacity);
+    ok(await waitForBar(page, /^Fill 4 fields/), `While you see it: ${await barText(page)}`);
+    await show(0);
+    ok(await until(async () => !(await layer(page, 'bar'))), 'The button goes with it');
+    const { x, y } = await far.locator('#first').boundingBox();
+    await page.touchscreen.tap(x + 20, y + 10);
+    await pause(800);
+    same([await far.evaluate(() => document.activeElement.id), await drawnIn(page, far)], ['first', []], 'A tap there brings up no list, and it has no button of its own');
+    await far.locator('#first').blur();
+    await show(1);
+    ok(await waitForBar(page, /^Fill 4 fields/), 'Back when it’s back');
+    native.delay = 700;
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Face ID/);
+    await show(0);
+    await pause(1500);
+    same((await valuesOf(far)).filter(([, value]) => value), [], 'Hidden while Face ID shows, it gets nothing');
+});
+
+test('A frame that’s there before its page has no button of its own', async ({ page, open }) => {
+    await page.route('**/slow.js', async (route) => { await pause(2000); await route.fulfill({ contentType: 'text/javascript', body: '' }); });
+    await open('slow.html');
+    ok(await waitForBar(page, /^Fill 7 fields/), `One button for both: ${await barText(page)}`);
+    same(await drawnIn(page, page.frame({ url: /frame-far/ })), [], 'None in the frame');
 });
 
 test('A tall frame has a button of its own where Dossier may see only that', async ({ page }) => {
@@ -221,6 +314,32 @@ test('Says when it can’t', async ({ page, open }) => {
     same((await valuesOf(page)).filter(([, value]) => value && value !== 'on').length, (await (async () => { await page.reload(); return valuesOf(page); })()).filter(([, value]) => value && value !== 'on').length, 'Nothing was written');
 });
 
+test('A fill ends on a site that draws its form again and puts a list back', async ({ page, open }) => {
+    await open('redraw.html');
+    await waitForBar(page, /^Fill 4 fields/);
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 3 fields/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    same(await valuesOf(page), [['a', 'ANNA'], ['b', 'ERIKSSON'], ['c', '88 Pine Ave Apt 12'], ['d', '']], 'What the site took');
+    same(await page.evaluate(() => changes), 4, 'Tries for the list');
+});
+
+test('A fill that breaks says so', async ({ page, open }) => {
+    for (const how of ['the button', 'the popup']) {
+        await open('focus.html');
+        // A field's name hides what its form can do under that name, here what lights up a field that got a value.
+        await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden" name="animate"><label for="s">Country</label><select id="s" style="opacity: 0"><option></option><option>United States</option></select>'));
+        await waitForBar(page, /^Fill 5 fields/);
+        if (how === 'the button') await tap(page, 'bar', 'main');
+        else {
+            const popup = await openPopup(page);
+            await until(() => popup.evaluate(() => document.body.innerText.includes('ERIKSSON')));
+            await popup.click('#fill').catch(() => {});
+            await page.bringToFront();
+        }
+        ok(await waitForBar(page, /^Dossier couldn’t fill this form/), `With ${how}: ${await barText(page)}`);
+    }
+});
+
 test('A tap from the page itself, or on a button you can’t see, does nothing', async ({ page, open }) => {
     await open('Job application.html');
     await waitForBar(page, /^Fill/);
@@ -237,6 +356,59 @@ test('A tap from the page itself, or on a button you can’t see, does nothing',
     await page.touchscreen.tap(box.x + 40, box.y + 20);
     await pause(400);
     same(native.sent('reveal').length, 0, 'Values asked for');
+});
+
+// The button, then the list under a field.
+const LAYERS = [['bar', 'main'], ['panel', 'all']];
+const bringUp = async (page, kind) => {
+    if (kind === 'panel') await page.tap('#b');
+    await until(() => layer(page, kind));
+};
+
+test('A tap through something over the button or the list does nothing', async ({ page, open }) => {
+    await open('focus.html');
+    // A picture over the whole page that lets taps through, and comes back on top each time.
+    const cover = () => page.evaluate(() => {
+        const picture = document.getElementById('cover') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'cover', popover: 'manual', textContent: 'Play' }));
+        picture.style.cssText = 'width: 100%; height: 100%; background: #0a0; pointer-events: none';
+        picture.hidePopover();
+        picture.showPopover();
+    });
+    for (const [kind, name] of LAYERS) {
+        await bringUp(page, kind);
+        for (const time of ['first', 'second']) {
+            await cover();
+            await tap(page, kind, name);
+            await pause(300);
+            same(native.sent('reveal').length, 0, `The ${time} tap on the ${kind}`);
+        }
+    }
+    // Nothing goes on top of a view transition.
+    await page.evaluate(() => {
+        document.head.append(Object.assign(document.createElement('style'), { textContent: ':root { view-transition-name: none } h1 { view-transition-name: title } ::view-transition { background: #0a0; pointer-events: none } ::view-transition-group(title) { animation-duration: 9s }' }));
+        window.transition = document.startViewTransition(() => {});
+        return window.transition.ready;
+    });
+    await tap(page, 'panel', 'all');
+    await pause(300);
+    same(native.sent('reveal').length, 0, 'A tap during a view transition');
+    await page.evaluate(() => { window.transition.skipTransition(); return window.transition.finished; });
+    await tap(page, 'panel', 'all');
+    ok(await waitForBar(page, /^Filled/), 'A tap on a list you see counts');
+});
+
+test('The page can’t restyle the button or the list, or draw on them', async ({ page, open }) => {
+    await open('focus.html');
+    for (const [kind, name] of LAYERS) {
+        await bringUp(page, kind);
+        await pause(400);
+        const { x, y, width, height } = (await layer(page, kind)).nodes.find((n) => n.class.split(' ').includes(name)).box;
+        const look = () => page.screenshot({ clip: { x: x + 25, y: y + 5, width: width - 50, height: height - 10 } }), before = await look();
+        const style = await page.addStyleTag({ content: `html > div { opacity: 0 !important; --tint: transparent; --card: transparent; --text: transparent; --sub: transparent; --link: transparent; }
+            html > div::before, html > div::after, html::after { content: "Play" !important; display: block !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; background: #0a0 !important; pointer-events: none !important; }` });
+        ok(before.equals(await look()), `The ${kind} looks the same`);
+        await style.evaluate((el) => el.remove());
+    }
 });
 
 // MARK: The list under a field
@@ -332,6 +504,22 @@ test('The popup keeps numbers closed without Face ID, and shows a split date as 
     await native.test({ faceID: 'pass' });
     await popup.click('#unlock');
     ok(await until(() => popup.evaluate(() => document.body.innerText.includes('12 08 1990'))), 'The date in one row');
+    await popup.close();
+});
+
+test('The popup fills only the page it read', async ({ page, open }) => {
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    const popup = await openPopup(page);
+    await until(() => popup.evaluate(() => document.body.innerText.includes('ERIKSSON')));
+    // The site goes on to another page by itself.
+    await page.goto(site.url('Clinic registration.html', 'elsewhere'));
+    await waitForBar(page, /^Fill/);
+    const empty = await valuesOf(page);
+    await popup.click('#fill').catch(() => {});
+    await pause(1500);
+    same(await valuesOf(page), empty, 'The new page gets nothing');
+    same(popup.isClosed() || await popup.textContent('#message'), 'The page has changed. Open Dossier again to fill it.', 'The popup says why');
     await popup.close();
 });
 
@@ -443,6 +631,29 @@ test('Two people’s values never meet in one form', async ({ page, open }) => {
     same((await own()).filter(([, value]) => typeof value === 'string' && ANNAS.test(value)), [], 'Nothing else of Anna’s');
 });
 
+test('A choice in another tab takes your values out before it fills for someone else', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('focus.html');
+    await waitForBar(page, /^Fill 4 fields/);
+    await tap(page, 'bar', 'main');
+    await waitForBar(page, /^Filled 4 fields/);
+    await page.fill('#d', '555 1234');
+    await page.evaluate(() => document.activeElement.blur());
+    const other = await context.newPage();
+    await other.goto(page.url() + '?other');
+    await waitForBar(other, /^Fill/);
+    await chooseFor(other, 'Jon');
+    await other.close();
+    await page.bringToFront();
+    // The next part of the form comes up.
+    await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<p><label>Date of birth <input id="f"></label></p><p><label>Street address <input id="g"></label></p>'));
+    ok(await waitForBar(page, /^Fill 2 fields for Jon/, undefined, 12000), `It’s for him now: ${await barText(page)}`);
+    same((await valuesOf(page)).slice(0, 3), [['a', 'ANNA'], ['b', 'ERIKSSON'], ['c', 'anna@example.com']], 'Yours stay until you fill it');
+    await tap(page, 'bar', 'main');
+    ok(await waitForBar(page, /^Filled 4 fields for Jon/, undefined, 8000), `Says what it did: ${await barText(page)}`);
+    same(await valuesOf(page), [['a', 'JON'], ['b', 'LINDQVIST'], ['c', ''], ['d', '555 1234'], ['e', ''], ['f', '11/23/1988'], ['g', '88 Pine Ave Apt 12']], 'Only his, and what you typed');
+});
+
 test('A new choice while Face ID shows writes nothing', async ({ page, open }) => {
     await native.test({ family: true });
     await open('Job application.html');
@@ -493,6 +704,24 @@ test('The popup fills for the person you choose', async ({ page, open }) => {
     await until(() => popup.isClosed());
     await page.bringToFront();
     ok(await waitForBar(page, /^Filled 5 fields for Jon/), `The page says so: ${await barText(page)}`);
+});
+
+test('Your values that come late don’t get into the popup’s list for someone else', async ({ page, open }) => {
+    await native.test({ family: true });
+    await open('Job application.html');
+    await waitForBar(page, /^Fill/);
+    native.delay = 1500;
+    const popup = await openPopup(page);
+    await popup.waitForSelector('#who:not([hidden])');
+    // Yours are on the way now. Jon's come first.
+    await pause(300);
+    native.delay = 0;
+    await chooseIn(popup, 'Jon');
+    const rows = () => popup.evaluate(() => Array.from(document.querySelectorAll('li .value'), (v) => v.textContent));
+    ok(await until(async () => (await rows()).includes('LINDQVIST')), 'Jon’s are there');
+    await pause(1800);
+    same((await rows()).filter((value) => ANNAS.test(value)), [], 'And yours don’t take their place');
+    await popup.close();
 });
 
 // MARK: How it looks elsewhere

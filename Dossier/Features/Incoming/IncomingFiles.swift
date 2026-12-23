@@ -70,11 +70,14 @@ struct IncomingFilesModifier: ViewModifier {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
     @State private var choosingFolder: URL?
+    /// The unlock screen came up for this file.
+    @State private var offered: URL?
+    @State private var unlimited = Unlimited.shared
 
     func body(content: Content) -> some View {
         content
             .onOpenURL { incoming.receive($0) }
-            .task(id: Waiting(url: incoming.current, isLocked: isLocked)) { await handleNext() }
+            .task(id: Waiting(url: incoming.current, isLocked: isLocked || unlimited.isOffered)) { await handleNext() }
             // A file is compared with the others when it's read.
             .onChange(of: importer.copiesFound) { _, found in
                 if let notice = IncomingFiles.notice(copies: importer.duplicates, found: found) { show(notice) }
@@ -114,15 +117,29 @@ struct IncomingFilesModifier: ViewModifier {
             }
     }
 
-    /// The file to handle next. Handling starts over when it changes, and when Dossier is locked or unlocked.
+    /// The file to handle next. Handling starts over when it changes, and when Dossier is locked or unlocked. The
+    /// unlock screen covers it like the lock.
     private struct Waiting: Equatable {
         var url: URL?
         var isLocked: Bool
     }
 
     private func handleNext() async {
-        guard !isLocked, choosingFolder == nil, let url = incoming.current else { return }
-        switch IncomingFiles.route(for: url) {
+        guard !isLocked, !unlimited.isOffered, choosingFolder == nil, let url = incoming.current else { return }
+        let route = IncomingFiles.route(for: url)
+        if route != .unsupported, !unlimited.hasRoom(in: modelContext) {
+            let isKnown = await importer.hasFile(url, context: modelContext)
+            guard !Task.isCancelled else { return }
+            if isKnown || offered == url {
+                show(isKnown ? "\(url.lastPathComponent) is already in Dossier" : "\(url.lastPathComponent) wasn’t added")
+                incoming.finish(url)
+            } else {
+                offered = url
+                unlimited.isOffered = true
+            }
+            return
+        }
+        switch route {
         case .unsupported:
             show("\(url.lastPathComponent) isn’t a PDF or photo, so it wasn’t added.")
             incoming.finish(url)

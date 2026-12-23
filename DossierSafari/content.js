@@ -29,15 +29,65 @@
         return docs;
     };
     const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+    // Whether a box takes along what's placed on the page ("absolute") or on the screen ("fixed") in it.
+    const carries = (box, position) => {
+        const style = styleOf(box), moves = ['transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdropFilter', 'contain'];
+        return (position === 'absolute' && style.position !== 'static') || moves.some((name) => (style[name] || 'none') !== 'none') || /transform|filter|perspective/.test(style.willChange);
+    };
+    const isPlaced = (style) => /absolute|fixed/.test(style.position);
+    // A dialog or a popover, over everything else on the page.
+    const isOnTop = (box) => box.matches(':modal, :popover-open');
+    // Where a box can show, across and down the window: in the box around it, or in the one it's placed in.
+    const roomFor = (box, style) => {
+        const root = box.ownerDocument.documentElement;
+        let holder = box.parentElement;
+        while (isPlaced(style) && holder !== root && (isOnTop(box) || !carries(holder, style.position))) holder = holder.parentElement;
+        return style.position === 'fixed' && holder === root ? [[0, root.clientWidth], [0, root.clientHeight]] : lookAt(holder).inside;
+    };
+    // A shape for a box that leaves nothing of it, or less than half.
+    const SHUT = /^inset\((\S+ )*([5-9]\d|100)(\.\d+)?%|^(circle|ellipse)\(0(px|%)?\b|^polygon\((?:\w+, )?([^,]+)(, \6)*\)$/;
+    // How much of a box shines through, from 0 to 1.
+    const lightOf = (box, style) => {
+        if (SHUT.test(style.clipPath) || (isPlaced(style) && style.clip !== 'auto')) return 0;
+        const [, filter = 1] = /opacity\((.+?)\)/.exec(style.filter) || [];
+        // A list the site draws itself often has the real one on top, see-through.
+        return (box.tagName === 'SELECT' ? 1 : style.opacity * filter) * (isOnTop(box) ? 1 : lookAt(box.parentElement).light);
+    };
+    const cuts = (overflow) => /hidden|clip/.test(overflow);
+    const overlap = ([from, to], [start, end]) => [Math.max(from, start), Math.min(to, end)];
+    // Half of a field is enough to know it by.
+    const isEnough = ([from, to], [start, end]) => to - from >= Math.max(4, Math.min(40, (end - start) / 2));
+    // What you see of a box, and where the things in it show. Those that you can scroll to count.
+    const lookAtBox = (box) => {
+        const { documentElement: root, body } = box.ownerDocument, style = styleOf(box), r = box.getBoundingClientRect();
+        const size = [[r.left, r.right], [r.top, r.bottom]], scrolled = [box.scrollLeft, box.scrollTop];
+        const room = roomFor(box, style), part = room.map((range, i) => overlap(range, size[i]));
+        // A body gives its overflow to the page.
+        const isLoose = /^(inline|contents)$/.test(style.display) || (box === body && styleOf(root).overflow === 'visible');
+        const inside = [style.overflowX, style.overflowY].map((overflow, i) => isLoose || overflow === 'visible' ? room[i]
+            : cuts(overflow) || !isEnough(part[i], size[i]) ? part[i] : [size[i][0] - scrolled[i], Infinity]);
+        return { light: lightOf(box, style), isLeft: part.every((range, i) => isEnough(range, size[i])), inside };
+    };
+    const lookAtPage = (root) => {
+        const { body, defaultView: view } = root.ownerDocument, style = styleOf(root), { overflowX, overflowY } = style.overflow === 'visible' && body ? styleOf(body) : style;
+        return { light: Number(style.opacity), inside: [cuts(overflowX) ? [0, root.clientWidth] : [-view.scrollX, Infinity], cuts(overflowY) ? [0, root.clientHeight] : [-view.scrollY, Infinity]] };
+    };
+    // Many fields are in the same boxes, so each box is looked at once. That's forgotten right after.
+    const looks = new Map();
+    const lookAt = (box) => {
+        if (!looks.size) queueMicrotask(() => looks.clear());
+        if (!looks.has(box)) looks.set(box, box === box.ownerDocument.documentElement ? lookAtPage(box) : lookAtBox(box));
+        return looks.get(box);
+    };
     // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
-    const isFolded = (box) => Boolean(box) && box !== box.ownerDocument.body
-        && (((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
     const visible = (el) => {
         const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
-        if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
-        // A list the site draws itself often has the real one on top, see-through.
-        return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
+        if (r.width < 8 || r.height < 8 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('[inert], [aria-hidden=true]')) return false;
+        const { light, isLeft } = lookAt(el);
+        return isLeft && light >= .1 && (view === window || visible(view.frameElement));
     };
+    // Radio buttons and uploads are often drawn by their label.
+    const drawn = (el) => visible(el) || (/^(radio|file)$/.test(el.type) && [...el.labels, el.parentElement].some((box) => box && visible(box)));
     // The frames you can see, by their place: "2" is the third one in the page, and "2/0" the first one in that. A frame
     // from another site knows its place, but not whether you see it.
     const placeIn = (view, frame) => { let i = 0; while (i < view.length && view[i] !== frame) i += 1; return i; };
@@ -85,8 +135,6 @@
     // Every visible field: what it's called, the titles above it, and its choices.
     const scanFields = () => {
         const says = (text) => /[\p{L}\p{N}]/u.test(text || '');
-        // Radio buttons and uploads are often drawn by their label.
-        const drawn = (el) => visible(el) || Array.from(el.labels || []).some(visible) || (el.parentElement && visible(el.parentElement));
 
         // One of several boxes for one value: 503 555 0134, or a day, a month and a year.
         const isPiece = (el) => el.tagName === 'SELECT' ? Array.from(el.options).some((o) => /^(\d{1,4}|dec\w*)$/i.test(o.text.trim()))
@@ -128,12 +176,21 @@
             }
             return '';
         };
+        // The nearest row above without fields. A long table has one for all its rows, so it's looked for once.
+        const titleRows = new Map();
+        const titleRowOf = (row) => {
+            if (!titleRows.has(row)) {
+                let above = row.previousElementSibling;
+                while (above && holds(above) && !titleRows.has(above)) above = above.previousElementSibling;
+                titleRows.set(row, titleRows.has(above) ? titleRows.get(above) : above);
+            }
+            return titleRows.get(row);
+        };
         // In a table: the top cell of the field's column.
         const columnTitle = (el) => {
             const cell = el.closest('td'), row = cell && cell.parentElement, head = cell && cell.closest('table').tHead;
-            for (let above = row && row.previousElementSibling; above; above = above.previousElementSibling) {
-                if (!holds(above)) return textOf(above.children[cell.cellIndex]);
-            }
+            const titles = row && titleRowOf(row);
+            if (titles) return textOf(titles.children[cell.cellIndex]);
             return head && head.rows.length && !head.contains(cell) ? textOf(head.rows[head.rows.length - 1].cells[cell.cellIndex]) : '';
         };
         const wordsAround = (el) => {
@@ -231,7 +288,7 @@
                     if (group[el.name]) { group[el.name].push(el); return; }
                     group[el.name] = [el];
                     read.push({ type, els: group[el.name] });
-                } else if (type === 'file' || type === 'radio' ? drawn(el) : visible(el)) {
+                } else if (drawn(el)) {
                     read.push({ type, els: [el] });
                 }
             });
@@ -276,17 +333,22 @@
         const glow = (el) => {
             const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
             const light = { outline: '2px solid #6660E0', outlineOffset: '1px', boxShadow: '0 0 0 5px rgba(102, 96, 224, .22)' };
-            seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
+            // The site can take the field away as soon as it changes.
+            if (seen) seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
         };
+        // "A-" → "A negative". "A+" and "A-" differ only in their sign.
+        const signed = (s) => s.replace(/\b(ab|a|b|o|rh)\s?\+(ve)?$/i, '$1 positive').replace(/\b(ab|a|b|o|rh)\s?[-−–](ve)?$/i, '$1 negative');
         // The choice that says one of the values: the same words, else the shortest that starts with them, has them
         // as the site's own code, or holds them as whole words. `FormMatcher.shown` chooses the same way.
-        const words = (s) => ' ' + (s || '').toString().normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+        const words = (s) => ' ' + signed((s || '').toString().trim()).normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
         const match = (texts, codes, candidates) => {
             const wanted = candidates.map(words).filter((w) => w.trim()), long = wanted.filter((w) => w.length > 5 || /^ \d+ $/.test(w));
             const said = texts.map(words), tight = (w) => w.replace(/ /g, '');
             const same = (list) => { const all = list.map(tight); return wanted.map((w) => all.indexOf(tight(w))).find((i) => i >= 0); };
             const part = (test) => long.map((w) => said.reduce((best, t, i) => test(t, w) && (best < 0 || t.length < said[best].length) ? i : best, -1)).find((i) => i >= 0);
-            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w)) ?? -1;
+            // "Never married" isn't "Married".
+            const denies = (w) => / (never|not?|non|un|formerly|previously) /.test(w);
+            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w) && (denies(w) || !denies(t))) ?? -1;
         };
         // Writes one field, and remembers what it held.
         const put = ({ token, candidates }) => {
@@ -311,18 +373,24 @@
             const els = find(job.token);
             return Boolean(job.done && els.length) && (els[0].tagName === 'SELECT' ? held(els) === job.held : ![-1, ''].includes(held(els)));
         };
-        const place = (job) => { job.done = put(job); if (job.done && find(job.token).length) job.held = held(find(job.token)); };
+        const place = (job) => {
+            job.done = put(job);
+            if (!job.done) return;
+            job.tries += 1;
+            if (find(job.token).length) job.held = held(find(job.token));
+        };
 
         // From the top of the page. A country goes first, because sites load the states for it. A choice that makes
         // the site load the page again goes last, so it takes the other values along. One that submits the form is
         // yours to make.
         const order = new Map();
         frames().forEach((doc) => doc.querySelectorAll(FIELDS).forEach((el) => order.set(el, order.size)));
-        const jobs = items.map(({ token, candidates }) => {
+        // The site can hide fields while Face ID shows. Those get nothing.
+        const jobs = items.filter(({ token }) => find(token).some(drawn)).map(({ token, candidates }) => {
             const el = find(token)[0], change = (el && el.getAttribute('onchange')) || '';
             const isList = Boolean(el) && (el.tagName === 'SELECT' || el.type === 'radio'), isCountry = isList && /country|nation/i.test([el.name, el.id, el.autocomplete].join(' '));
             const reloads = /__doPostBack/.test(change);
-            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
+            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, tries: 0, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
         }).sort((a, b) => a.rank - b.rank);
         const gap = still || document.hidden ? 0 : Math.min(35, 1600 / jobs.length);
         for (const job of jobs) {
@@ -332,7 +400,8 @@
         // Sites answer a moment later: they load the states, draw fields again, or empty a box they don't accept.
         await pause(60);
         for (let waited = 0; waited < 1500 && jobs.some((job) => job.done && job.isList); waited += 150) {
-            const isOpen = (job) => !isKept(job) && (job.isList || !job.again);
+            // Some sites put a list back each time, so it gets four tries.
+            const isOpen = (job) => !isKept(job) && (job.isList ? job.tries < 4 : !job.again);
             if (waited > 300 && !jobs.some(isOpen)) break;
             await pause(150);
             for (const job of jobs.filter(isOpen)) {
@@ -374,13 +443,16 @@
 
     // This frame, so that a message meant for another one is left alone.
     const me = Math.random().toString(36).slice(2);
+    // Values go only where nobody can read them on the way: never into a page that came without encryption.
+    const isSafe = window.isSecureContext;
     const isFrame = window !== window.top;
     const site = location.hostname.toLowerCase();
-    // The site in the address bar. It's another one when this page is in a frame.
-    const page = (() => {
+    // The page in the address bar, and its site. It's another one when this page is in a frame.
+    const around = (() => {
         const above = location.ancestorOrigins;
-        try { return above && above.length ? new URL(above[above.length - 1]).hostname : site; } catch (e) { return site; }
+        try { return above && above.length ? new URL(above[above.length - 1]) : location; } catch (e) { return location; }
     })();
+    const page = around.hostname.toLowerCase();
     const post = (message) => browser.runtime.sendMessage(message).then((reply) => reply || { error: 'native' }, (error) => ({ error: 'native', detail: String(error) }));
     const ask = (body) => post({ to: 'dossier', body: { ...body, site, page } });
     // Another frame of this page, by way of the background script. 0 is the page itself.
@@ -410,7 +482,10 @@
         problem = reply.error || null;
         asked = problem ? '' : now;
         matches = new Map((reply.fields || []).map((match) => [match.token, match]));
-        person = reply.person || null;
+        const whose = reply.person || null;
+        // You can choose someone else for this site in another tab too.
+        if (whose !== person) { switches += 1; refused.clear(); }
+        person = whose;
         people = reply.people || [];
         for (const name of Object.keys(settings)) if (typeof reply[name] === 'boolean') settings[name] = reply[name];
     };
@@ -444,11 +519,18 @@
     let touched = 0, entered = null;
     const isBox = (el) => Boolean(el && el.matches && el.matches(BOXES) && el.type !== 'password' && el.type !== 'file');
 
-    // Writes values into the page. Returns how many fields kept theirs.
-    const put = async (items, more = false) => {
+    // Whose values Dossier wrote here last. Undefined before the first fill.
+    let filledFor;
+    // Writes values of one person into the page. Returns how many fields kept theirs.
+    const put = async (items, whose, more = false) => {
         const focused = document.activeElement;
         isWriting = true;
         try {
+            // The site can hide this frame while Face ID shows.
+            if (!isSafe || !(await isShown())) return 0;
+            // What it wrote for the last person goes out first. What you typed stays.
+            if (filledFor !== undefined && filledFor !== whose) undoAll();
+            filledFor = whose;
             const results = await fillFields(items, more);
             for (const [token, isFilled] of Object.entries(results)) {
                 const els = find(token);
@@ -465,13 +547,14 @@
     // Face ID on the native side, then the values go into the page. Nothing is written before that. `quiet` never
     // shows Face ID: it's for fields that come up while the ones you asked for are filled.
     const reveal = async (picks, { quiet = false, onValues } = {}) => {
+        if (!isSafe) return { filled: 0, error: 'insecure' };
         const since = switches, whose = person, reason = `Fill ${picks.length === 1 ? lower(picks[0].label) : picks.length + ' fields'}${forWhom(whose)} on ${page}`;
         const reply = await ask({ type: 'reveal', fields, picks: picks.map(({ token, entry }) => ({ token, entry })), person: whose || undefined, reason, quiet });
         if (reply.error) return { filled: 0, error: reply.error, detail: reply.detail || '' };
         // You chose someone else in the meantime.
         if (since !== switches) return { filled: 0, error: 'cancelled' };
         if (onValues) onValues();
-        return { filled: await put((reply.values || []).map(({ token, candidates }) => ({ token, candidates })), quiet) };
+        return { filled: await put((reply.values || []).map(({ token, candidates }) => ({ token, candidates })), whose, quiet) };
     };
 
     // Every empty field Dossier has a value for, then the ones that came up because of it, such as the state after
@@ -523,18 +606,37 @@
         ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'].forEach((type) => host.addEventListener(type, (event) => event.stopPropagation()));
         return host;
     };
-    // Nothing outside a site's open dialog can be tapped, so a layer goes inside it.
-    const stage = () => Array.from(document.querySelectorAll('dialog')).filter((d) => d.matches(':modal')).pop() || document.documentElement;
-    // Your tap counts only on something you can see.
+    // Nothing outside a site's open dialog can be tapped, and a tap outside a popover closes it. So a layer goes inside
+    // the dialog, or the popover with the form.
+    const stage = () => Array.from(document.querySelectorAll('dialog, [popover]')).filter((el) => el.matches(':modal') || (el.matches(':popover-open') && el.popover !== 'manual' && el.querySelector(BOXES))).pop() || document.documentElement;
+    // What the site shows on top of its page. A later one covers those before it.
+    const tops = () => Array.from(document.querySelectorAll(':popover-open, :modal, :fullscreen')).filter((el) => !layers.has(el));
+    // For each layer: what was there when it went on top. One that opens again covers the layer.
+    const under = new Map();
+    ['beforetoggle', 'close', 'fullscreenchange'].forEach((type) => window.addEventListener(type, (event) => under.forEach((els) => els.delete(event.target)), true));
+    const bringToTop = (host) => {
+        try {
+            host.popover = 'manual';
+            if (host.matches(':popover-open')) host.hidePopover();
+            host.showPopover();
+        } catch (e) {}
+        under.set(host, new Set(tops()));
+    };
+    // Your tap counts only on something you can see. A site can cover a layer and let taps through to it: the layer goes on
+    // top again then, for your next tap. Nothing goes on top of a view transition.
     const isTap = (event, host) => {
+        if (!event.isTrusted || document.documentElement.matches(':active-view-transition')) return false;
+        if (!host.matches(':popover-open') || tops().some((el) => !under.get(host).has(el))) { bringToTop(host); return false; }
         const button = event.target.closest('button'), r = button.getBoundingClientRect();
-        return event.isTrusted && button.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host;
+        return button.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host;
     };
 
     const FONT = '-apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", sans-serif';
     const BASE = `
-        :host { all: initial !important; --tint: #4b45c6; --card: #fff; --text: #1c1c1e; --sub: #636366; --line: #e5e5ea; --soft: #eeedfb; --link: #4b45c6; --good: #248a3d; }
-        @media (prefers-color-scheme: dark) { :host { --tint: #5e5ce6; --card: #2c2c2e; --text: #f2f2f7; --sub: #aeaeb2; --line: #48484a; --soft: #3a3a5c; --link: #c9c6ff; --good: #32d74b; } }
+        :host { all: initial !important; inset: 0 auto auto 0 !important; width: 0 !important; height: 0 !important; overflow: visible !important; z-index: 2147483647 !important; }
+        :host::before, :host::after { display: none !important; }
+        .bar, .panel { --tint: #4b45c6; --card: #fff; --text: #1c1c1e; --sub: #636366; --line: #e5e5ea; --soft: #eeedfb; --link: #4b45c6; --good: #248a3d; }
+        @media (prefers-color-scheme: dark) { .bar, .panel { --tint: #5e5ce6; --card: #2c2c2e; --text: #f2f2f7; --sub: #aeaeb2; --line: #48484a; --soft: #3a3a5c; --link: #c9c6ff; --good: #32d74b; } }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
         button:focus-visible { outline: 3px solid #8e89ff; outline-offset: -3px; }
@@ -545,7 +647,7 @@
     // At the bottom of the page: it says how much it can fill, and becomes "Filled 12 · Undo".
     const bar = (() => {
         const css = `${BASE}
-            :host { position: fixed !important; inset: 0 auto auto 0 !important; width: 0 !important; height: 0 !important; overflow: visible !important; z-index: 2147483647 !important; }
+            :host { position: fixed !important; }
             .bar { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px) + var(--raise, 0px)); translate: -50% 0; scale: var(--scale, 1); transform-origin: 50% 100%;
                 display: flex; align-items: center; height: 50px; max-width: var(--room, calc(100vw - 24px)); overflow: hidden; border-radius: 25px; background: var(--tint); color: #fff;
                 box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 2px 6px rgba(0, 0, 0, .16), 0 10px 28px rgba(0, 0, 0, .26); font: 600 16px/1.2 ${FONT}; letter-spacing: -.01em;
@@ -604,11 +706,9 @@
             host = host || layer(css, ...[box, status, all].filter(Boolean));
             const isNew = !shown, before = box.offsetWidth;
             box.getAnimations().forEach((animation) => { if (['leave', 'size'].includes(animation.id)) animation.cancel(); });
-            if (!host.isConnected || host.parentNode !== stage()) {
-                stage().append(host);
-                // On top of everything the site shows.
-                try { host.popover = 'manual'; host.showPopover(); } catch (e) {}
-            }
+            if (!host.isConnected || host.parentNode !== stage()) stage().append(host);
+            // On top of everything the site shows.
+            bringToTop(host);
             // A new button has its colors from the start. Safari would fade them in from black on nothing.
             box.className = 'bar ' + name + (isNew ? '' : ' changed');
             box.replaceChildren(...content);
@@ -633,7 +733,7 @@
         const on = (el, action) => { el.addEventListener('click', (event) => { if (isTap(event, host)) action(); }); return el; };
         const line = (text, ...more) => make('span', { class: 'text' }, make('span', {}, text), ...more);
         const closing = (action) => on(make('button', { class: 'close', 'aria-label': 'Hide Dossier on this site' }, cross()), action);
-        return { place, show, hide, on, line, closing, get shown() { return shown; } };
+        return { place, show, hide, on, line, closing, get shown() { return shown; }, get stage() { return host && host.parentNode; } };
     })();
 
     const isDismissed = () => { try { return sessionStorage.getItem('dossier.hidden') === '1'; } catch (e) { return false; } };
@@ -647,6 +747,10 @@
     // What this page offers: its own fields, and those of frames from other sites (frame → report).
     let offered = [];
     const others = new Map();
+    // The ones you can see now. A site could ask for more in the others than it shows. Each is known by its window here,
+    // because its place changes when the site takes away a frame before it.
+    const windowAt = (place) => place.split('/').reduce((view, i) => view && view[i], window);
+    const inSight = () => { const shown = shownFrames().map(windowAt); return Array.from(others).filter(([, other]) => shown.includes(other.view)); };
     // Where the last fill wrote: this page (0) or its frames.
     let written = new Set();
     let state = 'ready';
@@ -657,9 +761,9 @@
     const isTyping = () => (isBox(focused) && focused.isConnected) || Array.from(others.values()).some((other) => other.isTyping);
     const numbersIn = (found) => Array.from(new Set(found.filter((m) => m.sensitive).map((m) => lower(m.label))));
     // Who the button fills for: the person this page's values are of, or a frame's when only that has a form.
-    const whoseForm = () => offered.length || !others.size ? person : (Array.from(others.values()).find((other) => other.count) || { person }).person;
+    const whoseForm = () => offered.length ? person : (inSight().map(([, other]) => other).find((other) => other.count) || { person }).person;
     // The frames with values of that person.
-    const sameFrames = (whose) => Array.from(others).filter(([, other]) => other.count && other.person === whose);
+    const sameFrames = (whose) => inSight().filter(([, other]) => other.count && other.person === whose);
 
     // Shows the button when there's a form to fill, and hides it while you type: the list under the field is there then.
     const offer = () => {
@@ -670,7 +774,7 @@
         const numbers = Array.from(new Set(numbersIn(offered).concat(...parts.map((other) => other.numbers))));
         const text = `Fill ${count} fields` + forWhom(whose);
         const about = numbers.length > 1 ? `Includes ${numbers.length} private numbers` : !numbers.length ? '' : whose ? `Includes ${whose}’s ${numbers[0]}` : `Includes your ${numbers[0]}`;
-        if (bar.shown === 'offer' && bar.text === text + about) { bar.place(); return; }
+        if (bar.shown === 'offer' && bar.text === text + about && bar.stage === stage()) { bar.place(); return; }
         bar.text = text + about;
         const main = bar.on(make('button', { class: 'main', 'aria-label': `${text} with Dossier. ${about}` }, mark(), bar.line(text, about && make('span', { class: 'small' }, about))), run);
         bar.show('offer', '', main, bar.closing(dismiss));
@@ -705,25 +809,31 @@
         if (state !== 'ready') return;
         state = 'busy';
         say('Face ID…');
-        const whose = whoseForm();
-        const total = offered.length || !others.size ? await fillForm(() => say('Filling…')) : { filled: 0, left: 0 };
-        written = new Set(total.filled ? [0] : []);
-        for (const [frame, other] of sameFrames(whose)) {
-            if (total.error) continue;
-            const reply = await askFrame(frame, { type: 'run', target: other.id, person: whose }, 90000);
-            if (reply.filled) written.add(frame);
-            if (reply.error && !total.filled) total.error = reply.error;
-            if (reply.error === 'timeout') others.delete(frame);
-            total.filled += reply.filled || 0;
-            total.left += reply.left || 0;
+        try {
+            const whose = whoseForm();
+            const total = offered.length || !others.size ? await fillForm(() => say('Filling…')) : { filled: 0, left: 0 };
+            written = new Set(total.filled ? [0] : []);
+            for (const [frame, other] of sameFrames(whose)) {
+                if (total.error) continue;
+                const reply = await askFrame(frame, { type: 'run', target: other.id, person: whose }, 90000);
+                if (reply.filled) written.add(frame);
+                if (reply.error && !total.filled) total.error = reply.error;
+                if (reply.error === 'timeout') others.delete(frame);
+                total.filled += reply.filled || 0;
+                total.left += reply.left || 0;
+            }
+            end({ ...total, whose });
+        } catch (e) {
+            end({ error: 'page' });
         }
-        end({ ...total, whose });
     };
     const end = ({ filled, left, whose, error }) => {
         if (error === 'cancelled') { state = 'ready'; offer(); return; }
         // Dossier shares nothing of this person any more: look again whose values there are.
         if (error === 'noPerson') { state = 'ready'; asked = ''; seen = []; later(0); return; }
         if (error === 'faceID') showProblem('Face ID didn’t work');
+        // Something on the page got in the way.
+        else if (error === 'page') showProblem('Dossier couldn’t fill this form');
         else if (error) showProblem('Dossier didn’t answer');
         else if (!filled) showProblem('This site didn’t take the values');
         else showDone({ filled, left, whose });
@@ -753,18 +863,26 @@
 
     // MARK: Forms in frames
 
-    // A frame from another site tells the page about its form, so there's one button for both. When the page doesn't
+    // A frame from another site tells the page about its form, so there's one button for both. When the page can't
     // answer, because Safari lets Dossier work only on the frame's site, the frame shows a button of its own.
     let isAlone = false;
-    let told = '';
+    const tellPage = async (body) => {
+        let reply = await askFrame(0, body);
+        if (!reply.isHeard) reply = await askFrame(0, body);
+        isAlone = !reply.isHeard && (await post({ to: 'allowed', origin: `${around.protocol}//${around.hostname}` })).isAllowed === false;
+        return reply;
+    };
+    // Whether you see this frame. Only the page around it can tell.
+    const isShown = async () => !isFrame || isAlone || (await tellPage({ type: 'shown', place: framePlace() })).isShown === true || isAlone;
+    let told = '', waits = 0;
     const report = async () => {
         const body = { type: 'report', id: me, place: framePlace(), count: offered.length, numbers: numbersIn(offered), person, isTyping: isTyping() };
         const now = JSON.stringify(body);
         if (now === told || (!told && !body.count)) return;
         told = now;
-        let reply = await askFrame(0, body);
-        if (!reply.isHeard) reply = await askFrame(0, body);
-        isAlone = !reply.isHeard;
+        const { isHeard } = await tellPage(body);
+        // The page is still loading. It answers later.
+        if (!isHeard && !isAlone) { told = ''; later((waits += 1) * 1000); }
     };
 
     // MARK: Suggestions under a field
@@ -773,7 +891,8 @@
     // nothing, because they're still closed.
     const list = (() => {
         const css = `${BASE}
-            .panel { position: absolute; z-index: 2147483647; min-width: 250px; max-width: min(340px, calc(100vw - 16px)); overflow: hidden; border-radius: 14px; background: var(--card); color: var(--text);
+            :host { position: absolute !important; }
+            .panel { position: absolute; min-width: 250px; max-width: min(340px, calc(100vw - 16px)); overflow: hidden; border-radius: 14px; background: var(--card); color: var(--text);
                 box-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 8px 28px rgba(0, 0, 0, .24); font: 15px/1.25 ${FONT}; -webkit-text-size-adjust: 100%; }
             .head { display: flex; align-items: center; gap: 6px; height: 30px; padding-left: 12px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--link); background: var(--soft); }
             .head svg { width: 14px; height: 14px; }
@@ -846,6 +965,7 @@
             }
             field = el;
             stage().append(host);
+            bringToTop(host);
             place();
         };
         return { show, hide, place, get field() { return field; } };
@@ -884,21 +1004,20 @@
     // counts boxes. Returns whether anything is new since the last look.
     const lookForForm = () => {
         const boxes = frames().flatMap((doc) => Array.from(doc.querySelectorAll(BOXES)));
-        const now = boxes.length < 3 ? [] : boxes.filter((el) => isBox(el) && !el.disabled && !isSearch(el) && el.offsetWidth > 8 && el.checkVisibility({ visibilityProperty: true })).map((el) => [el, choicesOf([el])]);
-        if (now.length === seen.length && now.every(([el, count], i) => el === seen[i][0] && count === seen[i][1])) return false;
+        const now = boxes.length < 3 ? [] : boxes.filter((el) => isBox(el) && !el.disabled && !isSearch(el) && el.offsetWidth > 8 && el.checkVisibility({ visibilityProperty: true })).map((el) => [el, choicesOf([el]), visible(el)]);
+        if (now.length === seen.length && now.every((look, i) => look.every((part, k) => part === seen[i][k]))) return false;
         seen = now;
         const words = now.map(([el]) => wordsOf(el)), personal = words.filter((w) => PERSONAL.test(w)).length;
         isForm = now.length > 2 && (personal > 1 || (personal === 1 && words.filter((w) => COMMON.test(w) && !PERSONAL.test(w)).length > 1));
         // A form in steps often has all of them from the start, and shows one at a time.
-        if (isForm) frames().forEach((doc) => observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'disabled', 'aria-hidden'] }));
+        if (isForm) watchLooks();
         return true;
     };
 
     // Offers to fill the page, when it has a form. Dossier's native side is asked only about new fields.
     const check = async () => {
         if (document.hidden || state !== 'ready' || isWriting || !document.body) return;
-        // Values go only where nobody can read them on the way.
-        if (!window.isSecureContext || isGone) return;
+        if (!isSafe || isGone) return;
         const isNew = lookForForm();
         if (isForm && isNew) await refresh();
         const found = isForm && !problem ? openMatches() : [];
@@ -910,10 +1029,11 @@
     let timer = 0;
     const later = (ms = 600) => { timer = timer || setTimeout(() => { timer = 0; check(); }, ms); };
     const observer = new MutationObserver(() => later());
+    const watchLooks = () => frames().forEach((doc) => observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'disabled', 'aria-hidden'] }));
 
     // Only what you do counts, not the events that go with a value Dossier or the site writes.
     const onFocus = async ({ target: el, isTrusted }) => {
-        if (!isTrusted || !el.matches || !el.matches(FIELDS)) return;
+        if (!isSafe || !isTrusted || !el.matches || !el.matches(FIELDS)) return;
         focused = el;
         const isYours = Date.now() - touched < 1000;
         if (isYours) entered = el;
@@ -927,9 +1047,9 @@
         if (isFrame) report();
         if (['password', 'file', 'submit', 'button', 'checkbox'].includes(el.type) || isSearch(el)) { list.hide(); return; }
         if (!matches.has(known.tokens.get(el))) await refresh();
-        const match = matches.get(known.tokens.get(el));
+        const match = matches.get(known.tokens.get(el)), isOffered = match && settings.showSuggestions && await isShown();
         if (focused !== el) return;
-        if (match && settings.showSuggestions) list.show(el, match); else list.hide();
+        if (isOffered) list.show(el, match); else list.hide();
     };
     const onBlur = ({ target: el, isTrusted }) => {
         if (!isTrusted) return;
@@ -950,6 +1070,8 @@
         doc.addEventListener('keydown', (event) => { if (event.key === 'Escape') list.hide(); }, true);
         doc.addEventListener('scroll', list.place, { capture: true, passive: true });
         doc.addEventListener('load', (event) => { if (/^I?FRAME$/.test(event.target.tagName)) later(); }, true);
+        // The next part of a form has slid in, or a popover has opened. Nothing on the page changes at that moment.
+        ['transitionend', 'animationend', 'toggle'].forEach((type) => doc.addEventListener(type, (event) => { if (!layers.has(event.target)) later(); }, true));
         observer.observe(doc.documentElement, { childList: true, subtree: true });
     };
 
@@ -959,17 +1081,18 @@
         // What's on the page and what Dossier has for it, for the popup. It asks again, because you may have changed
         // what you share since.
         scan: async ({ isPart }) => {
+            if (!isSafe) return { id: me, page, problem: 'insecure', people: [], parts: [] };
             asked = '';
             await refresh();
             const part = { frame: 0, id: me, site, person, fields, matches: Array.from(matches.values()).map((m) => ({ ...m, filled: !isBlank(find(m.token)) })) };
             const parts = [part], names = [people];
-            for (const [frame, other] of isPart ? [] : others) {
+            for (const [frame, other] of isPart ? [] : inSight()) {
                 const reply = await askFrame(frame, { type: 'scan', target: other.id, isPart: true }, 4000);
                 if (reply.parts) { parts.push({ ...reply.parts[0], frame }); names.push(reply.people || []); }
             }
             // One list, and one fill, is for one person: whoever the first part with values is for.
             const whose = (parts.find((p) => p.matches.length) || part).person;
-            return { page, problem, person: whose, people: names.find((list) => list.length) || [], parts: parts.filter((p) => p.person === whose) };
+            return { id: me, page, problem, person: whose, people: names.find((list) => list.length) || [], parts: parts.filter((p) => p.person === whose) };
         },
         // You chose someone else in the popup. What Dossier wrote on this page goes out first, so that the values of two
         // people never meet in one form.
@@ -996,17 +1119,21 @@
             written = new Set(parts.map((part) => part.frame));
             setTimeout(async () => {
                 const total = { filled: 0, left: 0 };
-                for (const { frame, id, items } of parts) {
-                    const result = frame === 0 ? await answers.write({ items }) : await askFrame(frame, { type: 'write', target: id, items }, 20000);
-                    total.filled += result.filled || 0;
-                    total.left += result.left || 0;
+                try {
+                    for (const { frame, id, items } of parts) {
+                        const result = frame === 0 ? await answers.write({ items, person: whose }) : await askFrame(frame, { type: 'write', target: id, items, person: whose }, 20000);
+                        total.filled += result.filled || 0;
+                        total.left += result.left || 0;
+                    }
+                    end({ ...total, whose });
+                } catch (e) {
+                    end({ error: 'page' });
                 }
-                end({ ...total, whose });
             }, 250);
             return { isHeard: true };
         },
-        write: async ({ items }) => {
-            const filled = await put(items);
+        write: async ({ items, person: whose = null }) => {
+            const filled = await put(items, whose);
             await refresh();
             later(0);
             return { filled, left: openFields().length };
@@ -1020,15 +1147,16 @@
         },
         undo: () => { isWriting = true; undoFill(); isWriting = false; later(0); return {}; },
         jump: () => { jump(); return {}; },
-        // From a frame: how much of its form Dossier can fill. One you can't see doesn't count: a site could ask for more
-        // there than it shows.
-        report: ({ from, id, place, count, numbers, person: whose = null, isTyping, page: around }) => {
+        // From a frame: how much of its form Dossier can fill.
+        report: ({ from, id, place = '', count, numbers, person: whose = null, isTyping, page: around }) => {
             if (isFrame || around !== site) return {};
-            if (count && !shownFrames().includes(place)) { others.delete(from); offer(); return {}; }
-            others.set(from, { id, count, numbers, person: whose, isTyping });
+            others.set(from, { id, view: windowAt(place), count, numbers, person: whose, isTyping });
+            // Sites load some frames hidden, and show them later.
+            if (count) watchLooks();
             offer();
             return { isHeard: true };
         },
+        shown: ({ place, page: around }) => isFrame || around !== site ? {} : { isHeard: true, isShown: shownFrames().includes(place) },
         done: ({ from, result, page: around }) => {
             if (isFrame || around !== site) return {};
             written = new Set([from]);

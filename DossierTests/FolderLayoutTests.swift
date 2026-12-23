@@ -24,6 +24,21 @@ struct FolderLayoutTests {
         #expect(self.stack(cards: [], folders: []).height == 0)
     }
 
+    @Test func aDeckOfManyCardsFolds() {
+        let cards = [Bool](repeating: true, count: 14)
+        let folded = FolderStack(metrics: phone, cards: cards, folders: [0, 0, 0, 0], deck: .folded)
+        let all = FolderStack(metrics: phone, cards: cards, folders: [0, 0, 0, 0], deck: .unfolded)
+        let top = FolderStack.headerHeight(phone)
+        #expect(folded.folded == 10 && all.folded == 0)
+        #expect(folded.cardYs.suffix(4) == [18, 74, 130, 186].map { $0 + top }, "The four in front show their names")
+        #expect(folded.cardYs[7...9].map { $0 } == [0, 6, 12].map { $0 + top }, "Three more show an edge")
+        #expect(folded.card(6).opacity == 0 && folded.card(7).opacity == 1)
+        #expect(phone.contentTop + folded.folderYs[2] < 640, "Folders show on the first screen")
+        #expect(folded.frontCard == 13 && all.cardYs[13] == top + 13 * 56)
+        #expect(folded.tuckedCard(7, front: .folder(0), underPage: false).y == phone.tuckedY(0, underPage: false), "The hidden ones take no edge")
+        #expect(folded.tuckedCard(3, front: .folder(0), underPage: false).opacity == 0)
+    }
+
     @Test func aSearchClosesTheGaps() {
         let found = stack(cards: [false, true, false], folders: [nil, 2, nil, 0], isSearching: true)
         #expect(found.cardYs[1] == 0 && found.frontCard == 1)

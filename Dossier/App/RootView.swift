@@ -30,6 +30,7 @@ struct RootView: View {
         }
         // Files sent from other apps are handled once Dossier is unlocked.
         .modifier(IncomingFilesModifier(incoming: incoming, isLocked: lock.isLocked && isSetUp))
+        .modifier(UnlimitedHost(incoming: incoming))
         .environment(incoming)
         .onAppear {
             // The first frame goes to the screen right after this.

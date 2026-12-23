@@ -68,6 +68,52 @@ struct PersonResolverTests {
         #expect(PersonResolver.groups(twins).count == 2)
     }
 
+    private func names(_ entries: [LibraryEntry]) -> [String: String] { PersonResolver.names(for: PersonResolver.groups(entries)) }
+
+    @Test func aFatherAndASonWithTheSameNameAreTwoPeople() {
+        let family = [
+            entry("passport", given: "JOHN", surname: "SMITH", born: "1960-01-01"),
+            entry("licence", .driversLicense, given: "JOHN", surname: "SMITH", born: "1960-01-01"),
+            entry("son", given: "JOHN", surname: "SMITH", born: "1990-01-01"),
+            entry("mei", given: "MEI", surname: "CHEN"),
+        ]
+        #expect(names(family) == ["passport": "John Smith 1960", "licence": "John Smith 1960", "son": "John Smith 1990", "mei": "Mei"])
+    }
+
+    @Test func theWholeFamilyNameTellsPeopleWithTheSameInitialApart() {
+        let annas = [entry("1", given: "ANNA", surname: "ERIKSSON", born: "1990-01-01"), entry("2", given: "ANNA", surname: "EK", born: "2012-01-01"),
+                     entry("3", given: "ANNA", surname: "GARCIA LOPEZ"), entry("4", given: "ANNA", surname: "GARCIA PEREZ"), entry("5", given: "ANNA", surname: "LIND")]
+        #expect(names(annas) == ["1": "Anna Eriksson", "2": "Anna Ek", "3": "Anna Garcia Lopez", "4": "Anna Garcia Perez", "5": "Anna L"])
+    }
+
+    @Test func aShortenedFamilyNameGoesToTheOnlyPersonWhoFits() {
+        let rivera = entry("rivera", given: "JORDAN", surname: "RIVERA", born: "1990-01-01"), short = entry("short", .other, given: "Jordan", surname: "R.")
+        #expect(names([rivera, short]) == ["rivera": "Jordan", "short": "Jordan"])
+        #expect(names([rivera, short, entry("chen", given: "JORDAN", surname: "CHEN")]) == ["rivera": "Jordan R", "short": "Jordan R", "chen": "Jordan C"])
+        #expect(names([rivera, short, entry("reed", given: "JORDAN", surname: "REED")]) == ["rivera": "Jordan Rivera", "short": "Jordan R", "reed": "Jordan Reed"], "It fits two")
+        let child = entry("child", .other, given: "Jordan", surname: "R.", born: "2015-06-01")
+        #expect(names([rivera, child]) == ["rivera": "Jordan Rivera", "child": "Jordan R"], "Born in another year")
+        // A document with one of two family names.
+        #expect(names([entry("1", given: "JUAN", surname: "GARCIA LOPEZ", born: "1980-02-03"), entry("2", .other, given: "Juan", surname: "Garcia")]) == ["1": "Juan", "2": "Juan"])
+    }
+
+    @Test func aNameOrADayThatWasReadWrongMakesNoSecondPerson() {
+        let days = [entry("1", given: "ZIYUE", surname: "LI", born: "1990-03-02"), entry("2", .other, given: "ZIYUE", surname: "LI", born: "1990-02-03")]
+        #expect(names(days) == ["1": "Ziyue", "2": "Ziyue"])
+        let spellings = [entry("1", given: "ANNA", surname: "ERIKSSON", born: "1990-01-01"), entry("2", .other, given: "ANNA", surname: "ERICSSON", born: "1990-01-01")]
+        #expect(Set(names(spellings).values).count == 1)
+    }
+
+    @Test(arguments: ["0", "z"]) func aDocumentThatFitsTwoPeopleGoesToTheOneWithMoreDocuments(_ id: String) {
+        let family = [
+            entry("a", given: "JOHN", surname: "SMITH", born: "1990-01-01", aNumber: "son"),
+            entry("b", given: "JOHN", surname: "SMITH", born: "1960-01-01"),
+            entry("c", .driversLicense, given: "JOHN", surname: "SMITH", born: "1960-01-01"),
+        ]
+        #expect(names(family + [entry(id, .other, given: "JOHN", surname: "SMITH")])[id] == "John Smith 1960")
+        #expect(names(family + [entry(id, .uscisNotice, given: "JOHN", surname: "SMITH", aNumber: "son")])[id] == "John Smith 1990", "It has the son's A-Number")
+    }
+
     @Test func middleNamesStayMiddleNames() {
         #expect(PersonResolver.groups([entry("1", given: "MARY ANN", surname: "SMITH")]).first?.firstName == "Mary")
         #expect(PersonResolver.groups([entry("1", given: "MEI LING"), entry("2", .employmentAuthorization, given: "Mei Ling")]).first?.firstName == "Mei")

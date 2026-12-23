@@ -137,14 +137,17 @@ struct AddDocumentsMenuItems: View {
     @Binding var isPickingFiles: Bool
     @Binding var isScanning: Bool
 
+    @Environment(Unlimited.self) private var unlimited
+    @Environment(\.modelContext) private var modelContext
+
     var body: some View {
-        Button { isScanning = true } label: {
+        Button { unlimited.ifRoom(in: modelContext) { isScanning = true } } label: {
             Label {
                 Text("Scan Documents")
                 Text("Use the camera")
             } icon: { Image(systemName: "doc.viewfinder") }
         }
-        Button { isPickingFiles = true } label: {
+        Button { unlimited.ifRoom(in: modelContext) { isPickingFiles = true } } label: {
             Label {
                 Text("Choose Files")
                 Text("Tap a file to add it, or Select for several")

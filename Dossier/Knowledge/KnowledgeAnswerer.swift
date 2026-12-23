@@ -27,7 +27,8 @@ nonisolated struct KnowledgeAnswer: Sendable, Codable {
 /// days abroad, what expires next. Instant and offline; the model handles the rest.
 nonisolated enum RuleAnswerer {
     static func answer(_ question: KnowledgeQuestion, in knowledge: Knowledge) -> KnowledgeAnswer? {
-        if question.wantsExpiries { return expiries(question, knowledge) }
+        guard !question.isAboutSomeoneElse, !question.hasMoreYears else { return nil }
+        if question.wantsExpiries, asksWhatEnds(question) { return expiries(question, knowledge) }
         if let trips = travel(question, knowledge) { return trips }
         if let home = addressInYear(question, knowledge) { return home }
         if let moved = moveDate(question, knowledge) { return moved }
@@ -40,19 +41,19 @@ nonisolated enum RuleAnswerer {
         if matches.count > 1, matches[1].score > top.score * 0.92, !sameAnswer(matches[1].topic.current?.value, top.topic.current?.value) { return nil }
         let topic = top.topic
         let subject = KnowledgeSpeech.subject(topic.person, knowledge: knowledge)
-        if question.wantsCount, topic.behavior == .event {
-            let claims = counted(in: topic, question)
-            let dates = claims.compactMap(\.date).sorted().map(\.spoken)
-            return make("\(subject.capitalizedFirst) \(subject == "you" ? "have" : "has") \(claims.count) on file: \(dates.joined(separator: ", ")).", topic, claims)
+        let events = topic.behavior == .event ? counted(in: topic, question) : []
+        if !events.isEmpty, question.wantsCount || question.wantsEach && events.count > 1 {
+            let dates = events.compactMap(\.date).sorted().map(\.spoken)
+            return make("\(subject.capitalizedFirst) \(subject == "you" ? "have" : "has") \(events.count) on file: \(dates.joined(separator: ", ")).", topic, events)
         }
         guard let claim = picked(from: topic, question) else { return nil }
-        let end = claim.source.title.isEmpty ? "." : ", from \(claim.source.title)."
-        return make(KnowledgeSpeech.sentence(topic, claim, knowledge: knowledge) + end, topic, [claim])
+        let end = claim.value.isEdited ? ", edited by you." : claim.source.title.isEmpty ? "." : ", from \(claim.source.title)."
+        return make(KnowledgeSpeech.sentence(topic, claim, knowledge: knowledge, question: question) + end, topic, [claim])
     }
 
     /// Words that say what kind of answer is wanted rather than what it's about.
-    static let genericWords: Set<String> = ["when", "where", "who", "date", "day", "number", "last", "current", "new", "now", "today", "name",
-                                            "until", "valid", "s", "much", "long", "ago", "recent", "latest", "most", "kind"]
+    static let genericWords: Set<String> = ["when", "where", "who", "date", "day", "number", "first", "last", "current", "new", "now", "today", "name",
+                                            "until", "valid", "s", "much", "long", "ago", "recent", "latest", "most", "kind", "need", "needs", "total", "per"]
 
     /// Whether two values say the same thing: the same date in any spelling, or the same letters and digits.
     static func sameAnswer(_ a: KnowledgeValue?, _ b: KnowledgeValue?) -> Bool {
@@ -62,62 +63,132 @@ nonisolated enum RuleAnswerer {
         return KnowledgeText.compact(x) == KnowledgeText.compact(y)
     }
 
-    /// Whether a topic is about every specific word of the question (all but one in a long question). Seen in
-    /// testing with half: "blood type" was answered with the blood pressure, "primary care doctor" with the
-    /// insurance card's primary care copay, "emergency contact" with its emergency room copay.
+    /// Whether a topic is about every specific word of the question. Seen in testing with half: "blood type" was
+    /// answered with the blood pressure, "primary care doctor" with the insurance card's primary care copay,
+    /// "emergency contact" with its emergency room copay. With all but one: "Emma's green card" with yours.
     static func covers(_ topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> Bool {
         // "My father's name", "my mother's maiden name": only a detail about that relative answers it, and only
         // one about the thing asked (not the father's phone).
-        let raw = Set(KnowledgeText.words(question.text.lowercased()).map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 })
-        for relation in [Relation.mother, .father, .sibling] where !raw.isDisjoint(with: KnowledgeTerms.relationWords(relation)) {
+        for relation in question.missingRelatives {
+            guard topic.relative == relation else { return false }
             let parts = topic.id.components(separatedBy: "|")
-            guard parts.count >= 5, parts[1] == "detail", parts[2] == relation.rawValue else { return false }
             let asked = Set(question.words).subtracting(KnowledgeTerms.relationWords(relation))
             let label = Set(KnowledgeText.words(parts[4]) + KnowledgeText.words(topic.name.lowercased()))
             if !asked.isEmpty, asked.isDisjoint(with: label), !asked.contains(where: { KnowledgeTerms.related($0).contains { label.contains($0) } }) { return false }
         }
-        if KnowledgeSearch.hint(question, topic, isDate: false) == 0.5 { return false }
-        let specific = Set(question.words.filter { !genericWords.contains($0) && !$0.allSatisfy(\.isNumber) })
-        guard !specific.isEmpty else { return true }
-        let terms = Set(topic.terms)
-        let covered = specific.filter { word in
-            terms.contains(word) || KnowledgeTerms.related(word).contains { terms.contains($0) }
-                || word.count >= 4 && terms.contains { $0.count >= 4 && ($0.hasPrefix(word) || word.hasPrefix($0)) }
-        }
-        return specific.count - covered.count <= (specific.count >= 4 ? 1 : 0)
+        if KnowledgeSearch.hint(question, topic, isDate: false) == 0.5 || claims(of: topic, question).isEmpty { return false }
+        // "Which documents expired in 2024" isn't about a document's number.
+        if question.words.contains("documents") { return false }
+        // The "most recent date of entry" on an I-94 isn't your first entry.
+        if wantsFirst(topic, question), topic.behavior != .event, KnowledgeText.words(topic.name).contains(where: ["last", "latest", "recent"].contains) { return false }
+        // Your immigration status isn't the answer to "green card number", nor a date to "birth certificate number".
+        let numbers: Set = ["number", "numbers", "no", "num"]
+        if !numbers.isDisjoint(with: question.words), topic.current?.value.isSensitive != true,
+           numbers.union(["id"]).union(KnowledgeTerms.related("phone")).isDisjoint(with: topic.terms) { return false }
+        return fits(question.words, topic, question)
     }
 
-    /// The claim that answers: from the document the question names, the one before for an "old" one, else today's.
+    /// Whether a topic is about these words of a question. A generic one fits every topic.
+    static func fits(_ words: some Sequence<String>, _ topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> Bool {
+        // Without its person: the question's words have no names in them any more, so "Danielle" isn't Daniel.
+        let terms = Set(topic.terms).subtracting(KnowledgeText.words(topic.person))
+        let own = Set(KnowledgeText.words(([topic.name, topic.current?.value.text ?? ""] + topic.claims.map(\.source.title)).joined(separator: " ")))
+        return words.allSatisfy { word in
+            if genericWords.contains(word) || word.allSatisfy(\.isNumber) || terms.contains(word) { return true }
+            // These words find a topic, but don't say the same: another card isn't the green card, nor an exam the doctor.
+            if !KnowledgeTerms.related(word).subtracting(["number", "card", "id", "work", "exam", "medical", "who"]).isDisjoint(with: own) { return true }
+            // "Erik's" isn't Eriksson.
+            if question.possessives.contains(word) { return terms.contains(word + "'s") }
+            return word.count >= 4 && terms.contains { $0.count >= 4 && ($0.hasPrefix(word) || word.hasPrefix($0)) }
+        }
+    }
+
+    /// A topic's claims that a question can be about: all of them, or the ones of the country and the year it names, the
+    /// best one first.
+    static func claims(of topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> [KnowledgeClaim] {
+        let claims = question.isUS ? topic.claims.filter(\.source.isUS) : topic.claims
+        guard let year = question.year, topic.behavior != .identity else { return claims }
+        // A dose has its own date, whatever record it's on.
+        if topic.behavior == .event { return claims.filter { $0.date?.year == year } }
+        let ranked = claims.enumerated().map { (claim: $0.element, fit: fit($0.element, year, today: question.today), order: -$0.offset) }
+        let fits = ranked.filter { $0.fit > 0 }.sorted { ($0.fit, $0.order) > ($1.fit, $1.order) }.map(\.claim)
+        // "Is my passport valid in 2031" is about the one you have. "My 2031 passport" isn't.
+        let asksEnd = fits.isEmpty && year >= question.today.year && !question.isYearNamed && endKeys.contains(topic.current?.field ?? "")
+            && !KnowledgeTerms.related("expires").isDisjoint(with: question.words)
+        return asksEnd ? claims : fits
+    }
+
+    /// How well a claim fits a year: best when its document is known by it, else by the days it held. 0 when it says
+    /// nothing about that year.
+    private static func fit(_ claim: KnowledgeClaim, _ year: Int, today: SimpleDate) -> Int {
+        // You live in one home at a time, whatever its lease is called.
+        let isHome = claim.source.kind == .lease || claim.source.kind == .addedByYou
+        if !isHome, claim.source.year == year { return 1000 }
+        // A home and a status hold until now when they have no end. You can move while a card with your address is valid.
+        let holds = isHome || claim.field == "status" || claim.validUntil != nil && claim.field != FactKey.address.rawValue
+        return holds ? daysIn(year, claim, today: today) : 0
+    }
+
+    /// Whether the earliest one is asked for. "First month's rent" can be a fact's own name.
+    static func wantsFirst(_ topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> Bool {
+        question.wantsFirst && !KnowledgeText.words(topic.name).contains("first")
+    }
+
+    /// The claim that answers: from the document the question names, else today's. For an "old" one, the one before
+    /// today's, or nothing. For the "first" one, the earliest on file.
     static func picked(from topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> KnowledgeClaim? {
-        if question.wantsPast, topic.behavior != .identity, let old = topic.others.first { return old }
-        return named(in: topic, question) ?? topic.current
+        if wantsFirst(topic, question) { return first(in: topic, question) }
+        let claims = claims(of: topic, question)
+        // The year says which one already.
+        guard question.wantsPast, question.year == nil, topic.behavior != .identity else { return named(in: claims, question) ?? claims.first }
+        let old = claims.dropFirst().filter { claim in
+            // Someone with two passports in use has no old one.
+            let isInUse = topic.behavior == .credential && claim.validUntil != nil && !claim.isEnded
+            return !isInUse && !sameAnswer(claim.value, claims[0].value)
+        }
+        return named(in: old, question) ?? old.first
+    }
+
+    /// The earliest claim. Nil when one has no date, or when it says itself that it isn't the first: "dose 2".
+    private static func first(in topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> KnowledgeClaim? {
+        // There is one nationality, not a first and a last one.
+        guard topic.behavior != .identity else { return nil }
+        let isEvent = topic.behavior == .event, claims = isEvent ? counted(in: topic, question) : claims(of: topic, question)
+        // A trip has its own day. The record it's on starts on another one.
+        func date(_ claim: KnowledgeClaim) -> SimpleDate? { isEvent ? claim.date : claim.validFrom ?? claim.date }
+        guard claims.allSatisfy({ date($0) != nil }), let first = claims.min(by: { date($0)! < date($1)! }) else { return nil }
+        if isEvent { return question.words.contains("booster") || first.label?.contains(#/dose [2-9]|booster/#.ignoresCase()) != true ? first : nil }
+        // Your employer isn't the answer to "when was my first day at work".
+        return question.asksWhen && first.value.text.flatMap(KnowledgeText.date) == nil ? nil : first
     }
 
     /// The events that "how many" is about: every dose, or only the ones of the brand or the number asked for.
     static func counted(in topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> [KnowledgeClaim] {
-        let claims = topic.claims
-        let specific = question.words.filter { word in claims.contains { KnowledgeText.words($0.label ?? "").contains(word) } }
+        let claims = claims(of: topic, question)
+        // Some records have the brand after the date.
+        let names = KnowledgeVaccines.synonyms(topic.id.components(separatedBy: "|").last ?? "")
+        func words(_ claim: KnowledgeClaim) -> [String] { KnowledgeText.words(claim.label ?? "") + KnowledgeText.words(claim.value.text ?? "").filter(names.contains) }
+        let specific = question.words.filter { word in claims.contains { words($0).contains(word) } }
         guard !specific.isEmpty else { return claims }
-        return claims.filter { claim in specific.contains { KnowledgeText.words(claim.label ?? "").contains($0) } }
+        return claims.filter { claim in specific.contains { words(claim).contains($0) } }
     }
 
     /// The value from the document the question names, when it names one other than today's ("rent at Pine Ave").
-    static func named(in topic: KnowledgeTopic, _ question: KnowledgeQuestion) -> KnowledgeClaim? {
-        let claims = [topic.current].compactMap { $0 } + topic.others
-        guard claims.count > 1 else { return nil }
-        let asked = Set(question.words.filter { $0.count > 2 && !genericWords.contains($0) })
-        func overlap(_ claim: KnowledgeClaim) -> Int {
-            let words = KnowledgeText.words(claim.source.title) + KnowledgeText.words(claim.label ?? "")
-            return Set(words).intersection(asked).count
-        }
-        let best = claims.max { overlap($0) < overlap($1) }!
-        return overlap(best) > overlap(claims[0]) ? best : nil
+    static func named(in claims: [KnowledgeClaim], _ question: KnowledgeQuestion) -> KnowledgeClaim? {
+        guard let best = claims.max(by: { overlap($0, question) < overlap($1, question) }) else { return nil }
+        return overlap(best, question) > overlap(claims[0], question) ? best : nil
+    }
+
+    /// How many words of the question name a claim's document.
+    static func overlap(_ claim: KnowledgeClaim, _ question: KnowledgeQuestion) -> Int {
+        let words = [claim.source.title, claim.label, claim.source.country].flatMap { KnowledgeText.words($0 ?? "") }
+        return Set(question.words.filter { $0.count > 2 && !genericWords.contains($0) }).intersection(words).count
     }
 
     /// "Where did we live in 2024?": the home on file for that year, from leases and your own edits.
     static func addressInYear(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
-        let words = Set(question.words)
-        guard let year = question.year, !words.isDisjoint(with: ["live", "lived", "living", "address", "home", "reside", "resided", "stay", "stayed"]) else { return nil }
+        let words = Set(question.words), asking: Set = ["live", "lived", "living", "address", "home", "reside", "resided", "stay", "stayed"]
+        guard let year = question.year, !words.isDisjoint(with: asking) else { return nil }
         let people = question.isEveryone ? [knowledge.owner].compactMap { $0 } + question.people : question.people
         for person in people {
             guard let topic = knowledge.topics.first(where: { $0.person == person && $0.id.hasSuffix("|state|address") }) else { continue }
@@ -127,16 +198,18 @@ nonisolated enum RuleAnswerer {
                 return from.year <= year && year <= to.year && (claim.source.kind == .lease || claim.source.kind == .addedByYou)
             }
             // The home that covers most of the year.
-            guard let home = homes.max(by: { daysIn(year, $0, knowledge) < daysIn(year, $1, knowledge) }) else { continue }
+            guard let home = homes.max(by: { daysIn(year, $0, today: knowledge.today) < daysIn(year, $1, today: knowledge.today) }),
+                  // Not where Emma lived, nor the address of your employer.
+                  fits(words.subtracting(asking).subtracting(KnowledgeText.words(home.value.spoken)), topic, question) else { continue }
             let lived = question.isEveryone ? "you lived" : person == knowledge.owner ? "you lived" : "\(person) lived"
             return make("In \(year) \(lived) at \(home.value.spoken).", topic, [home])
         }
         return nil
     }
 
-    private static func daysIn(_ year: Int, _ claim: KnowledgeClaim, _ knowledge: Knowledge) -> Int {
+    private static func daysIn(_ year: Int, _ claim: KnowledgeClaim, today: SimpleDate) -> Int {
         guard let from = claim.validFrom ?? claim.date, let first = SimpleDate(year: year, month: 1, day: 1), let last = SimpleDate(year: year, month: 12, day: 31) else { return 0 }
-        let start = max(from, first), end = min(claim.validUntil ?? knowledge.today, last)
+        let start = max(from, first), end = min(claim.validUntil ?? today, last)
         return end < start ? 0 : (end.year - start.year) * 366 + (end.month - start.month) * 31 + end.day - start.day
     }
 
@@ -148,19 +221,21 @@ nonisolated enum RuleAnswerer {
         guard out || into else { return nil }
         let field = out ? FactKey.leaseEndDate.rawValue : FactKey.leaseStartDate.rawValue
         let people = question.isEveryone ? [knowledge.owner].compactMap { $0 } + question.people + [KnowledgeBuilder.household] : question.people + [KnowledgeBuilder.household]
-        let asked = Set(question.words.filter { $0.count > 2 && !genericWords.contains($0) && !["move", "moved", "out", "into", "leave", "left"].contains($0) })
+        let moving: Set = ["move", "moved", "out", "into", "leave", "left"]
+        let asked = Set(question.words.filter { $0.count > 2 && !genericWords.contains($0) && !moving.contains($0) })
         var best: (KnowledgeTopic, KnowledgeClaim, Int)?
         for topic in knowledge.topics where people.contains(topic.person) && topic.id.hasSuffix("|\(field)") {
             for claim in topic.claims where claim.field == field {
                 let words = Set(KnowledgeText.words(claim.source.title) + KnowledgeText.words(claim.label ?? ""))
                 let score = words.intersection(asked).count
-                if score > (best?.2 ?? 0) { best = (topic, claim, score) }
+                if score > (best?.2 ?? 0), fits(Set(question.words).subtracting(moving).subtracting(words), topic, question) { best = (topic, claim, score) }
             }
         }
         guard let best else { return nil }
         let (topic, claim) = (best.0, best.1)
         // The lease's own date, shortened by an addendum or the next lease when one ended it early.
-        guard let date = (out ? claim.validUntil : claim.validFrom) ?? claim.value.text.flatMap(KnowledgeText.date) else { return nil }
+        guard let date = (out ? claim.validUntil : claim.validFrom) ?? claim.value.text.flatMap(KnowledgeText.date),
+              question.year == nil || question.year == date.year else { return nil }
         let subject = question.isEveryone ? "you" : KnowledgeSpeech.subject(topic.person, knowledge: knowledge)
         let move = date < knowledge.today ? "moved" : subject == "you" ? "move" : "moves"
         let verb = "\(move) \(out ? "out" : "in")"
@@ -169,41 +244,55 @@ nonisolated enum RuleAnswerer {
 
     static func make(_ text: String, _ topic: KnowledgeTopic, _ claims: [KnowledgeClaim]) -> KnowledgeAnswer {
         KnowledgeAnswer(
-            text: text, method: .rules, topicIDs: [topic.id], sources: Array(Set(claims.map(\.source))).sorted { $0.title < $1.title },
+            text: text, method: .rules, topicIDs: [topic.id], sources: Array(Set(claims.map(\.origin))).sorted { $0.title < $1.title },
             hiddenFactID: claims.first { $0.value.isSensitive }?.value.factID, found: true
         )
     }
 
-    /// The documents that end, the next one first: by the end of the year the question names, when it names one.
-    static func upcoming(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> [(topic: KnowledgeTopic, date: SimpleDate)] {
-        let keys = [FactKey.expiryDate, .validUntil, .leaseEndDate].map(\.rawValue)
-        let limit = question.year.flatMap { SimpleDate(year: $0, month: 12, day: 31) }
+    /// Whether a question asks for whatever ends next: "what expires next", and not "does my passport expire before…".
+    static func asksWhatEnds(_ question: KnowledgeQuestion) -> Bool {
+        let ending: Set = ["expire", "expires", "expiring", "expiry", "expiration", "ends", "ending", "renew", "renewal"]
+        let filler: Set = ["next", "soon", "first", "end", "before", "need", "document", "documents", "card", "cards", "anything", "something", "what", "when",
+                           "everyone", "family"]
+        let words = question.words.filter { !$0.allSatisfy(\.isNumber) }
+        return words.contains(where: ending.contains) && words.allSatisfy { ending.contains($0) || filler.contains($0) }
+    }
+
+    private static let endKeys: Set<String> = Set([FactKey.expiryDate, .validUntil, .leaseEndDate, .admitUntil].map(\.rawValue))
+
+    /// The documents in use that end, the next one first: in the year the question names, when it names one. Everybody's,
+    /// unless it says whose.
+    static func upcoming(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> [(topic: KnowledgeTopic, claim: KnowledgeClaim, date: SimpleDate)] {
+        let people = question.named.isEmpty && (question.isEveryone || !question.isMine) ? knowledge.people.map(\.name) : question.people
         // A card that says both "expires" and "valid until" ends once.
         var seen = Set<String>()
         return knowledge.topics
-            .filter { $0.behavior == .credential && keys.contains($0.current?.field ?? "") }
-            .compactMap { topic -> (topic: KnowledgeTopic, date: SimpleDate)? in
-                guard let date = topic.current?.value.text.flatMap(KnowledgeText.date), date >= knowledge.today else { return nil }
-                if let limit, date > limit { return nil }
-                return (topic, date)
+            .filter { $0.behavior == .credential && people.contains($0.person) }
+            .flatMap { topic in topic.claims.map { (topic: topic, claim: $0) } }
+            .compactMap { topic, claim -> (topic: KnowledgeTopic, claim: KnowledgeClaim, date: SimpleDate)? in
+                guard endKeys.contains(claim.field), !claim.isEnded, !question.isUS || claim.source.isUS,
+                      let date = claim.value.text.flatMap(KnowledgeText.date), date >= knowledge.today else { return nil }
+                if let year = question.year, question.isBeforeYear ? date.year >= year : question.isUntilYear ? date.year > year : date.year != year { return nil }
+                return (topic, claim, date)
             }
             .sorted { $0.date < $1.date }
-            .filter { seen.insert("\($0.topic.current?.source.documentID ?? "")|\($0.date.iso)").inserted }
+            .filter { seen.insert("\($0.claim.source.documentID)|\($0.date.iso)").inserted }
     }
 
     static func expiries(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> KnowledgeAnswer? {
-        let limit = question.year.flatMap { SimpleDate(year: $0, month: 12, day: 31) }
         let upcoming = upcoming(question, knowledge)
         guard !upcoming.isEmpty else {
-            return KnowledgeAnswer(text: "Nothing on file expires\(limit.map { " before \($0.spoken)" } ?? " soon").", method: .rules, topicIDs: [], sources: [], found: true)
+            // It only looks ahead: something may have ended in 2024.
+            if let year = question.year, year < knowledge.today.year { return nil }
+            let limit = question.isBeforeYear ? "before" : question.isUntilYear || question.year == knowledge.today.year ? "by the end of" : "in"
+            return KnowledgeAnswer(text: "Nothing on file expires \(question.year.map { "\(limit) \($0)" } ?? "soon").", method: .rules, topicIDs: [], sources: [], found: true)
         }
-        let shown = question.text.lowercased().contains("next") ? Array(upcoming.prefix(1)) : upcoming
-        let list = shown.map { topic, date in
+        let shown = question.words.contains("next") || question.wantsFirst ? Array(upcoming.prefix(1)) : upcoming
+        let list = shown.map { topic, _, date in
             "\(KnowledgeSpeech.subject(topic.person, knowledge: knowledge).possessive) \(topic.name.components(separatedBy: " · ").first!.lowercased()) on \(date.spoken)"
         }
         return KnowledgeAnswer(
-            text: "Coming up: \(KnowledgeSpeech.list(list)).", method: .rules, topicIDs: shown.map { $0.0.id },
-            sources: shown.compactMap { $0.0.current?.source }, found: true
+            text: "Coming up: \(KnowledgeSpeech.list(list)).", method: .rules, topicIDs: shown.map(\.topic.id), sources: shown.map(\.claim.source), found: true
         )
     }
 
@@ -211,16 +300,24 @@ nonisolated enum RuleAnswerer {
     struct TripCount: Equatable {
         enum Counted: Equatable {
             case days(Int, trips: Int, year: Int)
-            case trips(Int, since: Int?)
+            /// "since 2020", "in 2024", or nothing.
+            case trips(Int, period: String)
         }
 
         var person: String
         var counted: Counted
     }
 
+    private static let tripWords: Set<String> = [
+        "trips", "trip", "days", "day", "outside", "abroad", "away", "overseas", "travel", "traveled", "travelled", "country",
+        "take", "took", "taken", "make", "made", "go", "went", "gone", "leave", "left", "spend", "spent", "stay", "stayed", "since", "total",
+    ]
+
     /// Trips are counted for each person asked about, the owner first: yours are never added to Mei's.
     static func tripCounts(_ question: KnowledgeQuestion, _ knowledge: Knowledge) -> [TripCount] {
         let words = Set(question.words)
+        // Another word asks for something else: the trips of someone who isn't here, or the ones to Japan.
+        guard words.allSatisfy({ tripWords.contains($0) || $0.allSatisfy(\.isNumber) }) else { return [] }
         let travellers = question.people
             .sorted { ($0 == knowledge.owner ? 0 : 1, $0) < ($1 == knowledge.owner ? 0 : 1, $1) }
             .map { person in (person: person, trips: knowledge.trips.filter { $0.person == person }) }
@@ -233,8 +330,8 @@ nonisolated enum RuleAnswerer {
         }
         guard question.wantsCount, words.contains("trips") || words.contains("trip") else { return [] }
         return travellers.map { person, trips in
-            let count = trips.count { trip in question.sinceYear.map { trip.departure.year >= $0 } ?? true }
-            return TripCount(person: person, counted: .trips(count, since: question.sinceYear))
+            let count = trips.count { trip in question.sinceYear.map { trip.departure.year >= $0 } ?? question.year.map { trip.departure.year == $0 } ?? true }
+            return TripCount(person: person, counted: .trips(count, period: question.sinceYear.map { " since \($0)" } ?? question.year.map { " in \($0)" } ?? ""))
         }
     }
 
@@ -244,8 +341,8 @@ nonisolated enum RuleAnswerer {
             switch count.counted {
             case .days(let days, let trips, let year):
                 return "In \(year) \(subject) spent \(days) day\(days == 1 ? "" : "s") outside the US, over \(trips) trip\(trips == 1 ? "" : "s")."
-            case .trips(let trips, let since):
-                return "\(subject == "you" ? "You’ve" : "\(subject) has") taken \(trips) trip\(trips == 1 ? "" : "s") abroad\(since.map { " since \($0)" } ?? "")."
+            case .trips(let trips, let period):
+                return "\(subject == "you" ? "You’ve" : "\(subject) has") taken \(trips) trip\(trips == 1 ? "" : "s") abroad\(period)."
             }
         }
         guard !sentences.isEmpty else { return nil }
@@ -261,24 +358,31 @@ nonisolated enum KnowledgeSpeech {
         person == knowledge.owner || person == KnowledgeBuilder.household ? "you" : person
     }
 
-    /// "Vaccinations · Tetanus (Td, Tdap, DTaP)" → "last tetanus (td, tdap, dtap) dose".
+    /// "Vaccinations · Tetanus (Td, Tdap, DTaP)" → "tetanus (td, tdap, dtap) dose": one of an event's many.
     static func topicName(_ topic: KnowledgeTopic) -> String {
         let parts = topic.name.components(separatedBy: " · ")
-        switch topic.behavior {
-        case .event: return "last " + parts.last!.lowercased() + (parts.first == "Vaccinations" ? " dose" : "")
-        default: return parts.map { $0.lowercased() }.joined(separator: " ")
-        }
+        guard topic.behavior == .event else { return parts.map { $0.lowercased() }.joined(separator: " ") }
+        if topic.id.hasSuffix("|travel|arrival") { return "entry to the US" }
+        return topic.id.hasSuffix("|travel|trips") ? "trip abroad" : parts.last!.lowercased() + " dose"
     }
 
     /// A topic's value as a sentence without its full stop: "Your blood type is O Rh positive", "Mei’s passport
     /// expires 14 March 2029".
-    static func sentence(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, knowledge: Knowledge) -> String {
+    static func sentence(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, knowledge: Knowledge, question: KnowledgeQuestion? = nil) -> String {
         let subject = subject(topic.person, knowledge: knowledge)
+        let isFirst = question.map { RuleAnswerer.wantsFirst(topic, $0) && $0.year == nil } ?? false
+        var name = topicName(topic)
         if topic.behavior == .event, let date = claim.date {
-            return "\(subject.possessive.capitalizedFirst) \(topicName(topic)) was on \(date.spoken)" + (claim.label.map { " (\($0))" } ?? "")
+            // Records don't always go back to the first one.
+            let which = isFirst && date == topic.claims.last?.date ? "first \(name) on file" : date == topic.current?.date ? "last \(name)" : name
+            return "\(subject.possessive.capitalizedFirst) \(which) was on \(date.spoken)" + (claim.label.map { " (\($0))" } ?? "")
         }
-        return dateSentence(topic, claim, subject: subject, today: knowledge.today)
-            ?? "\(subject.possessive.capitalizedFirst) \(topicName(topic)) is \(value(claim.value))"
+        if let date = dateSentence(topic, claim, subject: subject, today: knowledge.today) { return date }
+        // Its document may not say that it's an earlier one.
+        let isEarlier = topic.behavior != .identity && claim.id != topic.current?.id
+        if isFirst { name = "first \(name) on file" } else if isEarlier, let year = question?.year { name += " in \(year)" }
+        let isPast = topic.behavior != .identity && claim.isEnded || isEarlier && question.map { $0.wantsFirst || $0.wantsPast || $0.year != nil } == true
+        return "\(subject.possessive.capitalizedFirst) \(name) \(isPast ? "was" : "is") \(value(claim.value))"
     }
 
     /// "Your passport expires 14 March 2029", "Your lease ended 30 June 2026": dates read naturally.
@@ -406,7 +510,7 @@ nonisolated struct ModelAnswerer {
         }
         return KnowledgeAnswer(
             text: reply.answer, method: engine == .privateCloud ? .privateCloud : .onDevice, topicIDs: used,
-            sources: Array(Set(used.compactMap { knowledge.topic($0)?.current?.source })),
+            sources: Array(Set(used.compactMap { knowledge.topic($0)?.current?.origin })),
             hiddenFactID: used.first.flatMap { knowledge.topic($0)?.current }.flatMap { $0.value.isSensitive ? $0.value.factID : nil }
                 ?? claims.first { $0.value.isSensitive }?.value.factID,
             found: reply.outcome == "answered"
@@ -436,19 +540,14 @@ nonisolated extension ModelAnswerer {
 
     /// Whether the cited facts are about the relative the question asks after, and that relative belongs to the
     /// person asked about. Seen in testing: "What's my father's name?" answered with the spouse's name, and
-    /// "my mother's maiden name" with the spouse's mother's.
+    /// "my mother's maiden name" with the spouse's mother's. A name that nobody here has isn't yours either:
+    /// "Emma's green card". One of them has to say something about the year it asks for, too.
     static func fitsRelation(_ topics: [KnowledgeTopic], _ question: KnowledgeQuestion) -> Bool {
-        let raw = Set(KnowledgeText.words(question.text.lowercased().replacingOccurrences(of: "’", with: "'"))
-            .map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 })
-        for relation in [Relation.mother, .father, .sibling] where !raw.isDisjoint(with: KnowledgeTerms.relationWords(relation)) {
-            let fits = topics.contains { topic in
-                let parts = topic.id.components(separatedBy: "|")
-                return parts.count >= 3 && parts[1] == "detail" && parts[2] == relation.rawValue
-                    && (question.isEveryone || question.people.contains(topic.person))
-            }
-            if !fits { return false }
-        }
-        return true
+        !question.isAboutSomeoneElse
+            && question.missingRelatives.allSatisfy { relation in topics.contains { $0.relative == relation && question.people.contains($0.person) } }
+            && question.relatives.allSatisfy { relation in topics.contains { $0.relative == relation || question.named.contains($0.person) } }
+            && question.possessives.allSatisfy { word in topics.contains { RuleAnswerer.fits([word], $0, question) } }
+            && (topics.isEmpty || topics.contains { !RuleAnswerer.claims(of: $0, question).isEmpty })
     }
 
     static let commonWords: Set<String> = ["you", "your", "you're", "you've", "the", "yes", "its", "this", "that", "there", "from", "for", "and",
@@ -522,10 +621,10 @@ nonisolated enum KnowledgeContext {
 
     static func describe(_ claim: KnowledgeClaim, behavior: KnowledgeTopic.Behavior) -> String {
         // Dates are written out ("1 March 2031") so the model repeats them instead of re-reading 2031-03-01.
-        let value = claim.value.text != nil ? KnowledgeSpeech.value(claim.value) : "[hidden number ending \(claim.value.hint ?? "????")]"
+        let value = claim.value.text != nil ? KnowledgeSpeech.value(claim.value) : claim.value.hint.map { "[hidden number ending \($0)]" } ?? "[hidden number]"
         var parts = [value]
         if let label = claim.label, behavior == .event, !value.contains(label) { parts.append(label) }
-        var source = claim.source.title
+        var source = claim.origin.title
         if let from = claim.validFrom, let to = claim.validUntil { source += ", \(from.spoken) to \(to.spoken)" }
         else if let date = claim.date, behavior != .event { source += ", \(date.spoken)" }
         parts.append("(\(source))")

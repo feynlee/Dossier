@@ -30,6 +30,8 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let reply;
     if (message && message.to === 'dossier') reply = askDossier(message.body);
     else if (message && message.to === 'choose') reply = choose(message);
+    // A frame asks this about the page around it.
+    else if (message && message.to === 'allowed') reply = browser.permissions.contains({ origins: [message.origin + '/*'] }).then((isAllowed) => ({ isAllowed }));
     else if (message && message.to === 'frame' && sender.tab) reply = browser.tabs.sendMessage(sender.tab.id, { ...message.body, to: 'page', from: sender.frameId }, { frameId: message.frame });
     else return false;
     reply.then((answer) => sendResponse(answer || {}), (error) => sendResponse({ error: 'native', detail: String(error) }));

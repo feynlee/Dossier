@@ -110,7 +110,11 @@ nonisolated struct FolderStack: Equatable, Sendable {
     let folderYs: [CGFloat]
     /// The bottom edge of the last one.
     let height: CGFloat
+    /// How many cards at the back of the deck are folded away.
+    let folded: Int
     private let showsCard: [Bool]
+    /// The same, without the folded cards that lie too deep to show an edge.
+    private let drawsCard: [Bool]
     private let showsFolder: [Bool]
 
     /// How far something falls that a search doesn't find.
@@ -118,13 +122,34 @@ nonisolated struct FolderStack: Equatable, Sendable {
     /// The last card shows this much, because the first folder lies on its lower edge.
     static let lastCard: CGFloat = 160.0 / 188
 
+    /// A deck with more cards than this folds, so that the folders show on the first screen.
+    static let mostCards = 5
+    /// This many cards show in a folded deck. The others lie behind them, and the last few of those show an edge.
+    private static let unfoldedCards = 4
+    private static let edges = 3
+    private static let edge: CGFloat = 6
+
+    enum Deck: Sendable { case short, folded, unfolded }
+
+    /// The line above a deck that can fold.
+    static func headerHeight(_ metrics: VaultMetrics) -> CGFloat { (20 * metrics.smallText + 12).rounded() }
+
     /// - Parameters:
     ///   - lines: for each folder, how many of the documents found are listed on it. Nil for a folder that isn't shown.
     ///   - isSearching: the cards then show only their top row, so that more fits above the keyboard.
-    init(metrics: VaultMetrics, cards showsCard: [Bool], folders lines: [Int?], isSearching: Bool = false) {
+    init(metrics: VaultMetrics, cards showsCard: [Bool], folders lines: [Int?], isSearching: Bool = false, deck: Deck = .short) {
         self.metrics = metrics
         self.showsCard = showsCard
         showsFolder = lines.map { $0 != nil }
+        let folded = deck == .folded ? max(showsCard.count - Self.unfoldedCards, 0) : 0, edges = min(folded, Self.edges)
+        self.folded = folded
+        drawsCard = showsCard.enumerated().map { $1 && $0 >= folded - edges }
+        let top = deck == .short ? 0 : Self.headerHeight(metrics)
+        /// Where a card is that has this many others behind it.
+        func cardY(_ order: Int) -> CGFloat {
+            order < folded ? top + CGFloat(max(order - folded + edges, 0)) * Self.edge
+                : top + CGFloat(edges) * Self.edge + CGFloat(order - folded) * metrics.peek
+        }
 
         let shown = showsCard.count { $0 }
         let last = isSearching ? metrics.peek : metrics.cardHeight * Self.lastCard
@@ -132,12 +157,12 @@ nonisolated struct FolderStack: Equatable, Sendable {
         cardYs = showsCard.enumerated().map { index, isShown in
             guard isShown else { return CGFloat(index) * metrics.peek + Self.fall }
             defer { order += 1 }
-            return CGFloat(order) * metrics.peek
+            return cardY(order)
         }
-        y = shown == 0 ? 0 : CGFloat(shown - 1) * metrics.peek + last
+        y = shown == 0 ? 0 : cardY(shown - 1) + last
 
         let start = showsCard.isEmpty ? 0 : CGFloat(showsCard.count - 1) * metrics.peek + metrics.cardHeight * Self.lastCard
-        var bottom = shown == 0 ? 0 : CGFloat(shown - 1) * metrics.peek + metrics.cardHeight
+        var bottom = shown == 0 ? 0 : cardY(shown - 1) + metrics.cardHeight
         folderYs = lines.enumerated().map { index, lines in
             guard let lines else { return start + CGFloat(index) * metrics.pitch + Self.fall }
             defer { y += metrics.pitch + Self.height(ofLines: lines, metrics) }
@@ -157,7 +182,7 @@ nonisolated struct FolderStack: Equatable, Sendable {
     // MARK: At rest
 
     func card(_ index: Int) -> Place {
-        Place(x: metrics.cardX, y: cardYs[index], scale: showsCard[index] ? 1 : 0.97, opacity: showsCard[index] ? 1 : 0)
+        Place(x: metrics.cardX, y: cardYs[index], scale: showsCard[index] ? 1 : 0.97, opacity: drawsCard[index] ? 1 : 0)
     }
 
     func folder(_ index: Int) -> Place {
@@ -171,15 +196,15 @@ nonisolated struct FolderStack: Equatable, Sendable {
 
     /// Down at the bottom, on the screen, while `front` is open: all the others, in the same order.
     func tuckedCard(_ index: Int, front: Front, underPage: Bool) -> Place {
-        guard showsCard[index] else { return Place(x: metrics.cardX, y: metrics.screen.height + 56, scale: 0.97, opacity: 0) }
-        var order = showsCard[..<index].count { $0 }
+        guard drawsCard[index] else { return Place(x: metrics.cardX, y: metrics.screen.height + 56, scale: 0.97, opacity: 0) }
+        var order = drawsCard[..<index].count { $0 }
         if case .card(let open) = front, open < index { order -= 1 }
         return Place(x: metrics.cardX, y: metrics.tuckedY(order, underPage: underPage))
     }
 
     func tuckedFolder(_ index: Int, front: Front, underPage: Bool) -> Place {
         guard showsFolder[index] else { return Place(x: metrics.folderX, y: metrics.screen.height + 56, scale: 0.97, opacity: 0) }
-        var order = showsCard.count { $0 } + showsFolder[..<index].count { $0 }
+        var order = drawsCard.count { $0 } + showsFolder[..<index].count { $0 }
         switch front {
         case .card: order -= 1
         case .folder(let open): if open < index { order -= 1 }

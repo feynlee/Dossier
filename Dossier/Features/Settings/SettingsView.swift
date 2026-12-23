@@ -30,6 +30,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                UnlimitedSection()
+
                 Section {
                     NavigationLink {
                         CategoriesSettingsView()

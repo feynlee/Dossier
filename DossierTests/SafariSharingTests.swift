@@ -25,6 +25,19 @@ struct SafariSharingTests {
         #expect(defaults == [.names, .address, .numbers])
     }
 
+    @Test func sharesNoNumberWhileNumbersAreOff() {
+        func allows(_ slot: String, _ isSensitive: Bool, _ kinds: Set<SafariSharing.Kind>) -> Bool {
+            SafariSharing.allows(FormEntry(slot: slot, label: slot, group: "You", kind: .text, isSensitive: isSensitive, sealed: Data()), in: kinds)
+        }
+        let withoutNumbers = Set(SafariSharing.Kind.allCases).subtracting([.numbers])
+        for slot in ["you.detail.social-security-number", "family.father.passportNumber"] {
+            #expect(!allows(slot, true, withoutNumbers))
+            #expect(allows(slot, true, Set(SafariSharing.Kind.allCases)))
+            #expect(!allows(slot, true, [.numbers]), "Its own kind counts too")
+        }
+        #expect(allows("you.detail.blood-type", false, withoutNumbers) && allows("family.father.fullName", false, withoutNumbers))
+    }
+
     @Test func showsTheFillButtonUntilYouTurnItOff() {
         let before = SafariSharing.defaults.object(forKey: SafariSharing.fillButtonKey)
         defer { SafariSharing.defaults.set(before, forKey: SafariSharing.fillButtonKey) }

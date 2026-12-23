@@ -26,15 +26,65 @@ nonisolated enum WebFillScript {
             return docs;
         };
         const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+        // Whether a box takes along what's placed on the page ("absolute") or on the screen ("fixed") in it.
+        const carries = (box, position) => {
+            const style = styleOf(box), moves = ['transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdropFilter', 'contain'];
+            return (position === 'absolute' && style.position !== 'static') || moves.some((name) => (style[name] || 'none') !== 'none') || /transform|filter|perspective/.test(style.willChange);
+        };
+        const isPlaced = (style) => /absolute|fixed/.test(style.position);
+        // A dialog or a popover, over everything else on the page.
+        const isOnTop = (box) => box.matches(':modal, :popover-open');
+        // Where a box can show, across and down the window: in the box around it, or in the one it's placed in.
+        const roomFor = (box, style) => {
+            const root = box.ownerDocument.documentElement;
+            let holder = box.parentElement;
+            while (isPlaced(style) && holder !== root && (isOnTop(box) || !carries(holder, style.position))) holder = holder.parentElement;
+            return style.position === 'fixed' && holder === root ? [[0, root.clientWidth], [0, root.clientHeight]] : lookAt(holder).inside;
+        };
+        // A shape for a box that leaves nothing of it, or less than half.
+        const SHUT = /^inset\((\S+ )*([5-9]\d|100)(\.\d+)?%|^(circle|ellipse)\(0(px|%)?\b|^polygon\((?:\w+, )?([^,]+)(, \6)*\)$/;
+        // How much of a box shines through, from 0 to 1.
+        const lightOf = (box, style) => {
+            if (SHUT.test(style.clipPath) || (isPlaced(style) && style.clip !== 'auto')) return 0;
+            const [, filter = 1] = /opacity\((.+?)\)/.exec(style.filter) || [];
+            // A list the site draws itself often has the real one on top, see-through.
+            return (box.tagName === 'SELECT' ? 1 : style.opacity * filter) * (isOnTop(box) ? 1 : lookAt(box.parentElement).light);
+        };
+        const cuts = (overflow) => /hidden|clip/.test(overflow);
+        const overlap = ([from, to], [start, end]) => [Math.max(from, start), Math.min(to, end)];
+        // Half of a field is enough to know it by.
+        const isEnough = ([from, to], [start, end]) => to - from >= Math.max(4, Math.min(40, (end - start) / 2));
+        // What you see of a box, and where the things in it show. Those that you can scroll to count.
+        const lookAtBox = (box) => {
+            const { documentElement: root, body } = box.ownerDocument, style = styleOf(box), r = box.getBoundingClientRect();
+            const size = [[r.left, r.right], [r.top, r.bottom]], scrolled = [box.scrollLeft, box.scrollTop];
+            const room = roomFor(box, style), part = room.map((range, i) => overlap(range, size[i]));
+            // A body gives its overflow to the page.
+            const isLoose = /^(inline|contents)$/.test(style.display) || (box === body && styleOf(root).overflow === 'visible');
+            const inside = [style.overflowX, style.overflowY].map((overflow, i) => isLoose || overflow === 'visible' ? room[i]
+                : cuts(overflow) || !isEnough(part[i], size[i]) ? part[i] : [size[i][0] - scrolled[i], Infinity]);
+            return { light: lightOf(box, style), isLeft: part.every((range, i) => isEnough(range, size[i])), inside };
+        };
+        const lookAtPage = (root) => {
+            const { body, defaultView: view } = root.ownerDocument, style = styleOf(root), { overflowX, overflowY } = style.overflow === 'visible' && body ? styleOf(body) : style;
+            return { light: Number(style.opacity), inside: [cuts(overflowX) ? [0, root.clientWidth] : [-view.scrollX, Infinity], cuts(overflowY) ? [0, root.clientHeight] : [-view.scrollY, Infinity]] };
+        };
+        // Many fields are in the same boxes, so each box is looked at once. That's forgotten right after.
+        const looks = new Map();
+        const lookAt = (box) => {
+            if (!looks.size) queueMicrotask(() => looks.clear());
+            if (!looks.has(box)) looks.set(box, box === box.ownerDocument.documentElement ? lookAtPage(box) : lookAtBox(box));
+            return looks.get(box);
+        };
         // On the screen, for you to see. Sites hide fields to catch robots, and some to get more than you'd give.
-        const isFolded = (box) => Boolean(box) && box !== box.ownerDocument.body
-            && (((box.offsetWidth < 2 || box.offsetHeight < 2) && styleOf(box).overflow !== 'visible') || isFolded(box.parentElement));
         const visible = (el) => {
             const r = el.getBoundingClientRect(), view = el.ownerDocument.defaultView;
-            if (r.width < 8 || r.height < 8 || r.right + view.scrollX < 1 || r.bottom + view.scrollY < 1) return false;
-            // A list the site draws itself often has the real one on top, see-through.
-            return el.checkVisibility({ visibilityProperty: true, opacityProperty: el.tagName !== 'SELECT' }) && !el.closest('[inert], [aria-hidden=true]') && !isFolded(el.parentElement);
+            if (r.width < 8 || r.height < 8 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('[inert], [aria-hidden=true]')) return false;
+            const { light, isLeft } = lookAt(el);
+            return isLeft && light >= .1 && (view === window || visible(view.frameElement));
         };
+        // Radio buttons and uploads are often drawn by their label.
+        const drawn = (el) => visible(el) || (/^(radio|file)$/.test(el.type) && [...el.labels, el.parentElement].some((box) => box && visible(box)));
         // The frames you can see, by their place: "2" is the third one in the page, and "2/0" the first one in that. A frame
         // from another site knows its place, but not whether you see it.
         const placeIn = (view, frame) => { let i = 0; while (i < view.length && view[i] !== frame) i += 1; return i; };
@@ -85,8 +135,6 @@ nonisolated enum WebFillScript {
     /// gets a token to fill it by, which stays the same while the page is open.
     static let scan = helpers + #"""
         const says = (text) => /[\p{L}\p{N}]/u.test(text || '');
-        // Radio buttons and uploads are often drawn by their label.
-        const drawn = (el) => visible(el) || Array.from(el.labels || []).some(visible) || (el.parentElement && visible(el.parentElement));
 
         // One of several boxes for one value: 503 555 0134, or a day, a month and a year.
         const isPiece = (el) => el.tagName === 'SELECT' ? Array.from(el.options).some((o) => /^(\d{1,4}|dec\w*)$/i.test(o.text.trim()))
@@ -128,12 +176,21 @@ nonisolated enum WebFillScript {
             }
             return '';
         };
+        // The nearest row above without fields. A long table has one for all its rows, so it's looked for once.
+        const titleRows = new Map();
+        const titleRowOf = (row) => {
+            if (!titleRows.has(row)) {
+                let above = row.previousElementSibling;
+                while (above && holds(above) && !titleRows.has(above)) above = above.previousElementSibling;
+                titleRows.set(row, titleRows.has(above) ? titleRows.get(above) : above);
+            }
+            return titleRows.get(row);
+        };
         // In a table: the top cell of the field's column.
         const columnTitle = (el) => {
             const cell = el.closest('td'), row = cell && cell.parentElement, head = cell && cell.closest('table').tHead;
-            for (let above = row && row.previousElementSibling; above; above = above.previousElementSibling) {
-                if (!holds(above)) return textOf(above.children[cell.cellIndex]);
-            }
+            const titles = row && titleRowOf(row);
+            if (titles) return textOf(titles.children[cell.cellIndex]);
             return head && head.rows.length && !head.contains(cell) ? textOf(head.rows[head.rows.length - 1].cells[cell.cellIndex]) : '';
         };
         const wordsAround = (el) => {
@@ -231,7 +288,7 @@ nonisolated enum WebFillScript {
                     if (group[el.name]) { group[el.name].push(el); return; }
                     group[el.name] = [el];
                     read.push({ type, els: group[el.name] });
-                } else if (type === 'file' || type === 'radio' ? drawn(el) : visible(el)) {
+                } else if (drawn(el)) {
                     read.push({ type, els: [el] });
                 }
             });
@@ -278,17 +335,22 @@ nonisolated enum WebFillScript {
         const glow = (el) => {
             const seen = el.type === 'radio' ? el.labels[0] || el.parentElement : el.checkVisibility({ opacityProperty: true }) ? el : el.parentElement;
             const light = { outline: '2px solid #6660E0', outlineOffset: '1px', boxShadow: '0 0 0 5px rgba(102, 96, 224, .22)' };
-            seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
+            // The site can take the field away as soon as it changes.
+            if (seen) seen.animate([light, { ...light, offset: .55 }, still ? light : { ...light, outlineColor: 'transparent', boxShadow: '0 0 0 5px transparent' }], 1500);
         };
+        // "A-" → "A negative". "A+" and "A-" differ only in their sign.
+        const signed = (s) => s.replace(/\b(ab|a|b|o|rh)\s?\+(ve)?$/i, '$1 positive').replace(/\b(ab|a|b|o|rh)\s?[-−–](ve)?$/i, '$1 negative');
         // The choice that says one of the values: the same words, else the shortest that starts with them, has them
         // as the site's own code, or holds them as whole words. `FormMatcher.shown` chooses the same way.
-        const words = (s) => ' ' + (s || '').toString().normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+        const words = (s) => ' ' + signed((s || '').toString().trim()).normalize('NFD').replace(/[\p{M}'’.]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
         const match = (texts, codes, candidates) => {
             const wanted = candidates.map(words).filter((w) => w.trim()), long = wanted.filter((w) => w.length > 5 || /^ \d+ $/.test(w));
             const said = texts.map(words), tight = (w) => w.replace(/ /g, '');
             const same = (list) => { const all = list.map(tight); return wanted.map((w) => all.indexOf(tight(w))).find((i) => i >= 0); };
             const part = (test) => long.map((w) => said.reduce((best, t, i) => test(t, w) && (best < 0 || t.length < said[best].length) ? i : best, -1)).find((i) => i >= 0);
-            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w)) ?? -1;
+            // "Never married" isn't "Married".
+            const denies = (w) => / (never|not?|non|un|formerly|previously) /.test(w);
+            return same(said) ?? part((t, w) => t.startsWith(w)) ?? same(codes.map(words)) ?? part((t, w) => t.includes(w) && (denies(w) || !denies(t))) ?? -1;
         };
         // Writes one field, and remembers what it held.
         const put = ({ token, candidates }) => {
@@ -313,18 +375,24 @@ nonisolated enum WebFillScript {
             const els = find(job.token);
             return Boolean(job.done && els.length) && (els[0].tagName === 'SELECT' ? held(els) === job.held : ![-1, ''].includes(held(els)));
         };
-        const place = (job) => { job.done = put(job); if (job.done && find(job.token).length) job.held = held(find(job.token)); };
+        const place = (job) => {
+            job.done = put(job);
+            if (!job.done) return;
+            job.tries += 1;
+            if (find(job.token).length) job.held = held(find(job.token));
+        };
 
         // From the top of the page. A country goes first, because sites load the states for it. A choice that makes
         // the site load the page again goes last, so it takes the other values along. One that submits the form is
         // yours to make.
         const order = new Map();
         frames().forEach((doc) => doc.querySelectorAll(FIELDS).forEach((el) => order.set(el, order.size)));
-        const jobs = items.map(({ token, candidates }) => {
+        // The site can hide fields while Face ID shows. Those get nothing.
+        const jobs = items.filter(({ token }) => find(token).some(drawn)).map(({ token, candidates }) => {
             const el = find(token)[0], change = (el && el.getAttribute('onchange')) || '';
             const isList = Boolean(el) && (el.tagName === 'SELECT' || el.type === 'radio'), isCountry = isList && /country|nation/i.test([el.name, el.id, el.autocomplete].join(' '));
             const reloads = /__doPostBack/.test(change);
-            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
+            return { token, candidates: /submit\s*\(/.test(change) ? [] : candidates, isList, reloads, tries: 0, rank: (order.get(el) || 0) + (reloads ? 1e6 : isCountry ? -1e6 : 0) };
         }).sort((a, b) => a.rank - b.rank);
         const gap = still || document.hidden ? 0 : Math.min(35, 1600 / jobs.length);
         for (const job of jobs) {
@@ -334,7 +402,8 @@ nonisolated enum WebFillScript {
         // Sites answer a moment later: they load the states, draw fields again, or empty a box they don't accept.
         await pause(60);
         for (let waited = 0; waited < 1500 && jobs.some((job) => job.done && job.isList); waited += 150) {
-            const isOpen = (job) => !isKept(job) && (job.isList || !job.again);
+            // Some sites put a list back each time, so it gets four tries.
+            const isOpen = (job) => !isKept(job) && (job.isList ? job.tries < 4 : !job.again);
             if (waited > 300 && !jobs.some(isOpen)) break;
             await pause(150);
             for (const job of jobs.filter(isOpen)) {

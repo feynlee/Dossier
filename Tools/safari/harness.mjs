@@ -74,7 +74,9 @@ export async function prepareExtension(port, source = path.join(root, 'DossierSa
     manifest.host_permissions = ['*://*/*'];
     manifest.content_scripts[0].exclude_matches = ['*://closed.localhost/*'];
     await writeFile(path.join(folder, 'manifest.json'), JSON.stringify(manifest));
-    const bridge = `browser.runtime.sendNativeMessage = (id, body) => fetch('http://127.0.0.1:${port}/native', { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());\n`;
+    const bridge = `const contains = browser.permissions.contains.bind(browser.permissions);
+browser.permissions.contains = async (what) => !what.origins.some((origin) => origin.includes('closed.localhost')) && contains(what);
+browser.runtime.sendNativeMessage = (id, body) => fetch('http://127.0.0.1:${port}/native', { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());\n`;
     for (const file of ['background.js', 'popup.js']) {
         const text = await readFile(path.join(folder, file), 'utf8');
         const aim = file === 'popup.js' ? "const aimed = Number(new URLSearchParams(location.search).get('tab')); browser.tabs.query = async () => [await browser.tabs.get(aimed)];\n" : '';

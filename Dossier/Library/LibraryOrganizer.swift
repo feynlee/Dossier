@@ -10,6 +10,8 @@ import UIKit
 @Observable
 final class LibraryOrganizer {
     private(set) var isOrganizing = false
+    /// Set when a pass is asked for while another one is busy, so that what changed meanwhile is sorted too.
+    @ObservationIgnored private var needsAnotherPass = false
 
     @ObservationIgnored private let model = LibraryModel()
     @ObservationIgnored private let logger = Logger(subsystem: "liziyue.Dossier", category: "Library")
@@ -20,10 +22,20 @@ final class LibraryOrganizer {
     @ObservationIgnored private var refilePlan: [String: LibraryPlacement] = [:]
 
     func organize(context: ModelContext) async {
-        guard !isOrganizing else { return }
+        guard !isOrganizing else {
+            needsAnotherPass = true
+            return
+        }
         isOrganizing = true
         defer { isOrganizing = false }
+        repeat {
+            needsAnotherPass = false
+            await sort(context: context)
+        } while needsAnotherPass
+    }
 
+    /// One pass over the documents.
+    private func sort(context: ModelContext) async {
         let documents = ((try? context.fetch(FetchDescriptor<SourceDocument>())) ?? [])
             .filter { $0.isReady && $0.kind != .addedByYou }
         let entries = await Self.entries(of: documents)
@@ -45,10 +57,11 @@ final class LibraryOrganizer {
         let people = await resolvePeople(entries)
         let plan = await Self.apart { [placed] in LibraryPlanner.plan(entries, model: placed, people: people, categories: categories) }
 
-        for document in documents where !document.isGone {
-            if let placement = plan[document.contentHash], placement != document.placement {
-                document.placement = placement
-            }
+        // You can move a document meanwhile, or hand it back to Dossier. The plan was made before that.
+        let before = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for document in documents where !document.isGone && !document.placementIsYours {
+            guard let entry = before[document.contentHash], entry.current == document.placement else { continue }
+            if let placement = plan[entry.id], placement != entry.current { document.placement = placement }
         }
         if context.hasChanges { try? context.save() }
         await arrangeFiles(documents, showingPerson: LibraryPlanner.showsPeople(plan.values), context: context)

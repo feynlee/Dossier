@@ -97,12 +97,15 @@ function render() {
 
 // One Face ID for every value in the list, other choices included, so switching is instant.
 async function unlock() {
+    // A list for someone else has a map of its own. An answer that comes after that is about the list before it.
+    const mine = values;
     say('');
     for (const [index, part] of page.parts.entries()) {
         const picks = rows.filter((row) => row.part === index).flatMap((row) => row.tokens.flatMap((token) => row.choices.map((choice) => ({ token, entry: choice.entry }))));
         if (!picks.length) continue;
         const reason = `Show ${page.person ? page.person + '’s' : 'your'} values for ${page.page}`;
         const reply = await askDossier({ type: 'reveal', site: part.site, page: page.page, fields: part.fields, picks, person: page.person || undefined, reason });
+        if (values !== mine) return false;
         if (reply.error) {
             if (reply.error === 'faceID') say(`Face ID didn’t work in Safari (${reply.code ?? ''}): ${reply.detail || 'unknown error'}`);
             else if (reply.error !== 'cancelled') say('Dossier couldn’t open your values. ' + (reply.detail || reply.error));
@@ -124,12 +127,9 @@ async function fill() {
     })).filter((part) => part.items.length);
     values = new Map();
     $('fill').disabled = true;
-    try {
-        await askPage({ type: 'fill', parts, person: page.person });
-        window.close();
-    } catch (error) {
-        say('The page has changed. Open Dossier again to fill it.');
-    }
+    // Only the page that this list is about takes them. The tab can show another one by now.
+    const reply = await askPage({ type: 'fill', target: page.id, parts, person: page.person }).catch(() => null);
+    if (reply?.isHeard) window.close(); else say('The page has changed. Open Dossier again to fill it.');
 }
 
 // Whose values these are, when there are others to choose from. You're the first.
@@ -164,6 +164,7 @@ async function start() {
 async function load() {
     try {
         page = await scanPage();
+        values = new Map();
         if (!page || !page.parts) throw new Error('no answer');
         document.body.classList.remove('loading');
         say('');
@@ -173,6 +174,7 @@ async function load() {
     }
     $('site').textContent = page.page;
     if (page.problem === 'noValues') { say('Open Dossier once, so it can share your values with Safari.'); return; }
+    if (page.problem === 'insecure') { say('This page isn’t encrypted, so others could read what you enter. Dossier doesn’t fill it.'); return; }
     if (page.problem) { say('Dossier didn’t answer. Close this panel and try again.'); return; }
     showPeople();
     rows = page.parts.flatMap(rowsOf);

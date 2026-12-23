@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Your order</title>
+<style>body { font: 16px system-ui; margin: 16px; } label { display: block; margin-top: 10px; }</style></head>
+<body><h1>Your order</h1><form onsubmit="return false"></form>
+<script>
+  // Draws the whole form again after each change. It ships to Norway only, so it puts another country back a moment later.
+  const form = document.querySelector('form'), data = {};
+  let changes = 0;
+  const draw = () => {
+    form.innerHTML = '<label for="a">First name</label><input id="a"><label for="b">Last name</label><input id="b"><label for="c">Street address</label><input id="c"><label for="d">Country</label><select id="d"><option></option><option>Norway</option><option>United States</option></select>';
+    for (const id in data) document.getElementById(id).value = data[id];
+  };
+  form.onchange = ({ target }) => {
+    if (target.id === 'd') { changes += 1; setTimeout(draw, 50); return; }
+    data[target.id] = target.value;
+    draw();
+  };
+  draw();
+</script></body></html>

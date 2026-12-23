@@ -57,7 +57,9 @@ struct FormMatcherTests {
             (field("Name (as shown on passport)"), "you.fullName"), (field("Name", hint: "First name"), "you.givenName"), (field("", name: "fname"), "you.givenName"), (field("", name: "lastName"), "you.familyName"),
             (field("First / middle name"), "you.givenNames"), (field("(a) First name and middle initial"), "you.givenNames"), (field("Patient name"), "you.fullName"), (field("Guest 1 name"), "you.fullName"),
             // Two fields under one label, or the last name first: yours to do.
-            (field("First Name Last Name"), nil), (field("Name (Last, First, Middle)"), nil),
+            (field("First Name Last Name"), nil), (field("Name (Last, First, Middle)"), nil), (field("Full name", hint: "Last, First, Middle"), nil), (field("Full name", hint: "Last name, first name"), nil),
+            (field("Full legal name (surname, given names)"), nil), (field("Name (last name first)"), nil), (field("Name of applicant (last, first, middle initial)"), nil), (field("Father's full name (last, first)"), nil),
+            (field("Full name (Last, First)", auto: "name"), nil), (field("First and last name", hint: "First and last name"), "you.fullName"), (field("Surname (as given in your passport)"), "you.familyName"),
         ])
     }
 
@@ -79,6 +81,32 @@ struct FormMatcherTests {
             (field("First name", in: "Passenger 1"), "you.givenName"), (field("First name", in: "Employment application"), "you.givenName"), (field("Phone", in: "Contact information"), "you.detail.phone"),
             (field("Phone", in: "Springfield Clinic: new patient form"), "you.detail.phone"), (field("First Name", in: "Apply for this job"), "you.givenName"),
         ])
+    }
+
+    /// Your number and your details go only into fields about you. What you have about someone else, such as your
+    /// emergency contact, goes where the field names them, and your employer where it's your own work.
+    @Test func leavesDetailsThatArentYours() {
+        for title in ["Co-applicant", "Beneficiary", "Guarantor", "Emergency contact", "Household member 1", "Dependent 2", "Applicant 2", "Alternate contact", "Employment — Co-applicant", "Employment — Spouse"] {
+            for label in ["Social Security number", "Occupation", "Employer", "Current company", "Marital status", "Height"] { #expect(slot(field(label, in: title)) == nil, "\(label) [\(title)]") }
+        }
+        expect([
+            (field("Dependent’s Social Security number"), nil), (field("Social Security number of the deceased"), nil), (field("Social Security number", in: "Insurance information"), nil),
+            (field("Provider phone"), nil), (field("PCP phone"), nil), (field("Vet phone"), nil), (field("Coach email"), nil), (field("Phone", in: "Secondary contact"), nil), (field("Name", in: "Alternate contact"), nil),
+            (field("Name", in: "Primary care provider"), nil), (field("City", in: "Preferred pharmacy"), nil),
+            // A form as a PDF has its titles in the fields' own words.
+            (field("Part 4. Information About Beneficiary. 3. Enter U. S. Social Security Number (if any)."), nil),
+            (field("Part 2. Information About You (Petitioner). 3. Enter U. S. Social Security Number (if any)."), "you.detail.social-security-number"),
+            // But these are yours.
+            (field("Employer", in: "Employment — Your details"), "you.detail.employer"), (field("Current company", in: "Employment"), "you.detail.employer"), (field("Occupation", in: "Employment"), "you.detail.occupation"),
+        ])
+        let more: Set<String> = ["you.detail.employer-address", "you.detail.emergency-contact", "you.detail.emergency-contact-phone", "you.detail.insurance-member-id"]
+        for (field, wanted) in [
+            (field("Employer address", in: "Employment"), "you.detail.employer-address"), (field("Emergency contact name"), "you.detail.emergency-contact"), (field("Emergency contact phone"), "you.detail.emergency-contact-phone"),
+            (field("Emergency contact relationship"), nil), (field("Emergency contact’s occupation"), nil), (field("Insurance member ID", in: "Insurance information"), "you.detail.insurance-member-id"),
+        ] {
+            let found = FormMatcher.match(field, slots: Self.slots.union(more))?.slot
+            #expect(found == wanted, "\(field.label): \(found ?? "nothing"), not \(wanted ?? "nothing")")
+        }
     }
 
     @Test func knowsParentsFromOthers() {
@@ -211,6 +239,12 @@ struct FormMatcherTests {
         #expect(us.map { $0?.part } == [.month, .day, .year])
         let uk = matches([field("Date of birth (dd/mm/yyyy)", name: "a", max: 2), field("Date of birth", name: "b", max: 2), field("Date of birth", name: "c", max: 4)])
         #expect(uk.map { $0?.part } == [.day, .month, .year])
+        let example = matches([field("Date of birth", name: "a", hint: "31", max: 2), field("Date of birth", name: "b", hint: "12", max: 2), field("Date of birth", name: "c", hint: "1990", max: 4)])
+        #expect(example.map { $0?.part } == [.day, .month, .year])
+        for label in ["Date of birth", "Date of birth (YYYY MM DD)"] {
+            let yearFirst = matches([field(label, name: "a", max: 4), field(label, name: "b", max: 2), field(label, name: "c", max: 2)])
+            #expect(yearFirst.map { $0?.part } == [.year, .month, .day])
+        }
     }
 
     @Test func putsTheApartmentWhereTheFormHasRoomForIt() {
@@ -300,6 +334,15 @@ struct FormMatcherTests {
         #expect(date("Date of birth", hint: "MMDDYYYY") == "08121990")
         #expect(date("Date of birth", max: 8) == "08121990")
         #expect(date("Doctor, M.D.") == "08/12/1990")
+        // From an example. One that can be read both ways says nothing.
+        #expect(date("Date of birth", hint: "31/12/1990") == "12/08/1990")
+        #expect(date("Date of birth", hint: "e.g. 12/31/90") == "08/12/90")
+        #expect(date("Date of birth", hint: "2000-01-01") == "1990-08-12")
+        #expect(date("Date of birth (for example 1.2.1990)") == "12.08.1990")
+        #expect(date("Date of birth", hint: "01/02/1990") == "08/12/1990")
+        #expect(date("Date of birth, before 12/31/2008 (DD/MM/YYYY)") == "12/08/1990")
+        #expect(date("1.2.3 Date of birth") == "08/12/1990")
+        #expect(date("Date of birth", hint: "٣١/١٢/١٩٩٠") == "08/12/1990")
         #expect(FormMatcher.datePart(field("Date of birth (day, month, year)")) == nil)
         #expect(FormMatcher.datePart(field("Date of birth", name: "dob_day")) == .day)
     }
@@ -323,6 +366,17 @@ struct FormMatcherTests {
         #expect(choose("F", ["", "Male", "Female"], kind: .sex) == "Female")
         #expect(choose("Married", ["", "MARRIED", "COMMON LAW MARRIAGE"]) == "MARRIED")
         #expect(choose("12", ["", "Unit 12", "12 (rear)"]) == "12 (rear)")
+    }
+
+    /// Choices that differ in a sign or a small word say the opposite.
+    @Test func neverPicksTheOppositeChoice() {
+        func choose(_ value: String, _ options: [String]) -> String? { FormMatcher.shown([value], in: field("x", options: [""] + options)) }
+        let types = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"], named = ["A Positive", "A Negative", "B Positive", "B Negative", "AB Positive", "AB Negative", "O Positive", "O Negative"]
+        for (type, name) in zip(types, named) { #expect(choose(type, types) == type && choose(type, named) == name && choose(name, types) == type) }
+        #expect(choose("O Rh-", ["O Rh+", "O Rh-"]) == "O Rh-" && choose("O-", ["O+ve", "O-ve"]) == "O-ve" && choose("B −", ["B +", "B −"]) == "B −")
+        #expect(choose("Married", ["Never married", "Currently married"]) == "Currently married" && choose("Married", ["Never married", "Formerly married"]) == "Married")
+        #expect(choose("Hispanic or Latino", ["Not Hispanic or Latino", "Yes, Hispanic or Latino"]) == "Yes, Hispanic or Latino")
+        #expect(choose("Not Hispanic or Latino", ["Yes, Hispanic or Latino", "I am not Hispanic or Latino"]) == "I am not Hispanic or Latino")
     }
 
     @Test func fitsAValueToItsBox() {
