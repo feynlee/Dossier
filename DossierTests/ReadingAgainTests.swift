@@ -337,6 +337,21 @@ struct ReadingAgainTests {
         #expect(new.state == .failed)
     }
 
+    @Test func anEmptyReadingKeepsTheOneBefore() throws {
+        let document = try read(reading(.lease, lease), as: "lease")
+        let empty = reading(.other, [:])
+        func keeps(_ reading: DocumentReading, hash: String = "lease", wasAsked: Bool = false) -> Bool {
+            document.state = .reading
+            return importer.keepsReading(of: document, insteadOf: reading, engine: .privateCloudCompute, hash: hash, wasAsked: wasAsked)
+        }
+        document.readVersion = 0
+        #expect(keeps(empty) && document.state == .ready && document.facts.count == 3)
+        #expect(document.readVersion == DocumentExtractor.readingVersion, "It isn't read again at each launch")
+        #expect(!keeps(empty, wasAsked: true), "You asked for a new reading")
+        #expect(!keeps(empty, hash: "edited"), "The file says something else now")
+        #expect(!keeps(reading(.lease, [.leaseStartDate: "2023-06-01"])))
+    }
+
     @Test func aDocumentStaysInUseUntilICloudDeliversItsFile() throws {
         let document = try read(reading(.lease, lease), as: "lease")
         #expect(importer.waitForFile(of: document, isOwnIdea: true, error: nil) && document.state == .ready)
