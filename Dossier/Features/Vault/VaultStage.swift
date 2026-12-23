@@ -114,6 +114,9 @@ final class VaultStage {
     func arrive() {
         guard let next else { return }
         self.next = nil
+        // The page of a card that went back can still be there. It would keep its card at the top, while all the others
+        // go down: so the card is only in the deck again.
+        fronts.removeAll { $0 != next.front && !$0.isFolder }
         turn(next.front)
         if let page = next.page { turn(page) }
         withAnimation(Self.spring, completionCriteria: .logicallyComplete) {
