@@ -206,8 +206,9 @@ struct WebFillView: View {
                     makePDF: { pdf }
                 ) { file, folder in
                     savingPage = nil
-                    importer.add([file], within: folder, context: modelContext, preferPrivateCloud: usePrivateCloud)
-                    show(WebFillNote("Saved to your vault"))
+                    // The unlock screen can't come up over this one.
+                    let added = importer.add([file], within: folder, holdsExtra: false, context: modelContext, preferPrivateCloud: usePrivateCloud)
+                    show(WebFillNote(added > 0 ? "Saved to your vault" : "Saved to iCloud Drive only. Your free documents are used."))
                 }
             }
         }

@@ -16,7 +16,9 @@ final class ImportCoordinator {
     private(set) var unsupportedFiles: [String] = []
     /// Files you added that were already in the vault, from the last add.
     private(set) var duplicates: [KnownFile] = []
-    /// How many of those were noticed only while they were being read, after you were told they were added.
+    /// Files you added past the free documents. They wait here, not saved, until you unlock more or let them go.
+    private(set) var held: [SourceDocument] = []
+    /// How many of the duplicates were noticed only while they were being read, after you were told they were added.
     private(set) var copiesFound = 0
     private(set) var lastEngine: ExtractionEngine?
     /// Files you chose to read with Private Cloud Compute when it's back, and when it said it would be.
@@ -36,7 +38,12 @@ final class ImportCoordinator {
     @ObservationIgnored private var passes = 0
     @ObservationIgnored private let logger = Logger(subsystem: "liziyue.Dossier", category: "Import")
 
-    init(sealer: Sealer = .shared) { self.sealer = sealer }
+    @ObservationIgnored private let unlimited: Unlimited
+
+    init(sealer: Sealer = .shared, unlimited: Unlimited = .shared) {
+        self.sealer = sealer
+        self.unlimited = unlimited
+    }
 
     /// How often to look again while iCloud is still downloading files: every 15 seconds for the first five
     /// minutes, then every minute until everything has arrived. Checks also run each time the app opens.
@@ -59,7 +66,8 @@ final class ImportCoordinator {
     // MARK: Adding
 
     /// Adds files you picked and starts reading them. Pass the folder when the files came from a folder you
-    /// picked. Returns how many were added.
+    /// picked. Files past the free documents are held, unless there is no way to show the unlock screen. Returns how
+    /// many were added.
     /// What you chose for a file in the add sheet before it's read.
     struct AddOptions {
         /// Fields for the file; nil uses its category's rule or the default.
@@ -70,7 +78,7 @@ final class ImportCoordinator {
 
     @discardableResult
     func add(
-        _ urls: [URL], within folder: URL? = nil, options: [URL: AddOptions] = [:], waitForCloud: Bool = false,
+        _ urls: [URL], within folder: URL? = nil, options: [URL: AddOptions] = [:], waitForCloud: Bool = false, holdsExtra: Bool = true,
         context: ModelContext, preferPrivateCloud: Bool
     ) -> Int {
         // Only a document with the same file name can have the same file. The system takes a while to find a file,
@@ -82,6 +90,7 @@ final class ImportCoordinator {
         }, uniquingKeysWith: { first, _ in first })
         dismissUnsupported()
         dismissDuplicates()
+        let room = unlimited.room(for: (try? context.fetchCount(FetchDescriptor<SourceDocument>())) ?? 0)
         var added = 0
         for url in urls {
             guard FileAccess.isReadable(url) else {
@@ -101,6 +110,10 @@ final class ImportCoordinator {
                     document.guessedCategory = chosen.guess?.category
                 }
                 document.waitsForCloud = waitForCloud && preferPrivateCloud
+                guard added < room else {
+                    if holdsExtra { held.append(document) }
+                    continue
+                }
                 context.insert(document)
                 added += 1
             } catch {
@@ -112,6 +125,16 @@ final class ImportCoordinator {
         start(context: context, preferPrivateCloud: preferPrivateCloud)
         return added
     }
+
+    /// Adds the files that waited, now that there is room for them.
+    func addHeld(context: ModelContext, preferPrivateCloud: Bool) {
+        for document in held { context.insert(document) }
+        held = []
+        try? context.save()
+        start(context: context, preferPrivateCloud: preferPrivateCloud)
+    }
+
+    func dropHeld() { held = [] }
 
     /// Closes the message about files Dossier can't read.
     func dismissUnsupported() {
