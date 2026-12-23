@@ -172,6 +172,20 @@ struct SiriPhrasesTests {
     }
 }
 
+/// Everybody who can read the iPhone's log can read what is public in it.
+struct SiriLogTests {
+    static let source = SiriPhrasesTests.source.deletingLastPathComponent().appending(path: "KnowledgeIntents.swift")
+
+    // A test on an iPhone can't read the source.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: source.path))) func nothingFromTheDocumentsIsPublic() throws {
+        let code = try String(contentsOf: Self.source, encoding: .utf8)
+        let shown = code.components(separatedBy: "\\(").dropFirst().compactMap { part in
+            part.range(of: ", privacy: .public)").map { String(part[..<$0.lowerBound]) }
+        }
+        #expect(Set(shown) == ["route", "answer.method.rawValue", "error.localizedDescription"])
+    }
+}
+
 /// The knowledge layer says whose trips and facts it talks about.
 struct KnowledgeSubjectTests {
     static func traveller(_ person: String, _ days: (String, String)...) -> KnowledgeDocument {

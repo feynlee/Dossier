@@ -42,7 +42,7 @@ nonisolated enum KnowledgeBuilder {
     static func withSourceTerms(_ topic: KnowledgeTopic, forms: [String: String] = [:]) -> KnowledgeTopic {
         var topic = topic
         let claims = [topic.current].compactMap { $0 } + topic.others
-        let words = claims.flatMap { KnowledgeText.words($0.source.title + " " + (forms[$0.source.documentID] ?? "")) }
+        let words = claims.flatMap { KnowledgeText.words("\($0.source.title) \(forms[$0.source.documentID] ?? "") \($0.source.country ?? "")") }
             .filter { $0.count > 2 && !$0.allSatisfy(\.isNumber) }
         topic.terms = Array(Set(topic.terms + words))
         return topic
@@ -87,6 +87,9 @@ nonisolated enum KnowledgeBuilder {
         var trips: [KnowledgeTrip] = []
         var windows: [String: Window] = [:]
         var notes: [String: String] = [:]
+        var sources: [String: KnowledgeSource] = [:]
+        /// The documents that aren't in use any more.
+        var ended: Set<String> = []
 
         init(documents: [KnowledgeDocument], owner: String?, today: SimpleDate) {
             self.documents = documents
@@ -100,8 +103,12 @@ nonisolated enum KnowledgeBuilder {
         }
 
         mutating func run() {
-            for document in documents { windows[document.id] = baseWindow(document) }
+            for document in documents {
+                windows[document.id] = baseWindow(document)
+                sources[document.id] = KnowledgeSource(documentID: document.id, title: document.title, kind: document.kind, country: country(of: document), year: year(of: document))
+            }
             applyAmendments()
+            findEnded()
             buildPeople()
             fillCrossReferences()
             let byPerson = Dictionary(grouping: documents) { person(of: $0) }
@@ -121,7 +128,7 @@ nonisolated enum KnowledgeBuilder {
 
         func baseWindow(_ document: KnowledgeDocument) -> Window {
             let d = { (key: FactKey) in document.date(key) }
-            let start = d(.leaseStartDate) ?? d(.validFrom) ?? d(.issueDate) ?? d(.residentSince) ?? d(.noticeDate)
+            let start = d(.leaseStartDate) ?? d(.validFrom) ?? d(.issueDate) ?? d(.residentSince) ?? d(.noticeDate) ?? entered(document)
             let end = d(.leaseEndDate) ?? d(.validUntil) ?? d(.expiryDate) ?? d(.admitUntil)
             var asOf = d(.issueDate) ?? d(.noticeDate) ?? d(.validFrom) ?? d(.leaseStartDate) ?? d(.residentSince)
             if asOf == nil {
@@ -129,10 +136,60 @@ nonisolated enum KnowledgeBuilder {
                     KnowledgeBuilder.documentDateLabels.contains { entry.label.lowercased().contains($0) }
                 }.flatMap { $0.value.text.flatMap(KnowledgeText.date) }
             }
-            if asOf == nil, let year = document.entries.first(where: { $0.label.lowercased().contains("tax year") })?.value.text.flatMap({ Int($0.prefix(4)) }) {
+            if asOf == nil, let year = taxYear(document) {
                 asOf = SimpleDate(year: year + 1, month: 1, day: 31)
             }
             return Window(start: start, end: end, asOf: asOf)
+        }
+
+        func taxYear(_ document: KnowledgeDocument) -> Int? {
+            document.entries.first { $0.label.lowercased().contains("tax year") }?.value.text.flatMap { Int($0.prefix(4)) }
+        }
+
+        func year(of document: KnowledgeDocument) -> Int? {
+            let window = windows[document.id] ?? Window()
+            let named = KnowledgeText.words(document.title).compactMap { Int($0) }.first { year in
+                // "2020 Main St" on a lease from 2025 isn't one.
+                guard let start = window.start, let end = window.end else { return (1900...2100).contains(year) }
+                return start.year <= year && year <= end.year
+            }
+            return taxYear(document) ?? named ?? (window.start ?? window.asOf)?.year
+        }
+
+        /// The day of the entry that an I-94 is for.
+        func entered(_ document: KnowledgeDocument) -> SimpleDate? {
+            guard document.kind == .i94 else { return nil }
+            return document.entries.lazy.filter { $0.label.lowercased().contains("entry") }.compactMap { $0.value.text.flatMap(KnowledgeText.date) }.first
+        }
+
+        /// The documents that ended, and the ones that a newer one replaced, whatever date is printed on them.
+        mutating func findEnded() {
+            let entries = documents.map { document in
+                let window = windows[document.id], person = person(of: document)
+                let series = DocumentLifecycle.series(
+                    kind: document.kind, person: person, nationality: sources[document.id]?.country ?? document.fields[.nationality]?.text, address: document.fields[.address]?.text
+                )
+                // The I-94 of your last entry is the one that counts.
+                return DocumentLifecycle.Entry(id: document.id, series: document.kind == .i94 ? "\(person)|i94" : series, from: window?.start, until: window?.end,
+                                               isExpired: window?.end.map { $0 < today } ?? false)
+            }
+            ended = Set(DocumentLifecycle.statuses(entries, today: today).filter { $0.value.isEnded }.keys)
+        }
+
+        func country(of document: KnowledgeDocument) -> String? {
+            guard [.passport, .visa, .other].contains(document.kind) else { return nil }
+            let nationality = document.kind == .passport ? document.fields[.nationality]?.text.flatMap(Countries.names) : nil
+            guard let names = nationality ?? Self.country(in: document.title) else { return nil }
+            return (names.prefix(2) + names.filter { $0.count == 3 || $0 == "UK" }).joined(separator: " ")
+        }
+
+        /// "US passport", "Japan visa", "South Korea visa".
+        static func country(in title: String) -> [String]? {
+            if title.contains(KnowledgeText.unitedStates) { return Countries.names(for: "USA") }
+            let words = KnowledgeText.words(title)
+            if words.contains("schengen") { return ["Schengen"] }
+            // Not its codes: "in" is India too.
+            return (words + zip(words, words.dropFirst()).map { "\($0) \($1)" }).filter { $0.count > 3 || $0 == "uk" || $0 == "uae" }.lazy.compactMap(Countries.names).first
         }
 
         /// An addendum that ends a lease early, or a later lease elsewhere, shortens the lease.
@@ -212,7 +269,7 @@ nonisolated enum KnowledgeBuilder {
 
         func group(of document: KnowledgeDocument) -> (id: String, name: String) {
             switch document.kind {
-            case .driversLicense, .stateID: return ("licence", "Driver’s licence")
+            case .driversLicense: return ("licence", "Driver’s licence")
             case .uscisNotice:
                 let form = document.fields[.formType]?.text ?? "notice"
                 return ("uscisNotice|\(KnowledgeText.compact(form))", "\(form) notice")
@@ -244,8 +301,8 @@ nonisolated enum KnowledgeBuilder {
             // A lease's values carry its address, so "the rent at Pine Ave" finds that lease's rent.
             let label = document.kind == .lease ? document.fields[.address]?.text ?? label : label
             return KnowledgeClaim(
-                value: value, field: field, source: KnowledgeSource(documentID: document.id, title: document.title, kind: document.kind),
-                date: date ?? window?.asOf ?? window?.start, validFrom: window?.start, validUntil: window?.end, label: label
+                value: value, field: field, source: sources[document.id] ?? KnowledgeSource(documentID: document.id, title: document.title, kind: document.kind),
+                date: date ?? window?.asOf ?? window?.start, validFrom: window?.start, validUntil: window?.end, label: label, isEnded: ended.contains(document.id)
             )
         }
 
@@ -361,7 +418,7 @@ nonisolated enum KnowledgeBuilder {
                     }
                 }
                 func best(_ group: [(claim: KnowledgeClaim, match: String, priority: Int)]) -> (claim: KnowledgeClaim, match: String, priority: Int) {
-                    group.max { a, b in
+                    group.first { $0.claim.value.isEdited } ?? group.max { a, b in
                         if a.claim.value.strength != b.claim.value.strength { return a.claim.value.strength < b.claim.value.strength }
                         if a.priority != b.priority { return a.priority > b.priority }
                         return (a.claim.value.text?.count ?? 0) < (b.claim.value.text?.count ?? 0)
@@ -369,14 +426,16 @@ nonisolated enum KnowledgeBuilder {
                 }
                 func score(_ group: [(claim: KnowledgeClaim, match: String, priority: Int)]) -> (Int, Int, Int) {
                     let top = best(group)
-                    return (top.claim.value.strength.rawValue >= KnowledgeStrength.checksum.rawValue ? 1 : 0, group.count, -top.priority)
+                    return (top.claim.value.isEdited ? 2 : top.claim.value.strength >= .checksum ? 1 : 0, group.count, -top.priority)
                 }
                 groups.sort { score($0) > score($1) }
                 let winner = best(groups[0])
                 let others = groups.flatMap { $0 }.map { $0.claim }.filter { $0.id != winner.claim.id } + countryOnly
                 var note: String?
                 var isConflict = false
-                if groups.count > 1 {
+                if winner.claim.value.isEdited {
+                    note = "You edited this value."
+                } else if groups.count > 1 {
                     let outliers = groups.dropFirst().flatMap { $0 }
                     let strongOutlier = outliers.contains { $0.claim.value.strength >= .checksum || ($0.priority < winner.priority && groups[0].count == 1) }
                     if strongOutlier || groups[1].count >= groups[0].count {
@@ -398,8 +457,9 @@ nonisolated enum KnowledgeBuilder {
             }
             // The full name, and other names used (a married name on an insurance card).
             if let given = results[.givenNames], let surname = results[.surname], let g = given.value.text, let s = surname.value.text {
-                var full = given
+                var full = surname.value.isEdited ? surname : given
                 full.value = .plain("\(g) \(s)", strength: min(given.value.strength, surname.value.strength))
+                if surname.value.isEdited { full.value.factID = surname.value.factID }
                 full.field = "fullName"
                 let variants = owned.compactMap { document -> KnowledgeClaim? in
                     guard let other = document.fields[.surname]?.text, KnowledgeText.compact(other) != KnowledgeText.compact(s) else { return nil }
@@ -558,7 +618,7 @@ nonisolated enum KnowledgeBuilder {
                     claims.append(claim(.plain("Work permit (EAD \(category))"), field: "status", in: document, date: window.start))
                 case .i94:
                     guard let admission = document.fields[.classOfAdmission]?.text else { continue }
-                    let entered = document.entries.first { $0.label.lowercased().contains("entry") }?.value.text.flatMap(KnowledgeText.date)
+                    let entered = entered(document)
                     var item = claim(.plain("\(admission) (I-94)"), field: "status", in: document, date: entered ?? window.asOf)
                     item.validFrom = entered
                     claims.append(item)
@@ -631,7 +691,7 @@ nonisolated enum KnowledgeBuilder {
                 topics.append(KnowledgeTopic(
                     id: "\(person)|travel|arrival", person: person, name: "Travel · Last entry to the US", behavior: .event,
                     current: last, others: Array(arrivals.dropFirst()),
-                    terms: KnowledgeTerms.terms(person: person, group: "Travel", label: "last entry entered arrived arrival came back returned us united states", key: nil, value: .plain(""))
+                    terms: KnowledgeTerms.terms(person: person, group: "Travel", label: "when last entry enter entered arrived arrival came back returned us", key: nil, value: .plain(""))
                 ))
             }
             let departures = unique.filter { !$0.isArrival }.reversed().map { row in
