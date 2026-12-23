@@ -691,7 +691,7 @@ nonisolated enum KnowledgeBuilder {
                 topics.append(KnowledgeTopic(
                     id: "\(person)|travel|arrival", person: person, name: "Travel · Last entry to the US", behavior: .event,
                     current: last, others: Array(arrivals.dropFirst()),
-                    terms: KnowledgeTerms.terms(person: person, group: "Travel", label: "when last entry enter entered arrived arrival came back returned us united states", key: nil, value: .plain(""))
+                    terms: KnowledgeTerms.terms(person: person, group: "Travel", label: "when last entry enter entered arrived arrival came back returned us", key: nil, value: .plain(""))
                 ))
             }
             let departures = unique.filter { !$0.isArrival }.reversed().map { row in

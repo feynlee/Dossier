@@ -246,7 +246,7 @@ nonisolated enum KnowledgeText {
     }
 
     /// The country, and not the word "us".
-    static var unitedStates: Regex<Substring> { #/\bU\.S\.(?:A\.)?|\b(?:US|(?i:usa|united\s+states(?:\s+of\s+america)?|american?))\b/# }
+    static var unitedStates: Regex<Substring> { #/\bU\.S\.(?:A\.)?|\b(?:US|(?i:usa|the\s+states|united\s+states(?:\s+of\s+america)?|american?))\b/# }
 
     static func days(from: SimpleDate, to: SimpleDate) -> Int {
         Int((to.date.timeIntervalSince(from.date) / 86_400).rounded())

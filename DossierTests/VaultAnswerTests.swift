@@ -162,6 +162,8 @@ struct VaultAnswerTests {
     @Test func theFirstIsTheEarliestOnFile() throws {
         #expect(answer("when did I first enter the US") == "First entry to the US on file · Anna = 2 Oct 2019 · SEA")
         #expect(answer("my first trip abroad") == "First trip abroad on file · Anna = 12 Jun 2021 · SEA")
+        #expect(answer("when did I last enter the states") == "Last entry to the US · Anna = 22 Mar 2025 · SEA")
+        #expect(answer("when did I get my state ID") == nil, "She has none")
         #expect(answer("last trip abroad") == "Last trip abroad · Anna = 10 Mar 2025 · PDX")
         #expect(answer("first covid shot")?.hasPrefix("COVID-19, first on file · Anna = 10 Apr 2021") == true)
         let passport = try #require(VaultAnswer.find("my first passport number", in: knowledge))
