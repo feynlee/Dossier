@@ -12,13 +12,13 @@ struct FolderLayoutTests {
 
     // MARK: The stack
 
-    @Test func foldersComeRightAfterTheDeck() {
+    @Test func foldersLieUnderTheDeckWithAGap() {
         let stack = stack()
         #expect(stack.cardYs == [0, 56, 112])
-        #expect(stack.folderYs == [272, 327, 382, 437], "The first folder lies on the lower edge of the last card")
-        #expect(stack.card(1) == Place(x: 20, y: 56) && stack.folder(0) == Place(x: 8, y: 272))
+        #expect(stack.folderYs == [322, 377, 432, 487], "22 points under the last card, which is 188 high and shows whole")
+        #expect(stack.card(1) == Place(x: 20, y: 56) && stack.folder(0) == Place(x: 8, y: 322))
         #expect(stack.frontCard == 2)
-        #expect(stack.height == 647, "Down to the end of the last folder, which is 210 high")
+        #expect(stack.height == 697, "Down to the end of the last folder, which is 210 high")
         #expect(self.stack(cards: []).folderYs.first == 0, "Without cards, the folders start at the top")
         #expect(self.stack(folders: []).height == 300)
         #expect(self.stack(cards: [], folders: []).height == 0)
@@ -34,7 +34,7 @@ struct FolderLayoutTests {
         #expect(folded.cardYs[7...9].map { $0 } == [0, 6, 12].map { $0 + top }, "Three more show an edge")
         #expect(folded.isCovered(6) && !folded.isCovered(7) && !all.isCovered(6))
         #expect(folded.card(6).opacity == 1, "It stays solid while the deck folds")
-        #expect(phone.contentTop + folded.folderYs[2] < 640, "Folders show on the first screen")
+        #expect(phone.contentTop + folded.folderYs[2] < 680, "Folders show on the first screen")
         #expect(folded.frontCard == 13 && all.cardYs[13] == top + 13 * 56)
         #expect(folded.tuckedCard(7, front: .folder(0), underPage: false).y == phone.tuckedY(0, underPage: false), "The hidden ones take no edge")
         #expect(folded.tuckedCard(3, front: .folder(0), underPage: false).opacity == 0)
@@ -69,6 +69,19 @@ struct FolderLayoutTests {
         #expect(found.tuckedCard(1, front: .card(0), underPage: true).opacity == 0, "What the search didn't find stays away")
         #expect(found.tuckedCard(2, front: .card(0), underPage: true).y == phone.tuckedY(0, underPage: true))
         #expect(found.tuckedFolder(0, front: .card(0), underPage: true).y == phone.tuckedY(1, underPage: true))
+    }
+
+    @Test func thePageOfACardEndsAtTheOthers() {
+        let stack = stack()
+        for card in 0..<3 {
+            let edge = stack.edge(around: card, top: 100, underPage: true)
+            #expect(edge.tucked == phone.tuckedY(0, underPage: true), "The thin stack starts there, whichever card is open")
+            let rest: CGFloat = card == 0 ? 156 : 100
+            #expect(edge.rest == rest, "The first of the other cards")
+        }
+        let one = self.stack(cards: [true]).edge(around: 0, top: 100, underPage: true)
+        #expect(one.rest == 310 && one.tucked == phone.tuckedY(0, underPage: true), "The first folder, when there is no other card")
+        #expect(self.stack(cards: [true], folders: []).edge(around: 0, top: 100, underPage: true).tucked == 844, "Nothing else: the whole screen")
     }
 
     @Test func theFrontOfAnOpenFolderFallsBehindTheNextOne() {

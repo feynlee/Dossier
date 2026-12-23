@@ -101,7 +101,7 @@ nonisolated struct VaultMetrics: Equatable, Sendable {
 
 // MARK: The stack
 
-/// Where the cards and the folders of the Vault are: the Key documents as a deck, and the folders right after it.
+/// Where the cards and the folders of the Vault are: the Key documents as a deck, then a gap, and the folders.
 /// What a search doesn't find falls away, and the rest closes up.
 nonisolated struct FolderStack: Equatable, Sendable {
     let metrics: VaultMetrics
@@ -119,8 +119,8 @@ nonisolated struct FolderStack: Equatable, Sendable {
 
     /// How far something falls that a search doesn't find.
     private static let fall: CGFloat = 46
-    /// The last card shows this much, because the first folder lies on its lower edge.
-    static let lastCard: CGFloat = 160.0 / 188
+    /// Between the deck, whose last card shows whole, and the first folder.
+    static let gap: CGFloat = 22
 
     /// A deck with more cards than this folds, so that the folders show on the first screen.
     static let mostCards = 5
@@ -136,7 +136,8 @@ nonisolated struct FolderStack: Equatable, Sendable {
 
     /// - Parameters:
     ///   - lines: for each folder, how many of the documents found are listed on it. Nil for a folder that isn't shown.
-    ///   - isSearching: the cards then show only their top row, so that more fits above the keyboard.
+    ///   - isSearching: the cards then show only their top row, and the first folder lies on the last one, so that more
+    ///     fits above the keyboard.
     init(metrics: VaultMetrics, cards showsCard: [Bool], folders lines: [Int?], isSearching: Bool = false, deck: Deck = .short) {
         self.metrics = metrics
         self.showsCard = showsCard
@@ -152,7 +153,7 @@ nonisolated struct FolderStack: Equatable, Sendable {
         }
 
         let shown = showsCard.count { $0 }
-        let last = isSearching ? metrics.peek : metrics.cardHeight * Self.lastCard
+        let last = isSearching ? metrics.peek : metrics.cardHeight + Self.gap
         var y: CGFloat = 0, order = 0
         cardYs = showsCard.enumerated().map { index, isShown in
             guard isShown else { return CGFloat(index) * metrics.peek + Self.fall }
@@ -161,7 +162,7 @@ nonisolated struct FolderStack: Equatable, Sendable {
         }
         y = shown == 0 ? 0 : cardY(shown - 1) + last
 
-        let start = showsCard.isEmpty ? 0 : CGFloat(showsCard.count - 1) * metrics.peek + metrics.cardHeight * Self.lastCard
+        let start = showsCard.isEmpty ? 0 : CGFloat(showsCard.count - 1) * metrics.peek + metrics.cardHeight + Self.gap
         var bottom = shown == 0 ? 0 : cardY(shown - 1) + metrics.cardHeight
         folderYs = lines.enumerated().map { index, lines in
             guard let lines else { return start + CGFloat(index) * metrics.pitch + Self.fall }
@@ -190,6 +191,19 @@ nonisolated struct FolderStack: Equatable, Sendable {
 
     func folder(_ index: Int) -> Place {
         Place(x: metrics.folderX, y: folderYs[index], scale: showsFolder[index] ? 1 : 0.97, opacity: showsFolder[index] ? 1 : 0)
+    }
+
+    /// The top edge of the thin stack while `card` is open, and where that edge is at rest: both on the screen. The page
+    /// of the card shows only above it. `top` is where the stack starts on the screen.
+    func edge(around card: Int, top: CGFloat, underPage: Bool) -> (tucked: CGFloat, rest: CGFloat) {
+        let front = Front.card(card)
+        if let other = drawsCard.indices.first(where: { $0 != card && drawsCard[$0] }) {
+            return (tuckedCard(other, front: front, underPage: underPage).y, cardYs[other] + top)
+        }
+        if let folder = showsFolder.firstIndex(of: true) {
+            return (tuckedFolder(folder, front: front, underPage: underPage).y, folderYs[folder] + top)
+        }
+        return (metrics.screen.height, metrics.screen.height)
     }
 
     /// The card whose lower part shows, because no other card lies on it.

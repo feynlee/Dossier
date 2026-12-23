@@ -171,6 +171,9 @@ struct WalletCard: View {
     let card: VaultCard
     /// No other card lies on it. The lower part shows then, so the top row doesn't say the same.
     let isFront: Bool
+    /// Its lower part shows. Without it, a card that comes out from behind another one is plain, so you never see half
+    /// a picture or half a line between two cards.
+    var showsDetails = true
     /// The height of the top row: what shows above the next card.
     let peek: CGFloat
 
@@ -188,8 +191,9 @@ struct WalletCard: View {
                 details
             }
             .padding(.horizontal, 16)
-            // Behind the papers of the first folder, when only the top row shows.
+            // Behind the papers of the first folder in a search, when only the top row shows.
             .padding(.top, 12)
+            .opacity(showsDetails ? 1 : 0)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
