@@ -18,6 +18,7 @@ struct VaultStack: View {
     /// All Key documents show, also when there are many.
     @AppStorage("unfoldsKeyDocuments") private var isUnfolded = false
     @Environment(AppLock.self) private var appLock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A folder lists this many of the documents that were found in it. For more, you open it.
     private static let mostLines = 3
@@ -41,7 +42,7 @@ struct VaultStack: View {
             }
             ForEach(Array(library.cards.enumerated()), id: \.element.id) { index, card in
                 CardInStack(
-                    card: card, index: index, count: library.cards.count, folded: stack.folded, place: place(card: index, in: stack, front: front),
+                    card: card, index: index, count: library.cards.count, folded: stack.folded, isCovered: stack.isCovered(index), place: place(card: index, in: stack, front: front),
                     role: role(card: index, in: stack, front: front), isLast: stack.frontCard == index && !isSearching && drag.card == nil,
                     isAside: front != nil && front != .card(index), delay: delay(index, from: order), metrics: metrics, stage: stage, actions: actions, drag: drag,
                     onUnfold: { unfold(true) }
@@ -74,7 +75,7 @@ struct VaultStack: View {
             }
         }
         .frame(width: metrics.screen.width, height: stack.height, alignment: .topLeading)
-        .animation(.spring(duration: 0.42, bounce: 0.1), value: stack)
+        .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.1), value: stack)
         .sensoryFeedback(.impact(weight: .medium), trigger: drag.card) { _, new in new != nil }
         .sensoryFeedback(.selection, trigger: drag.to)
         .onChange(of: DeckDrag.Deck(hashes: library.cards.map(\.hash), folded: stack.folded, peek: metrics.peek, canChange: !isSearching), initial: true) { _, deck in
@@ -85,7 +86,7 @@ struct VaultStack: View {
     }
 
     private func unfold(_ isUnfolded: Bool) {
-        withAnimation(.spring(duration: 0.42, bounce: 0.1)) { self.isUnfolded = isUnfolded }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.1)) { self.isUnfolded = isUnfolded }
     }
 
     // MARK: Places
