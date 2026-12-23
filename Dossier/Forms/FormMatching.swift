@@ -641,6 +641,8 @@ nonisolated enum FormMatcher {
         let isDate = ["dateOfBirth", "issueDate", "expiryDate", "from", "to", "departure", "return", "date"].contains(last) || last.contains("date")
         let isName = last.lowercased().hasSuffix("name") || last == "givenNames"
         let isDetail = slot.contains(".detail.") && SafariSharing.kind(ofSlot: slot) != .address && !last.hasPrefix("social-security")
+        // "Last, First, Middle": your names are only here the other way round.
+        if isName, [field.label, field.placeholder ?? ""].contains(where: isLastNameFirst) { return false }
         switch field.inputType {
         case "date", "month": return isDate
         case "radio": return last == "sex" || isDetail
@@ -654,6 +656,11 @@ nonisolated enum FormMatcher {
         // "+46 Sweden": the code before a phone number.
         if ["country", "nationality"].contains(last), field.options.filter({ $0.contains("+") }).count * 2 > field.options.count { return false }
         return ["sex", "state", "country", "nationality", "countryOfBirth", "issuingCountry", "city", "cityOfBirth", "placeOfBirth", "destination"].contains(last) || isDetail
+    }
+
+    /// "Last, First", "Surname, given names", "Family name first".
+    private static func isLastNameFirst(_ text: String) -> Bool {
+        Words(text).text.range(of: " (last|sur|family) ?(names?)?( and)? (first|given|fore)", options: .regularExpression) != nil
     }
 
     // MARK: Parts of a value
@@ -750,8 +757,11 @@ nonisolated enum FormMatcher {
             if first.slot.contains(".detail."), lengths == [3, 3, 4] || lengths == [3, 2, 4] {
                 parts = [.first, .middle, .last]
             } else if lengths == [2, 2, 4], first.part == nil, matches[boxes[1].id]?.part == nil {
-                let order = boxes.lazy.compactMap { DateFormat(text: $0.placeholder ?? "") ?? DateFormat(text: $0.label) }.first ?? DateFormat(text: boxes[0].context)
+                let hints = boxes.map { $0.placeholder ?? "" }.joined(separator: "/")
+                let order = ([hints] + boxes.map(\.label) + [boxes[0].context]).lazy.compactMap { DateFormat(text: $0) }.first
                 parts = order?.startsWithDay == true ? [.day, .month, .year] : [.month, .day, .year]
+            } else if lengths == [4, 2, 2], boxes.allSatisfy({ matches[$0.id] != nil }), matches[boxes[1].id]?.part == nil, !first.slot.contains(".detail.") {
+                parts = [.year, .month, .day]
             } else {
                 continue
             }
@@ -948,7 +958,7 @@ nonisolated struct DateFormat {
     }
 
     init?(text: String) {
-        let text = text.lowercased()
+        let text = Self.spelled(text.lowercased())
         if let range = text.range(of: #"\b(mmddyyyy|ddmmyyyy|yyyymmdd)\b"#, options: .regularExpression) {
             let run = text[range]
             self.init(pieces: run.hasPrefix("y") ? ["yyyy", "mm", "dd"] : [String(run.prefix(2)), String(run.dropFirst(2).prefix(2)), "yyyy"], separator: "")
@@ -962,6 +972,22 @@ nonisolated struct DateFormat {
         guard Set(pieces.map(\.first)).count == pieces.count, pieces.contains(where: { $0.hasPrefix("y") }) else { return nil }
         let between = String(found.drop { $0.isLetter }.prefix { !$0.isLetter }).trimmingCharacters(in: .whitespaces)
         self.init(pieces: pieces, separator: between.isEmpty ? (pieces.contains("mmm") ? " " : "/") : between == "," ? "/" : between)
+    }
+
+    /// An example with its letters: "31/12/1990" says "dd/mm/yyyy". A number over 12 is the day, and a date with dots
+    /// starts with it. "01/02/1990" can be both, so it stays as it is.
+    private static func spelled(_ text: String) -> String {
+        guard let range = text.range(of: #"\b([0-9]{4}|[0-9]{1,2})\s?([/.\-\s])\s?[0-9]{1,2}\s?\2\s?([0-9]{4}|[0-9]{1,2})\b"#, options: .regularExpression) else { return text }
+        let example = text[range], numbers = example.split { !$0.isNumber }.compactMap { Int($0) }, year = numbers[2] > 99 ? "yyyy" : "yy"
+        let letters: [String]
+        switch (numbers[0], numbers[1]) {
+        case (1000..., 1...12): letters = ["yyyy", "mm", "dd"]
+        case (13...31, 1...12): letters = ["dd", "mm", year]
+        case (1...12, 13...31): letters = ["mm", "dd", year]
+        case (1...12, 1...12) where example.contains("."): letters = ["dd", "mm", year]
+        default: return text
+        }
+        return text.replacingCharacters(in: range, with: letters.joined(separator: String(example.drop { $0.isNumber }.prefix { !$0.isNumber })))
     }
 
     func write(_ date: SimpleDate) -> String {

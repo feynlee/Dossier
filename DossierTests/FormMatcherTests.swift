@@ -57,7 +57,9 @@ struct FormMatcherTests {
             (field("Name (as shown on passport)"), "you.fullName"), (field("Name", hint: "First name"), "you.givenName"), (field("", name: "fname"), "you.givenName"), (field("", name: "lastName"), "you.familyName"),
             (field("First / middle name"), "you.givenNames"), (field("(a) First name and middle initial"), "you.givenNames"), (field("Patient name"), "you.fullName"), (field("Guest 1 name"), "you.fullName"),
             // Two fields under one label, or the last name first: yours to do.
-            (field("First Name Last Name"), nil), (field("Name (Last, First, Middle)"), nil),
+            (field("First Name Last Name"), nil), (field("Name (Last, First, Middle)"), nil), (field("Full name", hint: "Last, First, Middle"), nil), (field("Full name", hint: "Last name, first name"), nil),
+            (field("Full legal name (surname, given names)"), nil), (field("Name (last name first)"), nil), (field("Name of applicant (last, first, middle initial)"), nil), (field("Father's full name (last, first)"), nil),
+            (field("Full name (Last, First)", auto: "name"), nil), (field("First and last name", hint: "First and last name"), "you.fullName"), (field("Surname (as given in your passport)"), "you.familyName"),
         ])
     }
 
@@ -237,6 +239,12 @@ struct FormMatcherTests {
         #expect(us.map { $0?.part } == [.month, .day, .year])
         let uk = matches([field("Date of birth (dd/mm/yyyy)", name: "a", max: 2), field("Date of birth", name: "b", max: 2), field("Date of birth", name: "c", max: 4)])
         #expect(uk.map { $0?.part } == [.day, .month, .year])
+        let example = matches([field("Date of birth", name: "a", hint: "31", max: 2), field("Date of birth", name: "b", hint: "12", max: 2), field("Date of birth", name: "c", hint: "1990", max: 4)])
+        #expect(example.map { $0?.part } == [.day, .month, .year])
+        for label in ["Date of birth", "Date of birth (YYYY MM DD)"] {
+            let yearFirst = matches([field(label, name: "a", max: 4), field(label, name: "b", max: 2), field(label, name: "c", max: 2)])
+            #expect(yearFirst.map { $0?.part } == [.year, .month, .day])
+        }
     }
 
     @Test func putsTheApartmentWhereTheFormHasRoomForIt() {
@@ -326,6 +334,13 @@ struct FormMatcherTests {
         #expect(date("Date of birth", hint: "MMDDYYYY") == "08121990")
         #expect(date("Date of birth", max: 8) == "08121990")
         #expect(date("Doctor, M.D.") == "08/12/1990")
+        // From an example. One that can be read both ways says nothing.
+        #expect(date("Date of birth", hint: "31/12/1990") == "12/08/1990")
+        #expect(date("Date of birth", hint: "e.g. 12/31/90") == "08/12/90")
+        #expect(date("Date of birth", hint: "2000-01-01") == "1990-08-12")
+        #expect(date("Date of birth (for example 1.2.1990)") == "12.08.1990")
+        #expect(date("Date of birth", hint: "01/02/1990") == "08/12/1990")
+        #expect(date("Date of birth", hint: "٣١/١٢/١٩٩٠") == "08/12/1990")
         #expect(FormMatcher.datePart(field("Date of birth (day, month, year)")) == nil)
         #expect(FormMatcher.datePart(field("Date of birth", name: "dob_day")) == .day)
     }
