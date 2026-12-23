@@ -137,8 +137,8 @@ final class ImportCoordinator {
         reread([document], context: context, preferPrivateCloud: preferPrivateCloud)
     }
 
-    /// Reads documents again from their files, replacing what was read. What you confirmed or corrected stays, unless
-    /// the file has changed and says something else.
+    /// Reads documents again from their files, replacing what was read. What you confirmed or corrected stays. When the
+    /// file has changed and says something else, you're asked which is right.
     func reread(_ documents: [SourceDocument], context: ModelContext, preferPrivateCloud: Bool) {
         for document in documents where Self.canReread(document) {
             askedToRead.insert(document.contentHash)
@@ -231,8 +231,14 @@ final class ImportCoordinator {
             }
         }
         migrateFolderDocuments(context: context)
+        if !UserDefaults.standard.bool(forKey: Self.sealedNumbersKey), UIApplication.shared.isProtectedDataAvailable,
+           (try? await sealNumbers(context: context)) != nil {
+            UserDefaults.standard.set(true, forKey: Self.sealedNumbersKey)
+        }
 
         let all = (try? context.fetch(FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt)]))) ?? []
+        // Nobody asked to read these again. When this pass does, Dossier is newer now, or the file was edited.
+        let ready = all.filter(\.isReady)
         await checkSources(all)
         // Files waiting for Private Cloud Compute stay queued until it can be used.
         let status = preferPrivateCloud ? await DocumentExtractor.checkPrivateCloud() : nil
@@ -240,13 +246,13 @@ final class ImportCoordinator {
         // You can remove documents while their files are looked at.
         let documents = all.filter { !$0.isGone }
         stopWaitingForRemoved(documents)
-        queueOutdated(documents, canUsePrivateCloud: preferPrivateCloud && !privateCloudFailed && status == nil)
+        let outdated = outdated(documents, canUsePrivateCloud: preferPrivateCloud && !privateCloudFailed && status == nil)
         for document in documents where document.waitsForCloud && (status == nil || !preferPrivateCloud) {
             document.waitsForCloud = false
         }
         let waitingCount = documents.filter(\.waitsForCloud).count
         if waitingForCloud != waitingCount { waitingForCloud = waitingCount }
-        var queue = documents.filter { [.queued, .downloading, .reading].contains($0.state) && !$0.waitsForCloud }
+        var queue = documents.filter { [.queued, .downloading, .reading].contains($0.state) && !$0.waitsForCloud } + outdated
         var waiting = 0
 
         while !queue.isEmpty, !Task.isCancelled {
@@ -256,20 +262,17 @@ final class ImportCoordinator {
             let file = await Self.find(document.bookmark)
             guard !document.isGone else { continue }
             guard let resolved = file?.resolved else {
-                fail(document, Self.fileNotFound)
+                couldNotRead(document, hash: nil, wasAsked: askedToRead.remove(document.contentHash) != nil, Self.fileNotFound)
                 continue
             }
             if let refreshed = resolved.refreshed { document.bookmark = refreshed }
             let info = file?.info
+            let isOwnIdea = !askedToRead.contains(document.contentHash) && ready.contains { $0 === document }
 
-            if let error = info?.downloadError {
-                fail(document, "iCloud couldn’t download it: \(error)")
-                continue
-            }
-            if info?.isDownloaded == false {
+            if info?.isDownloaded == false || info?.downloadError != nil {
                 await Self.requestDownload(resolved.url)
-                document.state = .downloading
-                waiting += 1
+                guard !document.isGone else { continue }
+                if waitForFile(of: document, isOwnIdea: isOwnIdea, error: info?.downloadError) { waiting += 1 }
                 continue
             }
 
@@ -321,7 +324,7 @@ final class ImportCoordinator {
                 // in the queue for when you open Dossier again.
                 guard UIApplication.shared.isProtectedDataAvailable else {
                     if wasAsked { askedToRead.insert(document.contentHash) }
-                    document.state = .queued
+                    document.state = isOwnIdea ? .ready : .queued
                     break
                 }
                 logger.error("Couldn't read \(document.fileName, privacy: .private): \(error.localizedDescription, privacy: .public)")
@@ -369,7 +372,7 @@ final class ImportCoordinator {
         let standard = Set(FactKey.allCases.map { $0.label.lowercased() } + ["name", "full name", "date of birth", "place of birth", "nationality", "sex", "gender"])
         var seen = Set<String>()
         for detail in details.prefix(40) {
-            let label = detail.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = Verifier.masked(detail.label.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !label.isEmpty else { continue }
             let relation = Relation(rawValue: detail.person)
             let personName = relation == nil ? nil : detail.personName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -379,7 +382,7 @@ final class ImportCoordinator {
                   let item = Verifier.verifyDetail(detail.value, isConfident: detail.confidence != "low", page: max(1, detail.page), pages: pageLines, order: order)
             else { continue }
 
-            let sensitive = detail.isNumber == "yes" && Verifier.isIdentifier(detail.value)
+            let sensitive = (detail.isNumber == "yes" && Verifier.isIdentifier(detail.value)) || showsNumber("\(label): \(item.value)")
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
@@ -414,8 +417,8 @@ final class ImportCoordinator {
         var facts: [Fact] = []
         var seen = Set<String>()
         for (position, entry) in entries.prefix(Self.maxEntries).enumerated() {
-            let section = entry.section.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Other"
-            var label = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let section = Verifier.masked(entry.section.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Other")
+            var label = Verifier.masked(entry.label.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !label.isEmpty else { continue }
             // Two rows with the same label, such as two "Dose" rows: number them so both are kept.
             let base = label
@@ -430,7 +433,7 @@ final class ImportCoordinator {
             else { continue }
             seen.insert(id)
 
-            let sensitive = entry.isNumber == "yes" && Verifier.isIdentifier(entry.value)
+            let sensitive = (entry.isNumber == "yes" && Verifier.isIdentifier(entry.value)) || showsNumber("\(label): \(item.value)")
             let fact = Fact(
                 key: .detail,
                 sealedValue: try sealer.seal(item.value, sensitive: sensitive),
@@ -467,21 +470,38 @@ final class ImportCoordinator {
     /// Documents that couldn't be read again during this launch, by content hash.
     @ObservationIgnored private var unreadable: Set<String> = []
 
-    private func queueOutdated(_ documents: [SourceDocument], canUsePrivateCloud: Bool) {
+    private func outdated(_ documents: [SourceDocument], canUsePrivateCloud: Bool) -> [SourceDocument] {
         let wanted = canUsePrivateCloud ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
-        for document in documents where document.isReady && !document.sourceMissing && document.bookmark != nil && document.kind != .addedByYou {
-            guard document.readVersion < wanted, !unreadable.contains(document.contentHash),
-                  !document.facts.contains(where: { $0.check == .userConfirmed }) else { continue }
-            document.state = .queued
+        return documents.filter { document in
+            document.isReady && !document.sourceMissing && document.bookmark != nil && document.kind != .addedByYou
+                && document.readVersion < wanted && !unreadable.contains(document.contentHash)
+                && !document.facts.contains { $0.check == .userConfirmed }
         }
+    }
+
+    /// iCloud hasn't delivered the file. A document that Dossier reads again on its own stays in use as it is, and when
+    /// iCloud can't deliver the file now, the next pass asks for it again. Returns whether to look again soon.
+    /// Not private: tested without iCloud.
+    func waitForFile(of document: SourceDocument, isOwnIdea: Bool, error: String?) -> Bool {
+        var state: DocumentState = isOwnIdea ? .ready : .downloading
+        if let error {
+            let wasAsked = askedToRead.remove(document.contentHash) != nil
+            guard !wasAsked, !document.facts.isEmpty else {
+                fail(document, "iCloud couldn’t download it: \(error)")
+                return false
+            }
+            state = .ready
+        }
+        if document.state != state { document.state = state }
+        return error == nil
     }
 
     /// Reading a file didn't work. A document that Dossier read again on its own (with newer instructions, say)
     /// keeps what was read from the same file before, and isn't tried again during this launch.
-    /// `hash` is the file's now. Not private: tested without a model.
+    /// `hash` is the file's now, or nil when it isn't there or doesn't open. Not private: tested without a model.
     func couldNotRead(_ document: SourceDocument, hash: String?, wasAsked: Bool, _ reason: String) {
-        guard !wasAsked, let hash, hash == document.contentHash, !document.facts.isEmpty else { return fail(document, reason) }
-        unreadable.insert(hash)
+        guard !wasAsked, hash == nil || hash == document.contentHash, !document.facts.isEmpty else { return fail(document, reason) }
+        unreadable.insert(document.contentHash)
         document.state = .ready
     }
 
@@ -566,18 +586,27 @@ final class ImportCoordinator {
         }
 
         // The same file again: what you confirmed or corrected on it stays. An edited file, or another one: a value
-        // that isn't what you confirmed is for you to check.
+        // that isn't what you confirmed is for you to check, and so is one that isn't found any more.
         let isSameFile = document.contentHash == hash
-        let confirmed = document.facts.filter { $0.check == .userConfirmed }
+        let yours = document.facts.filter { [.userConfirmed, .differsFromYours].contains($0.check) }
         if isSameFile {
-            let kept = Set(confirmed.map(\.fieldID))
+            let kept = Set(yours.map(\.fieldID))
             facts.removeAll { kept.contains($0.fieldID) }
         } else {
-            Self.compare(facts, with: confirmed)
+            try compare(facts, with: yours, readsTheSame: document.contentSignature == contentSignature)
         }
         Self.keepDestinations(of: document.travel, on: travel)
 
-        for fact in document.facts where !isSameFile || fact.check != .userConfirmed { context.delete(fact) }
+        let found = Set(facts.map(\.fieldID))
+        for fact in document.facts {
+            if found.contains(fact.fieldID) || !yours.contains(where: { $0 === fact }) {
+                context.delete(fact)
+            } else if !isSameFile {
+                fact.status = .needsReview
+                // Another line can be in its place now, one with a number too.
+                fact.cropPage = nil
+            }
+        }
         for event in document.travel { context.delete(event) }
 
         // It turned out to be something else: the library finds another place for it, unless you chose this one.
@@ -585,7 +614,8 @@ final class ImportCoordinator {
         Self.rehash(document, to: hash, context: context)
         document.kindRaw = kind.rawValue
         // Documents often print titles in capitals; the design system uses sentence case.
-        document.title = reading.title.isEmpty || reading.title == reading.title.uppercased() ? kind.displayName : reading.title
+        let title = LibraryNaming.withoutNumbers(reading.title)
+        document.title = title.isEmpty || title == title.uppercased() ? kind.displayName : title
         document.engineRaw = engine.rawValue
         document.pageCount = pages.count
         document.fileSize = info?.size ?? 0
@@ -609,25 +639,61 @@ final class ImportCoordinator {
         try context.save()
     }
 
-    /// Marks new readings with what you confirmed on the file before this one: the same value stays confirmed, and
-    /// another one is for you to check. A number can be compared only when both have a fingerprint.
-    private static func compare(_ facts: [Fact], with confirmed: [Fact]) {
-        for before in confirmed {
+    /// Brings what you confirmed on the file before this one to the new readings. The same value stays confirmed, and so
+    /// does a correction when the pages still say what you corrected. Any other value is for you to check, with yours as
+    /// its second reading.
+    private func compare(_ facts: [Fact], with yours: [Fact], readsTheSame: Bool) throws {
+        for before in yours {
             guard let fact = facts.first(where: { $0.fieldID == before.fieldID }) else { continue }
-            let isSame: Bool
-            if fact.isSensitive || before.isSensitive {
-                isSame = fact.fingerprint != nil && fact.fingerprint == before.fingerprint
-            } else {
-                guard let old = VaultReader.value(of: before), let new = VaultReader.value(of: fact) else { continue }
-                isSame = Verifier.matches(old, new, key: fact.key)
+            // A detail can be a number in one reading and plain text in the other. Then both are numbers.
+            if fact.isSensitive != before.isSensitive {
+                try sealAsNumber(fact)
+                try sealAsNumber(before)
             }
-            if isSame {
+            // When you haven't chosen since the last reading, yours is still the second one.
+            let isOpen = before.check == .differsFromYours
+            guard let value = isOpen ? before.sealedAlternate : before.sealedValue else { continue }
+            let text = fact.isSensitive ? nil : VaultReader.open(value)
+            guard fact.isSensitive || text != nil else { continue }
+
+            let isSame: Bool?
+            if let text {
+                let readings = [VaultReader.value(of: fact), VaultReader.alternate(of: fact, context: nil)].compactMap { $0 }
+                isSame = readings.contains { Verifier.matches(text, $0, key: fact.key) }
+            } else if !isOpen, let old = before.fingerprint, let new = fact.fingerprint {
+                isSame = old == new
+            } else {
+                // Two numbers with the same end can be the same one. Without Face ID nothing tells.
+                isSame = !isOpen && VaultReader.masked(before) == VaultReader.masked(fact) ? nil : false
+            }
+
+            let staysConfirmed = isSame == true || (readsTheSame && before.status == .verified && fact.key != .detail)
+            // Check digits or a barcode say that a number or a date is right. For any other value, only you can.
+            if !staysConfirmed, fact.key.isMonospaced, [.mrz, .barcode, .conflict].contains(fact.check) { continue }
+            if staysConfirmed || isSame == nil {
+                fact.sealedValue = value
+                fact.sealedHint = before.sealedHint
+                fact.fingerprint = before.fingerprint
+                if fact.key.isDate, fact.key != .dateOfBirth { fact.plainDate = text.flatMap(SimpleDate.init(iso:))?.date }
                 FactEditor.markConfirmed(fact)
-            } else if ![.mrz, .barcode].contains(fact.check) {
-                // Check digits or a barcode say that a reading is right. For any other, only you can.
+                if !staysConfirmed { fact.status = .needsReview }
+            } else {
                 fact.status = .needsReview
+                fact.check = .differsFromYours
+                fact.sealedAlternate = value
             }
         }
+    }
+
+    /// Seals the value of a detail that was plain text until now.
+    private func sealAsNumber(_ fact: Fact) throws {
+        guard !fact.isSensitive, let value = VaultReader.value(of: fact) else { return }
+        let sealed = try sealer.seal(value, sensitive: true)
+        fact.sealedHint = try sealer.seal(Verifier.hint(value), sensitive: false)
+        fact.sealedAlternate = try VaultReader.alternate(of: fact, context: nil).map { try sealer.seal($0, sensitive: true) }
+        fact.sealedValue = sealed
+        fact.sealedContext = nil
+        fact.isSensitive = true
     }
 
     /// Where you said you went belongs to the trip, not to one reading of it. Departures on the same day are the
@@ -926,6 +992,35 @@ final class ImportCoordinator {
         }
         try? context.save()
         FolderAccess.forgetLegacyFolders()
+    }
+
+    private static let sealedNumbersKey = "hasSealedNumbers"
+
+    /// Earlier versions kept a number as an ordinary value when it wasn't alone in its row. Seals those, so that no
+    /// document has to be read again for it. Titles and the names of rows are plain text: there the number goes.
+    func sealNumbers(context: ModelContext) async throws {
+        var turns = ShortTurns()
+        for document in try context.fetch(FetchDescriptor<SourceDocument>()) {
+            await turns.pause()
+            // You can remove a document meanwhile.
+            guard !document.isGone else { continue }
+            let title = LibraryNaming.withoutNumbers(document.title)
+            if title != document.title { document.title = title.isEmpty ? document.kind.displayName : title }
+            let dismissed = document.dismissedFields.map(Verifier.masked)
+            if dismissed != document.dismissedFields { document.dismissedFields = dismissed }
+            for fact in document.facts {
+                if let line = VaultReader.context(of: fact), !Verifier.numbers(in: line).isEmpty {
+                    fact.sealedContext = nil
+                    fact.cropRevealsNumber = true
+                }
+                guard fact.key == .detail else { continue }
+                let label = fact.label.map(Verifier.masked), section = fact.section.map(Verifier.masked)
+                if label != fact.label { fact.label = label }
+                if section != fact.section { fact.section = section }
+                if let value = VaultReader.value(of: fact), !Verifier.numbers(in: "\(label ?? ""): \(value)").isEmpty { try sealAsNumber(fact) }
+            }
+        }
+        if context.hasChanges { try context.save() }
     }
 
     // MARK: Off the main actor

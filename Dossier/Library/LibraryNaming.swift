@@ -80,9 +80,9 @@ nonisolated enum LibraryNaming {
     /// The name of a document of a kind with a rule; `type` overrides the rule's word (the model's, for other
     /// kinds). "Mei · EAD card C09 · 2024-05-01 to 2026-04-30 (back)".
     static func name(for facts: LibraryFacts, person: String, type: String? = nil, detail: String? = nil) -> String {
-        let type = type ?? rule(for: facts.kind)?.type ?? facts.title
+        let type = withoutNumbers(type ?? rule(for: facts.kind)?.type ?? facts.title)
         let detail = detail ?? Self.detail(for: facts)
-        var parts = [person, [type, detail].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ")]
+        var parts = [person, [type, detail ?? ""].filter { !$0.isEmpty }.joined(separator: " ")]
         if let dates = dates(for: facts) { parts.append(dates) }
         var name = parts.map(clean).filter { !$0.isEmpty }.joined(separator: " · ")
         if let side = facts.side, !side.isEmpty { name += " (\(clean(side)))" }
@@ -92,8 +92,8 @@ nonisolated enum LibraryNaming {
     /// The one short detail a known kind's name carries.
     static func detail(for facts: LibraryFacts) -> String? {
         switch facts.kind {
-        case .employmentAuthorization, .visa, .greenCard: facts.category.map(compactCategory)
-        case .uscisNotice: facts.formType
+        case .employmentAuthorization, .visa, .greenCard: facts.category.map(compactCategory).map(withoutNumbers)
+        case .uscisNotice: facts.formType.map(withoutNumbers)
         case .lease: facts.address.flatMap(street)
         default: nil
         }
@@ -140,10 +140,33 @@ nonisolated enum LibraryNaming {
         return "\(name) (\(number))"
     }
 
-    /// Whether a name could reveal a number Dossier keeps sealed: any run of 6 or more digits that isn't a
-    /// date. Used to drop a model's detail that copied one.
-    static func mayRevealNumber(_ text: String) -> Bool {
-        let withoutDates = text.replacingOccurrences(of: #"\d{4}-\d{2}-\d{2}"#, with: "", options: .regularExpression)
-        return withoutDates.range(of: #"[A-Z]{0,3}\d[\d -]{4,}\d"#, options: .regularExpression) != nil
+    /// Whether a name could reveal a number that Dossier keeps sealed. Used to drop a model's detail that copied one.
+    static func mayRevealNumber(_ text: String) -> Bool { !numbers(in: text).isEmpty }
+
+    /// The text without such numbers: "Statement for account 4821 9930 1123" → "Statement for account".
+    static func withoutNumbers(_ text: String) -> String {
+        let numbers = numbers(in: text)
+        guard !numbers.isEmpty else { return text }
+        var kept = text
+        for number in numbers.reversed() { kept.removeSubrange(number) }
+        return clean(kept.replacingOccurrences(of: "()", with: "")).trimmingCharacters(in: CharacterSet(charactersIn: " -#:,·"))
+    }
+
+    /// The numbers of 6 digits or more, also in parts ("4821 9930 1123") and with capital letters ("A123456789"). Dates
+    /// aren't such numbers, and a year doesn't count ("Form 1040 2023"), except as the end of a Social Security number.
+    static func numbers(in text: String) -> [Range<String.Index>] {
+        let date = #"(\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4})(?!\d)"#
+        // "67th" in "12345 67th Ave" belongs to the street.
+        let part = #"(?!\#(date)|\d+(?i:st|nd|rd|th)\b)\d[A-Z\d]*"#
+        let pattern = #"\#(date)|([A-Z]+\p{Pd}?)?\#(part)([\h\p{Pd}]{1,3}\#(part))*"#
+        var numbers: [Range<String.Index>] = []
+        var rest = text.startIndex..<text.endIndex
+        while let found = text.range(of: pattern, options: .regularExpression, range: rest) {
+            rest = found.upperBound..<text.endIndex
+            let parts = text[found].split { !$0.isNumber && !$0.isLetter }
+            let counted = parts.filter { $0.count != 4 || !($0.hasPrefix("19") || $0.hasPrefix("20")) }.joined().filter(\.isNumber)
+            if counted.count >= 6 || parts.map(\.count) == [3, 2, 4] { numbers.append(found) }
+        }
+        return numbers
     }
 }

@@ -93,22 +93,22 @@ nonisolated enum DocumentLifecycle {
     static func series(kind: DocumentKind, person: String, nationality: String?, address: String?) -> String? {
         switch kind {
         case .passport:
-            // Someone with two nationalities holds two current passports.
-            return [person, kind.rawValue, normalized(nationality) ?? ""].joined(separator: "|")
+            // Someone with two nationalities holds two current passports. One passport says "CHN" and the next "中国/CHINESE".
+            let country = nationality.map { Countries.names(for: $0)?.first ?? TwoScripts.latin($0) }
+            return [person, kind.rawValue, normalized(country)].joined(separator: "|")
         case .driversLicense, .stateID, .greenCard, .employmentAuthorization:
             return [person, kind.rawValue].joined(separator: "|")
         case .lease:
             // A new lease for the same home renews it; a lease for a new home doesn't end the old one early.
-            guard let street = normalized(address?.split(separator: ",").first.map(String.init)) else { return nil }
-            return [person, kind.rawValue, street].joined(separator: "|")
+            let street = normalized(address.map(KnowledgeText.street))
+            return street.isEmpty ? nil : [person, kind.rawValue, street].joined(separator: "|")
         case .visa, .uscisNotice, .i94, .other, .addedByYou:
             return nil
         }
     }
 
-    private static func normalized(_ text: String?) -> String? {
-        let letters = (text ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
-        return letters.isEmpty ? nil : letters
+    private static func normalized(_ text: String?) -> String {
+        (text ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
     /// Ended documents after the ones in use. In-use documents keep the order they came in; ended ones go

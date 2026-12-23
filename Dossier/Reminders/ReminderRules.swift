@@ -126,8 +126,9 @@ nonisolated struct ExpiryReminder: Identifiable, Equatable, Sendable {
     let day: SimpleDate
     let title: String
 
-    /// Holds everything that shows, so a changed reminder is a new one and the old one is taken back.
-    var id: String { "\(Self.prefix)\(document)|\(day.iso)|\(title)" }
+    /// Holds everything that shows and the calendar of its day, so a changed reminder is a new one and the old one is
+    /// taken back.
+    var id: String { "\(Self.prefix)gregorian|\(document)|\(day.iso)|\(title)" }
 
     static let prefix = "expiry|"
     static let body = "Tap to open it in Dossier."
@@ -137,11 +138,16 @@ nonisolated struct ExpiryReminder: Identifiable, Equatable, Sendable {
     static let limit = 60
 
     var time: DateComponents {
-        DateComponents(year: day.year, month: day.month, day: day.day, hour: Self.hour)
+        // iOS reads a date without a calendar in the one that the iPhone is set to, and that one can count other years.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        return DateComponents(calendar: calendar, year: day.year, month: day.month, day: day.day, hour: Self.hour)
     }
 
     /// The reminders still to come, nearest first.
-    static func plan(_ subjects: [ReminderSubject], settings: ReminderSettings, now: Date = .now, calendar: Calendar = .current, limit: Int = limit) -> [ExpiryReminder] {
+    static func plan(
+        _ subjects: [ReminderSubject], settings: ReminderSettings, now: Date = .now, calendar: Calendar = Calendar(identifier: .gregorian), limit: Int = limit
+    ) -> [ExpiryReminder] {
         guard settings.isOn else { return [] }
         let all = subjects.filter { !$0.isOff }.flatMap { reminders(for: $0, settings: settings, now: now, calendar: calendar) }
         // The front and the back of a card can be two documents: what would show twice on one day comes once.

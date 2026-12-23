@@ -345,6 +345,8 @@ nonisolated enum FactCheck: String, Codable, Sendable {
     case pageText
     case userConfirmed
     case conflict
+    /// The file changed and says something else than what you confirmed, which is the second reading.
+    case differsFromYours
     case model
     case unchecked
 
@@ -355,6 +357,7 @@ nonisolated enum FactCheck: String, Codable, Sendable {
         case .pageText: "found in the page text"
         case .userConfirmed: "confirmed by you"
         case .conflict: "the readings differ"
+        case .differsFromYours: "differs from what you confirmed"
         case .model: "read with high confidence"
         case .unchecked: "not checked yet"
         }

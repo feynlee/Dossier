@@ -84,6 +84,20 @@ struct DocumentLifecycleTests {
         #expect(DocumentLifecycle.series(kind: .uscisNotice, person: "Li", nationality: nil, address: nil) == nil)
     }
 
+    @Test func aRenewalCanBeSpelledAnotherWay() {
+        func passport(_ nationality: String) -> String? { DocumentLifecycle.series(kind: .passport, person: "Li", nationality: nationality, address: nil) }
+        for nationality in ["中国/CHINESE", "CHN", "China", "People’s Republic of China"] { #expect(passport(nationality) == passport("CHINESE"), "\(nationality)") }
+        #expect(passport("USA") == passport("UNITED STATES OF AMERICA"))
+        // A country that isn't in the list.
+        #expect(passport("乌托邦/UTOPIAN") == passport("Utopian") && passport("Utopian") != passport("CHN"))
+
+        func lease(_ address: String) -> String? { DocumentLifecycle.series(kind: .lease, person: "Household", nationality: nil, address: address) }
+        for address in ["88 Pine Avenue, Apt 4, Seattle", "88 Pine Ave Apt 4, Seattle", "88 Pine Ave. #4, Seattle", "88 PINE AVE, Seattle, WA 98101"] {
+            #expect(lease(address) == lease("88 Pine Ave, Apt 4, Seattle"), "\(address)")
+        }
+        #expect(lease("88 Pine St, Seattle") != lease("88 Pine Ave, Seattle") && lease(" , Seattle") == nil)
+    }
+
     @Test func foldersListDocumentsInUseFirstAndFoldersThatEndedLast() {
         func place(_ folder: String, _ name: String) -> LibraryPlacement {
             LibraryPlacement(person: "Li", category: "Identity", folder: folder, name: name)

@@ -37,7 +37,7 @@ struct ReadingAgainTests {
 
     /// One page that shows every value of the reading.
     private func pages(_ reading: DocumentReading) -> [ReadPage] {
-        let lines = reading.fields.map(\.value) + reading.details.map(\.value) + reading.travel.map { "\($0.date) \($0.kind) \($0.port)" }
+        let lines = reading.fields.map(\.value) + reading.details.map(\.value) + reading.contents.map(\.value) + reading.travel.map { "\($0.date) \($0.kind) \($0.port)" }
         return [ReadPage(image: nil, lines: lines, boxes: [], barcodes: [])]
     }
 
@@ -51,6 +51,14 @@ struct ReadingAgainTests {
     }
 
     private func value(_ key: FactKey, of document: SourceDocument) -> String? { document.fact(key).flatMap { VaultReader.value(of: $0) } }
+
+    private func detail(_ label: String, of document: SourceDocument) -> Fact? { document.facts.first { $0.label == label } }
+
+    /// The reading, with your own value next to it: "2027-01-31, yours 2026-06-30".
+    private func question(_ fact: Fact?) -> String? {
+        guard let fact, fact.status == .needsReview, fact.check == .differsFromYours else { return nil }
+        return "\(VaultReader.value(of: fact) ?? "-"), yours \(VaultReader.alternate(of: fact, context: nil) ?? "-")"
+    }
 
     private let lease: [FactKey: String] = [.address: "88 Pine Ave, Seattle, WA 98101", .leaseStartDate: "2025-02-01", .leaseEndDate: "2026-01-31"]
 
@@ -89,16 +97,191 @@ struct ReadingAgainTests {
         #expect(value(.leaseEndDate, of: document) == "2027-01-31" && document.fact(.leaseEndDate)?.status == .needsReview)
     }
 
+    /// A lease whose end date and landlord were read wrong, and that you corrected.
+    private func correctedLease() throws -> SourceDocument {
+        let document = try read(reading(.lease, lease, details: ["Landlord": "Uma Olsen"]), as: "lease")
+        FactEditor.confirm(try #require(document.fact(.leaseEndDate)), value: "2026-06-30", context: context)
+        FactEditor.confirm(try #require(detail("Landlord", of: document)), value: "Uma Olson", context: context)
+        return document
+    }
+
+    @Test func aCorrectionThatIsNotFoundOnAnEditedFileStaysForYouToCheck() throws {
+        let document = try correctedLease()
+        document.fact(.leaseEndDate)?.setCrop(page: 1, rect: CGRect(x: 0, y: 0.4, width: 1, height: 0.1))
+        try read(reading(.lease, [.address: "88 Pine Ave, Seattle, WA 98101"]), as: "lease, a page removed", into: document)
+
+        let end = try #require(document.fact(.leaseEndDate)), landlord = try #require(detail("Landlord", of: document))
+        #expect(VaultReader.value(of: end) == "2026-06-30" && VaultReader.value(of: landlord) == "Uma Olson")
+        #expect(end.status == .needsReview && landlord.status == .needsReview)
+        #expect(end.cropPage == nil, "Something else can be in that place now")
+        #expect(document.fact(.leaseStartDate) == nil, "You didn't confirm it")
+
+        FactEditor.confirm(end, value: nil, context: context)
+        #expect(end.status == .verified && end.check == .userConfirmed)
+    }
+
+    @Test func aCorrectionStaysWhenTheEditedPagesSayWhatTheySaid() throws {
+        let document = try correctedLease()
+        try read(reading(.lease, lease, details: ["Landlord": "Uma Olsen"]), as: "lease, a page turned", into: document)
+        let end = try #require(document.fact(.leaseEndDate))
+        #expect(VaultReader.value(of: end) == "2026-06-30" && end.status == .verified && end.check == .userConfirmed)
+        #expect(end.plainDate == SimpleDate(iso: "2026-06-30")?.date)
+        #expect(question(detail("Landlord", of: document)) == "Uma Olsen, yours Uma Olson", "What isn't among the main facts is compared one by one")
+    }
+
+    @Test func yourValueStaysNextToWhatTheEditedFileSays() throws {
+        let document = try correctedLease()
+        var other = lease
+        func edit(_ hash: String, end: String?) throws {
+            other[.leaseEndDate] = end
+            try read(reading(.lease, other), as: hash, into: document)
+        }
+        try edit("second", end: "2027-01-31")
+        #expect(question(document.fact(.leaseEndDate)) == "2027-01-31, yours 2026-06-30")
+        #expect(document.fact(.leaseEndDate)?.plainDate == SimpleDate(iso: "2027-01-31")?.date)
+        try edit("second", end: "2027-01-31")
+        #expect(question(document.fact(.leaseEndDate)) == "2027-01-31, yours 2026-06-30", "The same file again")
+        try edit("third", end: "2028-01-31")
+        #expect(question(document.fact(.leaseEndDate)) == "2028-01-31, yours 2026-06-30", "You haven't chosen yet")
+        try edit("fourth", end: nil)
+        #expect(question(document.fact(.leaseEndDate)) == "2028-01-31, yours 2026-06-30")
+
+        try edit("fifth", end: "2026-06-30")
+        let end = try #require(document.fact(.leaseEndDate))
+        #expect(end.check == .userConfirmed && end.status == .verified && end.sealedAlternate == nil, "It says what you said")
+        #expect(end.plainDate == SimpleDate(iso: "2026-06-30")?.date)
+    }
+
+    @Test func yourSpellingStays() throws {
+        let document = try read(reading(.other, [.surname: "OLSEN", .address: "88 PINE AVE, SEATTLE"]), as: "card")
+        FactEditor.confirm(try #require(document.fact(.address)), value: "88 Pine Ave, Seattle", context: context)
+        try read(reading(.other, [.surname: "OLSEN", .givenNames: "UMA", .address: "88 PINE AVE, SEATTLE"]), as: "card, sharper", into: document)
+        #expect(value(.address, of: document) == "88 Pine Ave, Seattle" && document.fact(.address)?.check == .userConfirmed)
+    }
+
+    @Test func aNewNameIsNotReplacedByTheOneOnYourOtherDocuments() throws {
+        let card = try read(reading(.other, [.surname: "OLSEN", .givenNames: "UMA"]), as: "card")
+        let permit = try read(reading(.other, [.surname: "OLSEN", .givenNames: "UMA", .formType: "Permit"]), as: "permit")
+        for document in [card, permit] { FactEditor.confirm(try #require(document.fact(.surname)), value: nil, context: context) }
+
+        try read(reading(.other, [.surname: "BERG", .givenNames: "UMA"]), as: "card, new name", into: card)
+        SharedConfirmation.apply(to: card, context: context)
+        #expect(question(card.fact(.surname)) == "BERG, yours OLSEN")
+        FactEditor.confirm(try #require(permit.fact(.surname)), value: "BERG", context: context)
+        #expect(value(.surname, of: card) == "BERG" && card.fact(.surname)?.check == .userConfirmed, "You say it's the new name")
+    }
+
     @Test(.enabled(if: sealsNumbers)) func aNumberYouConfirmedIsCheckedAgainOnANewFile() throws {
-        let passport: [FactKey: String] = [.surname: "OLSEN", .documentNumber: "X1234567", .expiryDate: "2031-05-01"]
+        var passport: [FactKey: String] = [.surname: "OLSEN", .documentNumber: "X1234567", .expiryDate: "2031-05-01"]
         let document = try read(reading(.passport, passport), as: "passport")
-        let number = try #require(document.fact(.documentNumber))
-        FactEditor.confirm(number, value: "X7234567", context: context)
+        FactEditor.confirm(try #require(document.fact(.documentNumber)), value: "X7234567", context: context)
+        let yours = try #require(document.fact(.documentNumber)?.sealedValue)
 
         try read(reading(.passport, passport), as: "passport", into: document)
         #expect(document.fact(.documentNumber)?.check == .userConfirmed, "The same pages")
+        try read(reading(.passport, passport), as: "passport, turned", into: document)
+        #expect(document.fact(.documentNumber)?.sealedValue == yours && document.fact(.documentNumber)?.status == .verified, "They still say what you corrected")
+
+        passport[.issueDate] = "2021-05-02"
         try read(reading(.passport, passport), as: "passport, scanned again", into: document)
-        #expect(document.fact(.documentNumber)?.status == .needsReview, "Whether it's the number you corrected can't be seen without Face ID")
+        let number = try #require(document.fact(.documentNumber))
+        #expect(number.sealedValue == yours && number.status == .needsReview, "Whether it's the number you corrected can't be seen without Face ID")
+
+        passport[.documentNumber] = "X7654321"
+        try read(reading(.passport, passport), as: "another passport", into: document)
+        let other = try #require(document.fact(.documentNumber))
+        #expect(other.check == .differsFromYours && other.sealedAlternate == yours && VaultReader.masked(other) == "•••• •• 4321")
+    }
+
+    @Test(.enabled(if: sealsNumbers)) func checkDigitsSayThatANumberIsRightButNotAName() throws {
+        let zone = ["P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<", "L898902C36UTO7408122F1204159ZE184226B<<<<<10"]
+        func scan(_ hash: String, issued: String, into existing: SourceDocument? = nil) throws -> SourceDocument {
+            let document = existing ?? SourceDocument.pending(fileName: hash, bookmark: Data())
+            if existing == nil { context.insert(document) }
+            let reading = reading(.passport, [.surname: "ERIKSSON", .documentNumber: "L898902C3", .expiryDate: "2012-04-15", .issueDate: issued])
+            let pages = [ReadPage(image: nil, lines: reading.fields.map(\.value) + zone, boxes: [], barcodes: [])]
+            try importer.save(reading, engine: .privateCloudCompute, pages: pages, hash: hash, info: nil, into: document, context: context)
+            return document
+        }
+        let document = try scan("passport", issued: "2002-04-16")
+        for (key, value) in [(FactKey.surname, "Eriksson-Ek"), (.expiryDate, "2013-04-15"), (.documentNumber, "L898902C8")] {
+            FactEditor.confirm(try #require(document.fact(key)), value: value, context: context)
+        }
+        _ = try scan("new scan", issued: "2002-04-15", into: document)
+        #expect(question(document.fact(.surname)) == "ERIKSSON, yours Eriksson-Ek")
+        #expect(document.fact(.documentNumber)?.check == .mrz && document.fact(.documentNumber)?.status == .verified)
+        #expect(value(.expiryDate, of: document) == "2012-04-15" && document.fact(.expiryDate)?.status == .verified)
+    }
+
+    @Test(.enabled(if: sealsNumbers)) func yourValueIsAsProtectedAsTheNewOne() throws {
+        func policy(_ hash: String, _ value: String, isNumber: Bool, into existing: SourceDocument? = nil) throws -> SourceDocument {
+            var reading = reading(.other, [:], details: ["Policy": value])
+            if isNumber { reading.details[0].isNumber = "yes" }
+            return try read(reading, as: hash, into: existing)
+        }
+        let document = try policy("policy", "PX 441 209", isNumber: false)
+        FactEditor.confirm(try #require(detail("Policy", of: document)), value: "PX 441 208", context: context)
+        _ = try policy("second", "PX 441 209", isNumber: true, into: document)
+        let number = try #require(detail("Policy", of: document))
+        #expect(number.isSensitive && number.check == .differsFromYours && VaultReader.masked(number) == "•••• •• 1209")
+        #expect(number.sealedAlternate.map { VaultReader.open($0) == nil } == true, "Yours needs Face ID now")
+
+        FactEditor.confirm(number, value: "PX 441 208", context: context)
+        _ = try policy("third", "PX 441 200", isNumber: false, into: document)
+        let later = try #require(detail("Policy", of: document))
+        #expect(later.isSensitive && VaultReader.masked(later) == "•••• •• 1200" && later.sealedAlternate != nil)
+    }
+
+    @Test(.enabled(if: sealsNumbers)) func aNumberInARowIsSealed() throws {
+        func row(_ section: String, _ label: String, _ value: String) -> ReadEntry {
+            ReadEntry(section: section, label: label, value: value, page: 1, confidence: "high", isNumber: "no")
+        }
+        var record = reading(.other, [.surname: "OLSEN"], details: ["Phone": "206-555-0134", "Bank": "Olympic Bank, account 4821 9930 1123"])
+        record.contents = [
+            row("Family", "Ella", "987-65-4321 · Daughter"), row("Card 4111 1111 1111 1234", "Limit", "$2,480.00"),
+            row("Vaccinations", "MMR", "2019-04-02 · Lot 1805029 · King County clinic"),
+        ]
+        let document = try read(record, as: "record")
+
+        for (label, end) in [("Ella", "4321"), ("Bank", "1123")] {
+            let number = try #require(detail(label, of: document))
+            #expect(number.isSensitive && VaultReader.open(number.sealedValue) == nil && number.sealedContext == nil, "\(label)")
+            #expect(VaultReader.masked(number) == "•••• •• \(end)")
+        }
+        for label in ["Phone", "Limit", "MMR"] { #expect(detail(label, of: document).flatMap { VaultReader.value(of: $0) } != nil, "\(label)") }
+        #expect(detail("Limit", of: document)?.section == "Card •••• 1234", "Names of rows are plain text")
+    }
+
+    @Test func aLineThatShowsANumberIsNotKept() throws {
+        let document = SourceDocument.pending(fileName: "Family.pdf", bookmark: Data())
+        context.insert(document)
+        let page = ReadPage(image: nil, lines: ["Ella Olsen  987-65-4321", "Phone 206-555-0134"], boxes: [], barcodes: [])
+        try importer.save(
+            reading(.other, [:], details: ["Daughter": "Ella Olsen", "Phone": "206-555-0134"]), engine: .privateCloudCompute,
+            pages: [page], hash: "family", info: nil, into: document, context: context
+        )
+        let daughter = try #require(detail("Daughter", of: document)), phone = try #require(detail("Phone", of: document))
+        #expect(daughter.sealedContext == nil && daughter.cropRevealsNumber)
+        #expect(VaultReader.context(of: phone) == "Phone 206-555-0134" && !phone.cropRevealsNumber)
+    }
+
+    @Test(.enabled(if: sealsNumbers)) func numbersFromAnEarlierVersionAreSealed() async throws {
+        let document = try read(reading(.other, [.surname: "OLSEN"], details: ["Ella": "Daughter", "Phone": "206-555-0134"]), as: "record")
+        document.title = "Statement for account 4821 9930 1123"
+        document.dismissedFields = [Fact.entryID(section: "Card 4111 1111 1111 1234", label: "Limit")]
+        let ella = try #require(detail("Ella", of: document)), phone = try #require(detail("Phone", of: document))
+        ella.sealedValue = try Sealer.shared.seal("987-65-4321 · Daughter", sensitive: false)
+        ella.section = "Card 4111 1111 1111 1234"
+        document.fact(.surname)?.sealedContext = try Sealer.shared.seal("OLSEN 987-65-4321", sensitive: false)
+        FactEditor.markConfirmed(ella)
+
+        try await importer.sealNumbers(context: context)
+        #expect(ella.isSensitive && VaultReader.open(ella.sealedValue) == nil && VaultReader.masked(ella) == "•••• •• 4321")
+        #expect(ella.check == .userConfirmed && ella.status == .verified)
+        #expect(!phone.isSensitive && VaultReader.value(of: phone) == "206-555-0134")
+        #expect(document.fact(.surname)?.sealedContext == nil && document.fact(.surname)?.cropNeedsFaceID == true)
+        #expect(document.title == "Statement for account" && ella.section == "Card •••• 1234")
+        #expect(document.dismissedFields == [Fact.entryID(section: "Card •••• 1234", label: "Limit")], "What you removed stays away")
     }
 
     @Test func theDayItWasAddedStays() throws {
@@ -125,11 +308,22 @@ struct ReadingAgainTests {
         #expect(document.placement == other, "You put it there")
     }
 
+    @Test func aNumberInTheTitleIsNotKept() throws {
+        var statement = reading(.other, [.surname: "OLSEN"])
+        statement.title = "Statement for account 4821 9930 1123"
+        #expect(try read(statement, as: "statement").title == "Statement for account")
+        statement.title = "4821 9930 1123"
+        #expect(try read(statement, as: "another statement").title == DocumentKind.other.displayName)
+    }
+
     @Test func aReadingThatFailsKeepsTheOneBefore() throws {
         let document = try read(reading(.lease, lease), as: "lease")
         document.state = .reading
         importer.couldNotRead(document, hash: "lease", wasAsked: false, "Reading stopped.")
         #expect(document.state == .ready && document.facts.count == 3)
+        document.state = .reading
+        importer.couldNotRead(document, hash: nil, wasAsked: false, "The file doesn’t open.")
+        #expect(document.state == .ready, "Nothing says that the file changed")
         document.state = .reading
         importer.couldNotRead(document, hash: "lease", wasAsked: true, "Reading stopped.")
         #expect(document.state == .failed && document.failureReason == "Reading stopped.", "You asked, so you're told")
@@ -141,6 +335,23 @@ struct ReadingAgainTests {
         context.insert(new)
         importer.couldNotRead(new, hash: "new", wasAsked: false, "Reading stopped.")
         #expect(new.state == .failed)
+    }
+
+    @Test func aDocumentStaysInUseUntilICloudDeliversItsFile() throws {
+        let document = try read(reading(.lease, lease), as: "lease")
+        #expect(importer.waitForFile(of: document, isOwnIdea: true, error: nil) && document.state == .ready)
+        #expect(!importer.waitForFile(of: document, isOwnIdea: true, error: "No connection.") && document.state == .ready, "Not again before the next pass")
+
+        importer.reread(document, context: context, preferPrivateCloud: false)
+        importer.cancel()
+        #expect(importer.waitForFile(of: document, isOwnIdea: false, error: nil) && document.state == .downloading)
+        #expect(!importer.waitForFile(of: document, isOwnIdea: false, error: "No connection.") && document.state == .failed, "You asked, so you're told")
+        #expect(document.failureReason == "iCloud couldn’t download it: No connection.")
+
+        let new = SourceDocument.pending(fileName: "New.pdf", bookmark: Data())
+        context.insert(new)
+        #expect(importer.waitForFile(of: new, isOwnIdea: false, error: nil) && new.state == .downloading)
+        #expect(!importer.waitForFile(of: new, isOwnIdea: false, error: "No connection.") && new.state == .failed)
     }
 
     // MARK: Travel history

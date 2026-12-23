@@ -134,12 +134,11 @@ nonisolated extension ReminderSubject {
         guard status == .current, item.hasBeenRead, item.kind != .addedByYou,
               let ends = item.period.until ?? item.expiry, ends > today else { return nil }
         let person = item.person.flatMap { $0 == owner || $0 == LibraryPlacement.household ? nil : $0 }
-        let day = Calendar.current.dateComponents([.year, .month, .day], from: added)
         self.init(
             id: item.hash, kind: item.kind,
             title: WalletText.title(kind: item.kind == .other ? item.title : item.kind.displayName, person: item.person),
             person: person, category: item.placement?.category, ends: ends,
-            added: SimpleDate(year: day.year ?? 0, month: day.month ?? 0, day: day.day ?? 0) ?? today, isOff: isOff
+            added: SimpleDate(local: added), isOff: isOff
         )
     }
 }
