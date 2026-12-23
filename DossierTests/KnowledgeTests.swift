@@ -224,6 +224,70 @@ struct KnowledgeTests {
         #expect(siri("When does my state ID expire?", knowledge) == "Your state id expires 3 March 2032, from State ID.")
     }
 
+    // MARK: A year, and the first one
+
+    /// What held then, or nothing.
+    @Test func aYearAsksForThatYear() {
+        #expect(siri("How much was my rent in 2021?") == "Your lease monthly rent in 2021 was $2,150.00, from Lease 2020 · 412 Alder St.")
+        #expect(siri("What was last year's rent?")?.contains("in 2025 was $2,480.00") == true)
+        #expect(siri("How much did I earn last year?")?.contains("148,250.00") == true)
+        #expect(siri("What was my passport number in 2012?")?.contains("8457") == true)
+        #expect(siri("What was my immigration status in 2022?")?.contains("Permanent resident") == true, "The I-94 was still valid")
+        #expect(siri("When did I get a covid shot in 2021?") == "You have 2 on file: 10 April 2021, 8 May 2021.")
+        #expect(siri("How many trips did I take in 2024?") == "You’ve taken 1 trip abroad in 2024.")
+        #expect(siri("Is my passport valid in 2031?")?.contains("14 March 2029") == true)
+        for text in ["How much did I earn in 2024?", "Where did I live in 2012?", "When was my flu shot in 2024?", "How much was my rent from 2021 to 2024?"] {
+            #expect(siri(text) == nil, "\(text)")
+        }
+    }
+
+    @Test func aHouseNumberIsNotAYear() {
+        let homes = [("1950 Elm St, Seattle, WA 98101", "2021-07-01", "2023-06-30", "$2,000"), ("2020 NW Main St, Portland, OR 97209", "2023-07-01", "2027-06-30", "$2,950")]
+        let knowledge = KnowledgeBuilder.build(homes.map { address, from, until, rent in
+            document(address, .lease, title: "Lease · \(address.prefix { $0 != "," })", [.address: address, .leaseStartDate: from, .leaseEndDate: until], entries: [("Monthly rent", rent)])
+        }, today: HouseholdFixture.today)
+        #expect(siri("What was my rent at 1950 Elm St?", knowledge)?.contains("$2,000") == true)
+        #expect(siri("What's my rent at 2020 Main St?", knowledge)?.contains("$2,950") == true)
+        #expect(siri("What was my rent in 2022?", knowledge)?.contains("$2,000") == true)
+        #expect(siri("What was my rent in 2020?", knowledge) == nil)
+    }
+
+    @Test func whatExpiresInAYearOrBeforeIt() {
+        let knowledge = KnowledgeBuilder.build([
+            document("licence", .driversLicense, [.expiryDate: "2026-12-01"]), document("visa", .visa, [.expiryDate: "2027-05-31"]), document("passport", .passport, [.expiryDate: "2028-03-14"]),
+        ], today: HouseholdFixture.today)
+        func expiring(_ text: String) -> [String] { RuleAnswerer.upcoming(KnowledgeQuestion(text, knowledge: knowledge), knowledge).map(\.claim.source.documentID) }
+        #expect(expiring("Which documents expire before 2027?") == ["licence"])
+        #expect(expiring("Which documents expire in 2027?") == ["visa"])
+        #expect(expiring("What expires next year?") == ["visa"])
+        #expect(expiring("Which documents expire before the end of 2027?") == ["licence", "visa"])
+        #expect(siri("What expires first?", knowledge) == "Coming up: your driver’s licence on 1 December 2026.")
+        #expect(siri("What expires in 2029?", knowledge) == "Nothing on file expires in 2029.")
+        #expect(siri("What expires in 2024?", knowledge) == nil, "Something may have ended then")
+    }
+
+    @Test func theFirstIsTheEarliestOnFile() {
+        #expect(siri("When did I first enter the US?") == "Your first entry to the US on file was on 2 October 2019, from I-94 travel history.")
+        #expect(siri("When did I last enter the US?") == "Your last entry to the US was on 22 March 2025, from I-94 travel history.")
+        #expect(siri("When was my first trip abroad?")?.contains("12 June 2021") == true)
+        #expect(siri("When was my first covid shot?")?.hasPrefix("Your first covid-19 dose on file was on 10 April 2021") == true)
+        #expect(siri("What was my first passport number?") == "Your first passport document number on file was a number ending in 8457, from Passport 2009 (expired).")
+        #expect(siri("What's my first name?")?.contains("ANNA MARIA") == true)
+        for text in ["When was my first husband born?", "When was my first day at work?", "What was my first nationality?"] { #expect(siri(text) == nil, "\(text)") }
+    }
+
+    /// The first one on file says itself that it isn't the first.
+    @Test func aSecondDoseIsNotTheFirst() {
+        let doses = [("COVID-19 dose 2", "2021-04-22"), ("COVID-19 booster", "2022-01-15")].map { KnowledgeEntry(section: "Vaccinations", label: $0.0, value: .plain($0.1)) }
+        let knowledge = KnowledgeBuilder.build([
+            KnowledgeDocument(id: "record", kind: .other, title: "Vaccination record", person: "Li", fields: [:], entries: doses),
+            document("entry", .i94, [.admitUntil: "2027-06-01"], entries: [("Most recent date of entry", "2026-08-20")]),
+        ], today: HouseholdFixture.today)
+        #expect(siri("When was my first covid shot?", knowledge) == nil)
+        #expect(siri("When was my last covid shot?", knowledge)?.contains("15 January 2022") == true)
+        #expect(siri("When was my first entry to the US?", knowledge) == nil)
+    }
+
     @Test func rulesLeaveQuestionsTheyDoNotCoverToTheModel() {
         let question = KnowledgeQuestion("When was my I-485 approved?", knowledge: knowledge)
         let answer = RuleAnswerer.answer(question, in: knowledge)
@@ -256,6 +320,12 @@ struct KnowledgeTests {
         for text in ["When does my sister's passport expire?", "When does Erik's passport expire?", "When does her passport expire?"] {
             #expect(!ModelAnswerer.fitsRelation([mine], KnowledgeQuestion(text, knowledge: knowledge)), "\(text)")
         }
+    }
+
+    @Test func modelAnswersAboutAYearMustCiteThatYear() throws {
+        let rent = try topic("Anna", "monthly rent")
+        #expect(ModelAnswerer.fitsRelation([rent], KnowledgeQuestion("What was my rent in 2021?", knowledge: knowledge)))
+        #expect(!ModelAnswerer.fitsRelation([rent], KnowledgeQuestion("What was my rent in 2012?", knowledge: knowledge)))
     }
 
     @Test func daysAbroadCountsWholeDaysAway() {

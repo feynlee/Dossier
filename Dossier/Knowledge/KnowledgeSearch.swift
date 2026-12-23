@@ -23,7 +23,7 @@ nonisolated enum KnowledgeTerms {
         "passport": ["passport"],
         "green": ["green", "card", "permanent", "resident", "residency", "pr", "lpr"],
         "authorization": ["ead", "work", "permit", "employment", "authorization", "authorisation"],
-        "i-94": ["i-94", "i94", "admission", "entry"],
+        "i-94": ["i-94", "i94", "admission"],
         "notice": ["notice", "uscis", "i-797", "approval", "approved", "receipt", "case"],
         "category": ["category", "class", "type", "status", "visa"],
         "wages": ["earn", "earned", "earning", "earnings", "income", "salary", "pay", "paid", "make", "made", "wages", "compensation"],
@@ -142,16 +142,28 @@ nonisolated struct KnowledgeQuestion: Sendable {
     var isMine: Bool
     /// It says that it's about the US: "my US visa".
     var isUS: Bool
+    /// What it's about. Not its years, its people or its country, which say which one.
     var words: [String]
     var year: Int?
+    /// It names another one too, "from 2020 to 2024": more than the rules can tell.
+    var hasMoreYears = false
+    /// "My 2019 passport", and not "valid in 2031".
+    var isYearNamed = false
+    /// "Before 2027" is until it starts, and "by 2027" until it ends.
+    var isBeforeYear = false, isUntilYear = false
     var sinceYear: Int?
+    /// The day it's asked.
+    var today: SimpleDate
     var wantsCount: Bool
     var wantsDays: Bool
     var wantsPast: Bool
+    var wantsFirst: Bool
     var wantsExpiries: Bool
     var asksYesNo: Bool
     var asksWhen: Bool
     var asksWhere: Bool
+    /// "Covid shots in 2021": each of that year, and not only the last one.
+    var wantsEach: Bool { year != nil && !wantsFirst && !words.contains("last") }
 
     static let stopWords: Set<String> = ["what", "what's", "whats", "is", "my", "me", "i", "the", "a", "an", "of", "for", "in", "on", "to", "do", "does", "did",
                                          "was", "were", "are", "am", "have", "has", "had", "and", "it", "its", "it's", "at", "be", "been", "from", "with",
@@ -166,12 +178,18 @@ nonisolated struct KnowledgeQuestion: Sendable {
     private static let beforeUs: Set<String> = ["tell", "give", "show", "get", "find", "let", "help", "remind", "for", "of", "to", "with"]
 
     /// Ways of saying the same thing that word matching can't see: "blood group" is the blood type.
-    static let phrases: [(String, String)] = [("blood group", "blood type"), ("abo group", "blood type"), ("rh factor", "blood type")]
+    static let phrases: [(String, String)] = [("blood group", "blood type"), ("abo group", "blood type"), ("rh factor", "blood type"),
+                                              ("first and last name", "full name"), ("first name", "given names"), ("last name", "surname")]
 
     init(_ text: String, knowledge: Knowledge) {
         self.text = text
         var lower = text.replacing(KnowledgeText.unitedStates, with: " ").lowercased().replacingOccurrences(of: "’", with: "'")
         for (phrase, meaning) in Self.phrases { lower = lower.replacingOccurrences(of: phrase, with: meaning) }
+        today = knowledge.today
+        lower = lower.replacing(#/\b(the )?(last|this|next) year(?:'s)?\b/#) { match in
+            // "In the last year" isn't a calendar year.
+            match.1 == nil ? "\(knowledge.today.year + (match.2 == "last" ? -1 : match.2 == "next" ? 1 : 0))" : String(match.0)
+        }
         let raw = KnowledgeText.words(lower)
         let bare = raw.map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 }
         var content: [String] = []
@@ -181,6 +199,8 @@ nonisolated struct KnowledgeQuestion: Sendable {
         while index < raw.count {
             let (people, count) = Self.names(from: index, in: raw, knowledge.people)
             let relation = count == 0 ? KnowledgeTerms.relation(bare[index]) : nil
+            // Your former wife isn't your wife, and "my first child" can be any of them.
+            if relation != nil, index > 0, Self.pastWords.contains(bare[index - 1]) || bare[index - 1] == "first" { isAboutSomeoneElse = true }
             if count > 0 {
                 named += people
             } else if let relation {
@@ -213,23 +233,31 @@ nonisolated struct KnowledgeQuestion: Sendable {
         maybeOwner = named.isEmpty ? knowledge.people.filter { !$0.isOwner && $0.relation == .other }.map(\.name) : []
         isEveryone = everyone && named.isEmpty && missingRelatives.isEmpty
         if named.isEmpty, !everyone, !isMine, !Set(bare).isDisjoint(with: ["her", "his", "their", "they", "she", "he"]) { isAboutSomeoneElse = true }
-        words = content.filter { !Self.stopWords.contains($0) }
+        let years = bare.indices.filter { (1900...2100).contains(Int(bare[$0]) ?? 0) && !Self.isAddress(raw[$0...].prefix(2), knowledge) }.map { bare[$0] }
+        words = content.filter { !Self.stopWords.contains($0) && !years.contains($0) }
         possessives.formIntersection(words)
-        let years = raw.compactMap { Int($0) }.filter { (1900...2100).contains($0) }
+        hasMoreYears = Set(years).count > 1
         if let index = raw.firstIndex(of: "since"), index + 1 < raw.count, let year = Int(raw[index + 1]) {
             sinceYear = year
             self.year = nil
         } else {
             sinceYear = nil
-            year = years.first
+            year = years.first.flatMap { Int($0) }
+        }
+        if let year = years.first, let index = bare.firstIndex(of: year) {
+            isYearNamed = index + 1 < bare.count && !Self.stopWords.contains(bare[index + 1])
+            isBeforeYear = index > 0 && bare[index - 1] == "before"
+            isUntilYear = !Set(bare).isDisjoint(with: ["before", "by", "until"])
         }
         wantsCount = lower.contains("how many")
         wantsDays = raw.contains("days")
         let isOld = !lower.contains("how old") && !Set(bare).isDisjoint(with: Self.pastWords)
         // They say which one, not what.
         if isOld { words.removeAll(where: Self.pastWords.contains) }
-        wantsPast = isOld || raw.contains("first")
-        wantsExpiries = (raw.contains("expire") || raw.contains("expires") || raw.contains("expiring")) && (everyone || raw.contains("documents") || raw.contains("next") || raw.contains("before"))
+        wantsPast = isOld
+        wantsFirst = raw.contains("first")
+        wantsExpiries = (raw.contains("expire") || raw.contains("expires") || raw.contains("expiring"))
+            && (everyone || raw.contains("documents") || raw.contains("next") || raw.contains("before") || wantsFirst || year != nil)
         asksYesNo = ["is", "was", "has", "have", "did", "does", "do", "are"].contains(raw.first ?? "")
         asksWhen = raw.first == "when" || lower.contains("what date") || lower.contains("what day")
         asksWhere = raw.first == "where"
@@ -241,6 +269,13 @@ nonisolated struct KnowledgeQuestion: Sendable {
         guard let sex = knowledge.topic("\(person.name)|identity|sex")?.current?.value.text.flatMap(TwoScripts.sex), ["M", "F"].contains(sex),
               let wanted = sexes[word] ?? sexes[String(word.dropLast())] else { return true }
         return sex == wanted
+    }
+
+    /// Whether a number and the word after it are from an address on file: "1950 Elm" isn't a year.
+    private static func isAddress(_ words: ArraySlice<String>, _ knowledge: Knowledge) -> Bool {
+        words.count == 2 && knowledge.topics.contains { topic in
+            topic.name.lowercased().contains("address") && topic.claims.contains { Set(KnowledgeText.words($0.value.text ?? "")).isSuperset(of: words) }
+        }
     }
 
     /// The people whose name is at `index`, and how many words it takes. The longest one counts: "Anna C's" isn't

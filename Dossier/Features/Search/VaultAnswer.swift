@@ -109,7 +109,7 @@ private nonisolated struct VaultQuestion {
     private var isMine: Bool { question.isMine }
 
     var answer: VaultAnswer? {
-        guard !question.words.isEmpty, !question.isAboutSomeoneElse, !isDocumentName else { return nil }
+        guard !question.words.isEmpty, !question.isAboutSomeoneElse, !question.hasMoreYears, !isDocumentName else { return nil }
         return comingUp ?? trips ?? home ?? move ?? fact
     }
 
@@ -118,7 +118,7 @@ private nonisolated struct VaultQuestion {
     /// Words that go with a document without saying which.
     private static let documentWords: Set<String> = [
         "document", "documents", "card", "cards", "file", "files", "paper", "papers", "pdf", "scan", "copy", "photo", "picture", "where", "where's",
-        "open", "new", "old", "current", "latest", "last", "s",
+        "open", "new", "old", "current", "latest", "first", "last", "s",
     ]
 
     /// Words of a document's name that don't name it on their own: "work" isn't the work permit.
@@ -130,7 +130,7 @@ private nonisolated struct VaultQuestion {
         /// What people call its kind, and the words of its title.
         let kindWords: Set<String>
         let words: Set<String>
-        let isUS: Bool
+        let source: KnowledgeSource
     }
 
     private var documents: [Document] {
@@ -139,7 +139,7 @@ private nonisolated struct VaultQuestion {
             guard let person = knowledge.holders[source.documentID] else { continue }
             let kind = source.kind.everydayWords
             let words = kind.union(KnowledgeText.words(source.title + " " + (source.country ?? "")))
-            found[source.documentID] = Document(id: source.documentID, person: person, kindWords: kind, words: words, isUS: source.isUS)
+            found[source.documentID] = Document(id: source.documentID, person: person, kindWords: kind, words: words, source: source)
         }
         return Array(found.values)
     }
@@ -151,8 +151,13 @@ private nonisolated struct VaultQuestion {
         guard words.count != 1 || !Self.partWords.contains(words[0]) else { return false }
         let asks = !raw.isDisjoint(with: ["my", "what", "what's", "whats", "who", "who's", "how", "when", "is", "was", "did", "does"])
         return documents.contains { document in
-            words.allSatisfy { matches($0, asks ? document.kindWords : document.words) }
+            isMeant(document) && words.allSatisfy { matches($0, asks ? document.kindWords : document.words) }
         }
+    }
+
+    /// Of the country and the year in the question, if there is one.
+    private func isMeant(_ document: Document) -> Bool {
+        (!question.isUS || document.source.isUS) && (question.year == nil || document.source.year == question.year) && !question.hasMoreYears
     }
 
     var namedDocuments: Set<String> {
@@ -161,7 +166,7 @@ private nonisolated struct VaultQuestion {
         guard !words.isEmpty || !named.isEmpty, words.count != 1 || !Self.partWords.contains(words[0]) else { return [] }
         let people = !named.isEmpty ? named : isMine ? [knowledge.owner].compactMap { $0 } : []
         return Set(documents.filter { document in
-            (people.isEmpty || people.contains(document.person)) && (!question.isUS || document.isUS) && words.allSatisfy { matches($0, document.words) }
+            (people.isEmpty || people.contains(document.person)) && isMeant(document) && words.allSatisfy { matches($0, document.words) }
         }.map(\.id))
     }
 
@@ -188,19 +193,23 @@ private nonisolated struct VaultQuestion {
         // Your other documents of the kind that are in use, when you didn't say which: a visa for each country. A second
         // scan has the same dates.
         var claims = [claim]
-        if top.topic.behavior == .credential, !question.wantsPast {
+        if top.topic.behavior == .credential, !question.wantsPast, !question.wantsFirst {
             for other in RuleAnswerer.claims(of: top.topic, question) where other.validUntil != nil && !other.isEnded {
                 if RuleAnswerer.overlap(other, question) >= RuleAnswerer.overlap(claim, question),
                    !claims.contains(where: { RuleAnswerer.sameAnswer($0.value, other.value) || ($0.validFrom, $0.validUntil) == (other.validFrom, other.validUntil) }) { claims.append(other) }
             }
         }
+        // Each dose of a year.
+        if top.topic.behavior == .event, question.wantsEach, !question.wantsCount {
+            claims += RuleAnswerer.counted(in: top.topic, question).filter { $0.date != claim.date }
+        }
         var others = claims.dropFirst().prefix(3).map { fact(top.topic, $0) }
-        var topics = [top.topic]
         func add(_ topic: KnowledgeTopic) {
-            guard others.count < 3, !topics.contains(where: { RuleAnswerer.sameAnswer($0.current?.value, topic.current?.value) }), let fact = fact(topic),
-                  // Another address of the same person is an old one, or a mistake.
-                  !([main] + others).contains(where: { $0.person == fact.person && $0.name == fact.name }) else { return }
-            topics.append(topic)
+            guard others.count < 3, let claim = RuleAnswerer.picked(from: topic, question), !claims.contains(where: { RuleAnswerer.sameAnswer($0.value, claim.value) }) else { return }
+            let fact = fact(topic, claim)
+            // Another address of the same person is an old one, or a mistake.
+            guard !([main] + others).contains(where: { $0.person == fact.person && $0.name == fact.name }) else { return }
+            claims.append(claim)
             others.append(fact)
         }
         // The same for the others you named, or for the rest of the family when you didn't say whose.
@@ -273,7 +282,7 @@ private nonisolated struct VaultQuestion {
             all.formUnion(KnowledgeVaccines.synonyms(family).flatMap(KnowledgeText.words))
         } else if topic.behavior == .event {
             let sources = topic.claims.flatMap { KnowledgeText.words($0.source.title) } + KnowledgeText.words(parts[0])
-            all.formUnion(Set(topic.terms).subtracting(sources))
+            all.formUnion(Set(topic.terms).subtracting(sources + ["when"]))
         } else if let key = topic.current.flatMap({ FactKey(rawValue: $0.field) }) {
             all.formUnion(KnowledgeText.words(key.label))
         }
@@ -319,8 +328,8 @@ private nonisolated struct VaultQuestion {
             switch count.counted {
             case .days(let days, let trips, let year):
                 return fact(topic, claim, label: "Days outside the US in \(year)", text: "\(days) \(days == 1 ? "day" : "days")", detail: trips > 1 ? "\(trips) trips" : nil)
-            case .trips(let trips, let since):
-                return fact(topic, claim, label: since.map { "Trips abroad since \($0)" } ?? "Trips abroad", text: "\(trips)")
+            case .trips(let trips, let period):
+                return fact(topic, claim, label: "Trips abroad\(period)", text: "\(trips)")
             }
         }
         return facts.first.map { VaultAnswer(main: $0, others: Array(facts.dropFirst().prefix(3))) }
@@ -332,7 +341,8 @@ private nonisolated struct VaultQuestion {
         guard let claim = claims.first else { return nil }
         let dates = claims.compactMap(\.date).sorted().map(\.display)
         let name = topic.name.components(separatedBy: " · ").last ?? topic.name
-        return fact(topic, claim, label: topic.id.contains("|vaccine|") ? "\(name) doses" : name, text: "\(claims.count)", detail: KnowledgeSpeech.list(dates))
+        let label = (topic.id.contains("|vaccine|") ? "\(name) doses" : name) + (question.year.map { " in \($0)" } ?? "")
+        return fact(topic, claim, label: label, text: "\(claims.count)", detail: KnowledgeSpeech.list(dates))
     }
 
     /// "Where did I live in 2021".
@@ -351,21 +361,17 @@ private nonisolated struct VaultQuestion {
 
     // MARK: Writing it
 
-    private func fact(_ topic: KnowledgeTopic) -> VaultFact? {
-        RuleAnswerer.picked(from: topic, question).map { fact(topic, $0) }
-    }
-
     private func fact(_ topic: KnowledgeTopic, _ claim: KnowledgeClaim, label: String? = nil, text: String? = nil, detail: String? = nil) -> VaultFact {
         let today = knowledge.today
         let isEdited = claim.source.kind == .addedByYou
         // A lease is the household's.
         let isShared = claim.source.kind == .lease || knowledge.people.count < 2
-        let label = label ?? Self.label(of: topic, claim, today: today)
+        let label = label ?? self.label(of: topic, claim)
         let isHidden = claim.value.isSensitive && text == nil
         let key = FactKey(rawValue: claim.field)
         let value = isHidden ? nil : text ?? Self.written(topic.behavior == .event && claim.value.text?.isEmpty != false ? claim.date?.display ?? "" : claim.value.text ?? claim.value.spoken)
         var fact = VaultFact(
-            id: "\(topic.id)#\(claim.id)", name: label, label: isShared ? label : "\(label) · \(topic.person)", text: value, detail: detail,
+            id: "\(topic.id)#\(claim.id)#\(claim.date?.iso ?? "")", name: label, label: isShared ? label : "\(label) · \(topic.person)", text: value, detail: detail,
             person: topic.person, source: claim.source,
             sourceLabel: isShared || isEdited ? claim.source.title : "\(claim.source.title) · \(topic.person)",
             field: claim.field, factID: claim.value.factID
@@ -381,7 +387,7 @@ private nonisolated struct VaultQuestion {
         let isEnd = key.map { [.expiryDate, .validUntil, .leaseEndDate, .admitUntil].contains($0) } ?? false
         if isEnd, let date {
             fact.detail = Self.away(date, from: today)
-        } else if topic.id.hasSuffix("|identity|dateOfBirth"), let date, date < today {
+        } else if topic.id.hasSuffix("|identity|dateOfBirth"), question.year == nil, let date, date < today {
             let years = today.year - date.year - ((today.month, today.day) < (date.month, date.day) ? 1 : 0)
             fact.detail = years == 1 ? "1 year old" : years > 1 ? "\(years) years old" : nil
         }
@@ -393,16 +399,31 @@ private nonisolated struct VaultQuestion {
         return fact
     }
 
+    /// The label, with which one it is: "Last trip abroad", "COVID-19, first on file", "Monthly rent in 2022".
+    private func label(of topic: KnowledgeTopic, _ claim: KnowledgeClaim) -> String {
+        let isFirst = RuleAnswerer.wantsFirst(topic, question) && question.year == nil
+        guard topic.behavior == .event else {
+            let label = Self.label(of: topic, claim, today: knowledge.today)
+            guard topic.behavior != .identity, FactKey(rawValue: claim.field)?.isDate != true else { return label }
+            if isFirst { return "\(label), first on file" }
+            return label + (claim.id == topic.current?.id ? "" : question.year.map { " in \($0)" } ?? "")
+        }
+        let isEarliest = isFirst && claim.date == topic.claims.last?.date, isLast = claim.date == topic.current?.date
+        if topic.id.contains("|vaccine|"), let vaccine = topic.name.components(separatedBy: " · ").last {
+            return isEarliest ? "\(vaccine), first on file" : isLast ? "\(vaccine), last dose" : "\(vaccine) dose"
+        }
+        let name = KnowledgeSpeech.topicName(topic)
+        return isEarliest ? "First \(name) on file" : isLast ? "Last \(name)" : name.capitalizedFirst
+    }
+
     /// "Passport number", "Lease ends", "Rent", "Mother’s maiden name".
     private static func label(of topic: KnowledgeTopic, _ claim: KnowledgeClaim, today: SimpleDate) -> String {
         let parts = topic.name.components(separatedBy: " · ")
         guard parts.count > 1, let last = parts.last else { return topic.name }
         let group = parts[0]
-        if topic.id.contains("|vaccine|") { return "\(last), last dose" }
         switch topic.behavior {
-        case .event: return last == "Trips abroad" ? "Last trip abroad" : last
         case .identity, .state: return "\(group.possessive) \(last.prefix(1).lowercased())\(last.dropFirst())"
-        case .credential: break
+        case .credential, .event: break
         }
         let isPast = claim.value.text.flatMap(KnowledgeText.date).map { $0 < today } ?? false
         switch FactKey(rawValue: claim.field) {

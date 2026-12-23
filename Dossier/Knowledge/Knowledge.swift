@@ -93,6 +93,8 @@ nonisolated struct KnowledgeSource: Sendable, Hashable, Codable {
     var kind: DocumentKind
     /// The country of a passport, or the one in the title of a visa, by the names people use for it: "China Chinese CHN".
     var country: String?
+    /// The year it's known by: the one a tax form is for, the one in its title, or the one it starts in.
+    var year: Int?
 
     /// Whether it's a US paper. A passport has to say so. The rest are, unless they name another country.
     var isUS: Bool { country.map { $0.contains("USA") } ?? (kind != .passport) }

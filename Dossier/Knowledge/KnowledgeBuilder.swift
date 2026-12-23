@@ -87,7 +87,7 @@ nonisolated enum KnowledgeBuilder {
         var trips: [KnowledgeTrip] = []
         var windows: [String: Window] = [:]
         var notes: [String: String] = [:]
-        var countries: [String: String] = [:]
+        var sources: [String: KnowledgeSource] = [:]
         /// The documents that aren't in use any more.
         var ended: Set<String> = []
 
@@ -105,7 +105,7 @@ nonisolated enum KnowledgeBuilder {
         mutating func run() {
             for document in documents {
                 windows[document.id] = baseWindow(document)
-                countries[document.id] = country(of: document)
+                sources[document.id] = KnowledgeSource(documentID: document.id, title: document.title, kind: document.kind, country: country(of: document), year: year(of: document))
             }
             applyAmendments()
             findEnded()
@@ -136,10 +136,24 @@ nonisolated enum KnowledgeBuilder {
                     KnowledgeBuilder.documentDateLabels.contains { entry.label.lowercased().contains($0) }
                 }.flatMap { $0.value.text.flatMap(KnowledgeText.date) }
             }
-            if asOf == nil, let year = document.entries.first(where: { $0.label.lowercased().contains("tax year") })?.value.text.flatMap({ Int($0.prefix(4)) }) {
+            if asOf == nil, let year = taxYear(document) {
                 asOf = SimpleDate(year: year + 1, month: 1, day: 31)
             }
             return Window(start: start, end: end, asOf: asOf)
+        }
+
+        func taxYear(_ document: KnowledgeDocument) -> Int? {
+            document.entries.first { $0.label.lowercased().contains("tax year") }?.value.text.flatMap { Int($0.prefix(4)) }
+        }
+
+        func year(of document: KnowledgeDocument) -> Int? {
+            let window = windows[document.id] ?? Window()
+            let named = KnowledgeText.words(document.title).compactMap { Int($0) }.first { year in
+                // "2020 Main St" on a lease from 2025 isn't one.
+                guard let start = window.start, let end = window.end else { return (1900...2100).contains(year) }
+                return start.year <= year && year <= end.year
+            }
+            return taxYear(document) ?? named ?? (window.start ?? window.asOf)?.year
         }
 
         /// The day of the entry that an I-94 is for.
@@ -153,7 +167,7 @@ nonisolated enum KnowledgeBuilder {
             let entries = documents.map { document in
                 let window = windows[document.id], person = person(of: document)
                 let series = DocumentLifecycle.series(
-                    kind: document.kind, person: person, nationality: countries[document.id] ?? document.fields[.nationality]?.text, address: document.fields[.address]?.text
+                    kind: document.kind, person: person, nationality: sources[document.id]?.country ?? document.fields[.nationality]?.text, address: document.fields[.address]?.text
                 )
                 // The I-94 of your last entry is the one that counts.
                 return DocumentLifecycle.Entry(id: document.id, series: document.kind == .i94 ? "\(person)|i94" : series, from: window?.start, until: window?.end,
@@ -287,7 +301,7 @@ nonisolated enum KnowledgeBuilder {
             // A lease's values carry its address, so "the rent at Pine Ave" finds that lease's rent.
             let label = document.kind == .lease ? document.fields[.address]?.text ?? label : label
             return KnowledgeClaim(
-                value: value, field: field, source: KnowledgeSource(documentID: document.id, title: document.title, kind: document.kind, country: countries[document.id]),
+                value: value, field: field, source: sources[document.id] ?? KnowledgeSource(documentID: document.id, title: document.title, kind: document.kind),
                 date: date ?? window?.asOf ?? window?.start, validFrom: window?.start, validUntil: window?.end, label: label, isEnded: ended.contains(document.id)
             )
         }
@@ -674,7 +688,7 @@ nonisolated enum KnowledgeBuilder {
                 topics.append(KnowledgeTopic(
                     id: "\(person)|travel|arrival", person: person, name: "Travel · Last entry to the US", behavior: .event,
                     current: last, others: Array(arrivals.dropFirst()),
-                    terms: KnowledgeTerms.terms(person: person, group: "Travel", label: "last entry entered arrived arrival came back returned us united states", key: nil, value: .plain(""))
+                    terms: KnowledgeTerms.terms(person: person, group: "Travel", label: "when last entry enter entered arrived arrival came back returned us united states", key: nil, value: .plain(""))
                 ))
             }
             let departures = unique.filter { !$0.isArrival }.reversed().map { row in

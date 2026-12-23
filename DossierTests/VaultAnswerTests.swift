@@ -140,6 +140,32 @@ struct VaultAnswerTests {
         #expect(VaultAnswer.documents(named: "US visa", in: knowledge) == ["us"] && VaultAnswer.documents(named: "chinese passport", in: knowledge) == ["old", "chinese"])
     }
 
+    /// The label says the year, or that it's the first one: the document may not.
+    @Test func aYearAsksForThatYear() throws {
+        #expect(answer("rent in 2021") == "Monthly rent in 2021 = $2,150.00")
+        #expect(answer("my passport number in 2012") == "Passport number in 2012 · Anna = PX1938457")
+        #expect(answer("how many covid shots in 2021") == "COVID-19 doses in 2021 · Anna = 2")
+        #expect(answer("how many trips in 2024") == "Trips abroad in 2024 · Anna = 1")
+        let doses = try #require(VaultAnswer.find("covid shots in 2021", in: knowledge)).facts
+        #expect(doses.map(\.label) == ["COVID-19 dose · Anna", "COVID-19 dose · Anna"] && doses[0].id != doses[1].id)
+        #expect(documents("my 2025 W-2") == ["anna-w2-2025"] && documents("my 2023 W-2").isEmpty)
+        #expect(documents("2019 passport") == ["anna-passport-2019"])
+        #expect(try #require(VaultAnswer.find("how old was emma in 2023", in: knowledge)).main.detail == nil, "Her age is today's")
+        for text in ["wages 2024", "my address in 2012", "flu shot 2024", "rent 2010", "rent from 2021 to 2024", "which documents expired in 2024"] { #expect(answer(text) == nil, "\(text)") }
+    }
+
+    @Test func theFirstIsTheEarliestOnFile() throws {
+        #expect(answer("when did I first enter the US") == "First entry to the US on file · Anna = 2 Oct 2019 · SEA")
+        #expect(answer("my first trip abroad") == "First trip abroad on file · Anna = 12 Jun 2021 · SEA")
+        #expect(answer("last trip abroad") == "Last trip abroad · Anna = 10 Mar 2025 · PDX")
+        #expect(answer("first covid shot")?.hasPrefix("COVID-19, first on file · Anna = 10 Apr 2021") == true)
+        let passport = try #require(VaultAnswer.find("my first passport number", in: knowledge))
+        #expect(passport.facts.map(Self.written) == ["Passport number, first on file · Anna = PX1938457"], "Without today's")
+        #expect(answer("my first name") == "Given names · Anna = ANNA MARIA")
+        #expect(answer("first") == nil && answer("my first husband's birthday") == nil)
+        #expect(answer("when does my I-94") == nil, "While you type")
+    }
+
     /// Every question about the household: the right answer, or none.
     @Test func neverAnswersASampleQuestionWrong() throws {
         var unanswered: [String] = []
