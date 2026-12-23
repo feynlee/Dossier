@@ -1,4 +1,41 @@
-# Report from the Mac (not for merge)
+# Report from the Mac
+
+## Paid unlock, folded deck and 35 bug fixes (22 December 2026, app code `5b3fdb7`)
+
+Simulator: iPhone 17, iOS 27. Sample data only.
+
+**Tests**
+
+| What | Result |
+|---|---|
+| Build, Debug | 0 errors, 0 warnings |
+| Unit tests, on `5b3fdb7` | 535 passed, 0 failed, 3 evaluation suites skipped by design |
+| UI tests, one full run on `ff68883` | 23 passed, 1 failed (`testCardsStayPutWhileReading`), 4 speed tests skipped |
+| UI tests after the later fixes | RereadingTapTests 3 of 3, SearchAnswerTests 2 of 2, 4 search tests of VaultNavigationTests passed. The other UI tests did not run again. |
+
+**Purchase, with Xcode's local store**: price, purchase, new launch, refund, Ask to Buy, failed purchase, no connection and restore pass (`PurchaseTests`, 7 tests). Two UI tests tap through the app. Not tested: Apple's payment sheet (the tests turn it off), the scheme's Run in Xcode, a sandbox purchase, Family Sharing between two accounts.
+
+**Changes**
+
+- `530a462` The first store file served no product: the request went to Apple's sandbox. The file now has the format of the other apps. Shared scheme "Dossier" uses it for Run. It is only in the test bundle.
+- `91d29ba` The price shows whole with very large text. A typed-in address does not use up a free document. No "if you don't buy" after the purchase. Chevron in Settings.
+- `ff68883` Cards stay solid while the deck folds. With Reduce Motion the deck folds without a movement (this part was not filmed).
+- `dd0bd60` When Dossier reads a file again on its own and finds nothing, it keeps what it read before. This is an older fault: an expired EAD card lost its date and came back as a card in use.
+- `5b3fdb7` The views of the search are made once before the first pull.
+
+**By hand**: the Read Again sheet scrolls (large text). Three fast flicks to the top did not open the search. Folding: a new frame about every 16 ms, one gap of 35 ms.
+
+**First pull after a launch** (optimized build, first frame after the lift, 9 launches each): 82 ms before, 65 ms with the change (median); slowest 797 ms before, 132 ms after. The first keyboard still takes 410–780 ms in most launches, right after the field is in its place. That is not changed.
+
+**Launch to first frame** (optimized, versions measured in turn, median without launches over 700 ms): old look `059fff0` 444 ms, new look `6c8cd75` 445 ms, now 455 ms. An earlier round gave 430 ms for the old look and 463 ms for the version with the merge. The "50–90 ms slower" from before was mostly the Mac.
+
+**iPhone 17**: Debug build installed over the existing app. It was not opened by me. The free limit is off in it.
+
+Pictures: `unlimited-light`, `unlimited-dark`, `unlimited-large-text`, `deck-folded`, `deck-fold-motion`.
+
+---
+
+## Before: Report from the Mac (not for merge)
 
 ## Newest: 22 December, evening (version `6c8cd75`)
 
