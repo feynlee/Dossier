@@ -298,6 +298,8 @@ struct Placed: ViewModifier {
     func body(content: Content) -> some View {
         let place = now
         content
+            // What fades in would also move from how it looked before: the front of a folder would come up again.
+            .transaction(value: isMoved) { if reduceMotion { $0.animation = nil } }
             .scaleEffect(place.scale, anchor: .topLeading)
             .rotationEffect(.degrees(place.angle), anchor: .topLeading)
             .offset(x: place.x, y: place.y)
