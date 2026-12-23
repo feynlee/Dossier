@@ -18,6 +18,9 @@ struct FolderInStack: View {
     let isAside: Bool
     /// It leaves this much later than the one you tapped.
     let delay: Double
+    /// Its place among the folders.
+    let index: Int
+    let drag: StackDrag
     let metrics: VaultMetrics
     let stage: VaultStage
     let actions: VaultActions
@@ -43,7 +46,7 @@ struct FolderInStack: View {
             }
             FolderFront(
                 folder: folder, lines: lines, height: closed, fall: FrontFall(fallen: fall, rest: restY - place.y, isOpen: isOpen, stage: stage),
-                isOpen: isOpen, isTargeted: isTargeted,
+                isOpen: isOpen, isTargeted: isTargeted, index: index, drag: drag,
                 style: style, metrics: metrics, stage: stage, actions: actions
             )
             if isMade {
@@ -52,6 +55,7 @@ struct FolderInStack: View {
             }
         }
         .frame(width: metrics.folderWidth, height: height, alignment: .topLeading)
+        .modifier(Dragged(isDragged: drag.item == folder.category, drag: drag))
         .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
         .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
         .dropDestination(for: String.self) { items, _ in
@@ -89,6 +93,8 @@ private struct FolderFront: View {
     let fall: FrontFall
     let isOpen: Bool
     let isTargeted: Bool
+    let index: Int
+    let drag: StackDrag
     let style: CategoryStyle
     let metrics: VaultMetrics
     let stage: VaultStage
@@ -111,12 +117,22 @@ private struct FolderFront: View {
                     label
                 }
             }
-            .buttonStyle(PressedFolder())
+            .buttonStyle(FolderButton())
+            .gesture(HoldAndDrag { drag.drag(folder.category, by: $0) } onEnded: { drag.end() })
             .allowsHitTesting(!isOpen)
             .contentShape(.accessibility, spokenArea)
             .accessibilityLabel(spoken)
             .accessibilityAddTraits(isOpen ? .isHeader : [])
             .accessibilityRemoveTraits(isOpen ? .isButton : [])
+            .accessibilityHint(isOpen ? "" : "Opens the folder. Touch and hold, then drag, to move it.")
+            .accessibilityActions {
+                if !isOpen, drag.canMove(index, by: -1) {
+                    Button("Move up") { drag.move(index, by: -1) }
+                }
+                if !isOpen, drag.canMove(index, by: 1) {
+                    Button("Move down") { drag.move(index, by: 1) }
+                }
+            }
             .accessibilityAction(.escape) { stage.back() }
             .accessibilityIdentifier("category \(folder.category)")
             if !lines.isEmpty {
@@ -265,12 +281,12 @@ private struct Pill: View {
     }
 }
 
-/// A folder gets a little darker under your finger.
-private struct PressedFolder: ButtonStyle {
+/// A tap opens the folder. The button styles of the system keep the touch, and then a hold couldn't lift the folder.
+private struct FolderButton: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .brightness(configuration.isPressed ? -0.05 : 0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .contentShape(Rectangle())
+            .onTapGesture { configuration.trigger() }
     }
 }
 

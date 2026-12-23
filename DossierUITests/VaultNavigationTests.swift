@@ -9,10 +9,8 @@ final class VaultNavigationTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-SampleVault"]
         app.launch()
-        // Personal is the first tab, so Dossier opens on it.
-        XCTAssertTrue(app.navigationBars["Personal"].waitForExistence(timeout: 15), "Personal didn't open first")
-        app.tabBars.buttons["Vault"].tap()
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "The Vault didn't open")
+        // The Vault is the first tab, so Dossier opens on it.
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 15), "The Vault didn't open first")
     }
 
     private let passport = "Li · Passport · 2019-03-14 to 2029-03-14"
@@ -136,6 +134,35 @@ final class VaultNavigationTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5) && card.isHittable, "The card isn't back in the deck")
     }
 
+    func testDraggingAFolderReordersTheFolders() {
+        let folders = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'category '"))
+        XCTAssertTrue(folders.firstMatch.waitForExistence(timeout: 5), "No folders")
+        func order() -> [String] { folders.allElementsBoundByIndex.sorted { $0.frame.minY < $1.frame.minY }.map(\.identifier) }
+        let before = order()
+        XCTAssertGreaterThan(before.count, 2)
+        let first = app.buttons[before[0]], name = first.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 30))
+
+        // A hold without a move changes nothing, and doesn't open the folder.
+        name.press(forDuration: 0.8)
+        XCTAssertFalse(app.buttons["back"].waitForExistence(timeout: 1), "A hold opened the folder")
+        XCTAssertEqual(order(), before)
+
+        name.press(forDuration: 0.6, thenDragTo: name.withOffset(CGVector(dx: 0, dy: 62)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let expected = [before[1], before[0]] + before.dropFirst(2), end = Date().addingTimeInterval(4)
+        while Date() < end, order() != expected { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertEqual(order(), expected, "The folder didn't go under the next one")
+        keepScreenshot("Folders reordered")
+
+        // A tap still opens it, and the order is there after a new launch.
+        app.buttons[before[0]].coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 30)).tap()
+        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "The folder didn't open")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(folders.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertEqual(order(), expected, "The new order wasn't kept")
+        name.press(forDuration: 0.6, thenDragTo: name.withOffset(CGVector(dx: 0, dy: 62)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
     func testDraggingACardReordersTheDeck() {
         // The sample vault has one Key document in use: pin the medical exam too.
         app.buttons["More"].tap()
@@ -253,9 +280,9 @@ final class VaultNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Personal"].waitForExistence(timeout: 5), "Back didn't return to Personal")
     }
 
-    func testPersonalTabIsFirstAndCopies() {
+    func testTheVaultIsTheFirstTabAndPersonalCopies() {
         let tabs = app.tabBars.buttons.allElementsBoundByIndex.map(\.label)
-        XCTAssertEqual(tabs.first, "Personal", "Personal isn't the first tab: \(tabs)")
+        XCTAssertEqual(Array(tabs.prefix(2)), ["Vault", "Personal"], "The tabs are in another order: \(tabs)")
         app.tabBars.buttons["Personal"].tap()
         XCTAssertTrue(app.navigationBars["Personal"].waitForExistence(timeout: 5))
 
