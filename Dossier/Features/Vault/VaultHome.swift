@@ -18,6 +18,8 @@ struct VaultHome: View {
     @State private var isSpringingBack = false
     @State private var arrivals = Arrivals()
     @State private var isOnScreen = false
+    /// The views of the search are made once, unseen, while the Vault lies still. The first pull then doesn't wait for it.
+    @State private var isWarmingUp = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -32,8 +34,10 @@ struct VaultHome: View {
         // The keyboard makes the space smaller. The Vault keeps its size, and stays at the top.
         // Without a smallest size, this frame would be as high as the Vault.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .background { if isWarmingUp { SearchWarmUp(search: search) } }
         .background(Color(.systemGroupedBackground))
         .ignoresSafeArea()
+        .task { await warmUp() }
         .onAppear {
             isOnScreen = true
             // The first frame goes to the screen right after this.
@@ -128,6 +132,15 @@ struct VaultHome: View {
     /// The return key opens the document when there is only one.
     private func openOnlyResult() {
         if let found = search.found, found.count == 1, let only = found.first { actions.open(.document(only), in: library, stage: stage) }
+    }
+
+    /// Not while you do something: it takes a few frames.
+    private func warmUp() async {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, !pull.isHeld, !search.isOpen, !stage.isOpen else { return }
+        isWarmingUp = true
+        try? await Task.sleep(for: .milliseconds(300))
+        isWarmingUp = false
     }
 
     // MARK: Pictures
@@ -409,5 +422,20 @@ struct ArrivingPaper: View {
                 try? await Task.sleep(for: .milliseconds(200))
                 arrivals.end(arrival)
             }
+    }
+}
+
+/// What a pull shows, once and unseen.
+private struct SearchWarmUp: View {
+    let search: VaultSearch
+
+    var body: some View {
+        VStack {
+            SearchTop(search: search, left: 0) { _ in }
+            Button {} label: { Label("Cancel", systemImage: "xmark") }.glassCircle()
+        }
+        .opacity(0.001)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
