@@ -443,6 +443,8 @@
 
     // This frame, so that a message meant for another one is left alone.
     const me = Math.random().toString(36).slice(2);
+    // Values go only where nobody can read them on the way: never into a page that came without encryption.
+    const isSafe = window.isSecureContext;
     const isFrame = window !== window.top;
     const site = location.hostname.toLowerCase();
     // The page in the address bar, and its site. It's another one when this page is in a frame.
@@ -525,7 +527,7 @@
         isWriting = true;
         try {
             // The site can hide this frame while Face ID shows.
-            if (!(await isShown())) return 0;
+            if (!isSafe || !(await isShown())) return 0;
             // What it wrote for the last person goes out first. What you typed stays.
             if (filledFor !== undefined && filledFor !== whose) undoAll();
             filledFor = whose;
@@ -545,6 +547,7 @@
     // Face ID on the native side, then the values go into the page. Nothing is written before that. `quiet` never
     // shows Face ID: it's for fields that come up while the ones you asked for are filled.
     const reveal = async (picks, { quiet = false, onValues } = {}) => {
+        if (!isSafe) return { filled: 0, error: 'insecure' };
         const since = switches, whose = person, reason = `Fill ${picks.length === 1 ? lower(picks[0].label) : picks.length + ' fields'}${forWhom(whose)} on ${page}`;
         const reply = await ask({ type: 'reveal', fields, picks: picks.map(({ token, entry }) => ({ token, entry })), person: whose || undefined, reason, quiet });
         if (reply.error) return { filled: 0, error: reply.error, detail: reply.detail || '' };
@@ -1014,8 +1017,7 @@
     // Offers to fill the page, when it has a form. Dossier's native side is asked only about new fields.
     const check = async () => {
         if (document.hidden || state !== 'ready' || isWriting || !document.body) return;
-        // Values go only where nobody can read them on the way.
-        if (!window.isSecureContext || isGone) return;
+        if (!isSafe || isGone) return;
         const isNew = lookForForm();
         if (isForm && isNew) await refresh();
         const found = isForm && !problem ? openMatches() : [];
@@ -1031,7 +1033,7 @@
 
     // Only what you do counts, not the events that go with a value Dossier or the site writes.
     const onFocus = async ({ target: el, isTrusted }) => {
-        if (!isTrusted || !el.matches || !el.matches(FIELDS)) return;
+        if (!isSafe || !isTrusted || !el.matches || !el.matches(FIELDS)) return;
         focused = el;
         const isYours = Date.now() - touched < 1000;
         if (isYours) entered = el;
@@ -1079,6 +1081,7 @@
         // What's on the page and what Dossier has for it, for the popup. It asks again, because you may have changed
         // what you share since.
         scan: async ({ isPart }) => {
+            if (!isSafe) return { id: me, page, problem: 'insecure', people: [], parts: [] };
             asked = '';
             await refresh();
             const part = { frame: 0, id: me, site, person, fields, matches: Array.from(matches.values()).map((m) => ({ ...m, filled: !isBlank(find(m.token)) })) };

@@ -174,6 +174,7 @@ async function load() {
     }
     $('site').textContent = page.page;
     if (page.problem === 'noValues') { say('Open Dossier once, so it can share your values with Safari.'); return; }
+    if (page.problem === 'insecure') { say('This page isn’t encrypted, so others could read what you enter. Dossier doesn’t fill it.'); return; }
     if (page.problem) { say('Dossier didn’t answer. Close this panel and try again.'); return; }
     showPeople();
     rows = page.parts.flatMap(rowsOf);

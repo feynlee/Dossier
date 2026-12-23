@@ -131,6 +131,29 @@ for (const name of ['login', 'search', 'article']) test(`Stays away from pages w
     same([await drawn(page), native.log.length], [[], 0], 'Nothing on the page, and Dossier isn’t asked');
 });
 
+test('Fills nothing on a page without encryption, and the popup says why', async ({ page }) => {
+    const body = await readFile(path.join(root, 'Tools/safari/pages/focus.html'), 'utf8');
+    // Pages on localhost count as encrypted, so this one comes from elsewhere.
+    await page.route('http://plain.example/**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body }));
+    await page.goto('http://plain.example/');
+    ok(!(await page.evaluate(() => window.isSecureContext)), 'The page has no encryption');
+    const empty = await valuesOf(page);
+    await page.tap('#a');
+    await pause(1200);
+    same(await drawn(page), [], 'No button and no list');
+    const popup = await openPopup(page);
+    ok(await until(() => popup.evaluate(() => /isn’t encrypted/.test(document.getElementById('message').textContent))), 'The popup says why');
+    same(await popup.evaluate(() => [document.querySelectorAll('li').length, document.getElementById('actions').hidden]), [0, true], 'And offers nothing');
+    await popup.close();
+    // A fill that comes all the same, for a field that the script knows.
+    await worker.evaluate(async (url) => {
+        const { id } = (await chrome.tabs.query({})).find((t) => t.url === url), send = (message) => chrome.tabs.sendMessage(id, { to: 'page', ...message }, { frameId: 0 });
+        await send({ type: 'person' });
+        await send({ type: 'write', items: [{ token: 'd1', candidates: ['ANNA'] }] });
+    }, page.url());
+    same([await valuesOf(page), native.sent('reveal').length], [empty, 0], 'Nothing is written or asked for');
+});
+
 test('Picks the choice that says the same, and not the opposite', async ({ page, open }) => {
     await open('focus.html');
     await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<p><label>Marital status <select id="m"><option></option><option>Never married</option><option>Currently married</option></select></label></p>'));
