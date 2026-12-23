@@ -56,14 +56,17 @@ nonisolated struct FolderEdge: Shape {
     }
 }
 
-/// What you can see of the inside of a folder: everything in its outline, and while it's closed also the edges of the
-/// papers that stick out on top.
+/// What you can see of the inside of a folder. While it's closed: everything in its outline, and the edges of the papers
+/// that stick out on top. While it's open: everything below its tab, which only has the folder's color.
 nonisolated struct FolderOpening: Shape {
     var height: CGFloat
     /// How far you see above the lower part of the outline.
     var lift: CGFloat
 
     static let closedLift: CGFloat = 40
+    /// Below the tab's curve. Each view is cut on its own, so what scrolls away under the folder's name would show there
+    /// as a thin line.
+    static let openLift: CGFloat = -1
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(height, lift) }
@@ -72,8 +75,9 @@ nonisolated struct FolderOpening: Shape {
 
     func path(in rect: CGRect) -> Path {
         var path = FolderShape(height: height).path(in: rect)
-        let top = CGRect(x: 0, y: FolderShape.step - lift, width: rect.width, height: lift + 60)
-        path.addPath(Path(roundedRect: top, cornerRadius: 20))
+        let top = FolderShape.step - lift
+        guard lift >= 0 else { return path.intersection(Path(CGRect(x: 0, y: top, width: rect.width, height: height))) }
+        path.addPath(Path(roundedRect: CGRect(x: 0, y: top, width: rect.width, height: lift + 60), cornerRadius: 20))
         return path
     }
 }
