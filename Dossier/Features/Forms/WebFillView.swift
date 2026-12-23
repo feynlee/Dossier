@@ -118,7 +118,7 @@ struct WebFillView: View {
     @State private var note: WebFillNote?
     @State private var review: WebFillPlan?
     /// What you chose in the review. It goes in once the sheet is gone, so you see it happen.
-    @State private var chosen: (items: [WebFillItem], files: [String: URL])?
+    @State private var chosen: (items: [WebFillItem], files: [String: URL], page: Int)?
     @State private var fills = 0
     @State private var savingPage: Data?
     @State private var answer = ""
@@ -193,7 +193,7 @@ struct WebFillView: View {
         }
         .sheet(item: $review, onDismiss: fillChosen) { plan in
             WebFillReview(plan: plan, catalog: catalog) { items, files in
-                chosen = (items, files)
+                chosen = (items, files, plan.page)
                 review = nil
             }
         }
@@ -384,7 +384,11 @@ struct WebFillView: View {
     private func fillChosen() {
         guard let chosen else { return }
         self.chosen = nil
-        Task { show(WebFillNote(await session.fill(chosen.items, attaching: chosen.files, from: catalog), for: other)) }
+        guard chosen.page == session.page else {
+            show(WebFillNote("The page has changed, so nothing was filled", symbol: "exclamationmark.circle"))
+            return
+        }
+        Task { show(WebFillNote(await session.fill(chosen.items, attaching: chosen.files, on: chosen.page, from: catalog), for: other)) }
     }
 
     private func undo() async {

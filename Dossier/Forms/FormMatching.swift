@@ -227,7 +227,11 @@ nonisolated enum FormMatcher {
 
     // MARK: Whose value
 
-    enum Owner: Equatable { case you, relative(Relation), someoneElse }
+    enum Owner: Equatable {
+        case you, relative(Relation), someoneElse
+        /// Your work, or a company or a place.
+        case something
+    }
 
     /// People with names, phones and addresses of their own. Fields about them never get yours.
     private static let others = [
@@ -235,7 +239,8 @@ nonisolated enum FormMatcher {
         "preparer", "interpreter", "translator", "sponsor", "guarantor", "cosigner", "co signer", "co applicant", "coapplicant", "joint applicant",
         "co borrower", "roommate", "occupant", "physician", "point of contact", "poc", "contact person", "witness", "notary", "travel companion",
         "assisting you", "other person", "card holder", "cardholder", "account holder", "policy holder", "policyholder", "subscriber", "insured", "representative",
-        "inviting", "inviter", "invited by", "next of kin", "caregiver", "recipient",
+        "inviting", "inviter", "invited by", "next of kin", "caregiver", "recipient", "household member", "responsible party", "deceased", "decedent",
+        "secondary contact", "alternate contact", "alternative contact",
         // Not the name you go by.
         "other name", "name used", "alias", "aliases", "also known as", "maiden name", "former name", "previous name",
         // Homes before and after a move. Which one Dossier knows depends on the day.
@@ -252,33 +257,36 @@ nonisolated enum FormMatcher {
     /// Also about someone else in a field's own words, but not in a heading, which can be the site's own name.
     private static let places = [
         "school", "university", "college", "hospital", "clinic", "doctor", "dentist", "pharmacy", "hotel", "agency", "agent", "insur*", "host", "airline", "accountant",
-        "broker", "realtor",
+        "broker", "realtor", "provider", "pcp", "vet", "veterinarian", "coach",
     ]
     private static let placeWords = filler.union([
-        "high", "middle", "elementary", "graduate", "undergraduate", "last", "current", "attended", "primary", "secondary", "care", "health", "medical", "name", "address",
-        "information", "details", "contact", "1", "2", "3",
+        "high", "middle", "elementary", "graduate", "undergraduate", "last", "current", "attended", "primary", "secondary", "care", "health", "healthcare", "medical", "name",
+        "address", "information", "details", "contact", "preferred", "referring", "1", "2", "3",
     ])
 
     private static func owner(of reading: Reading) -> Owner {
         if let relation = relation(in: reading.all) { return .relative(relation) }
-        if [others, things, kin, places].contains(where: reading.all.hasAny) || isAnother(reading.all) { return .someoneElse }
+        if reading.all.hasAny(others + kin) || isAnother(reading.all) { return .someoneElse }
+        var isSomething = reading.all.hasAny(things + places)
         // "Your email", also when it's under "Refer a friend".
-        if Words(reading.field.label).hasAny(["your", "my"]) { return .you }
+        if !isSomething, Words(reading.field.label).hasAny(["your", "my"]) { return .you }
         // The nearest title that says so: "Name" under "Emergency contact".
         for title in reading.titles {
             if title.hasAny(others) || isAnother(title) { return .someoneElse }
             if isFormTitle(title) {
                 // Above it is only the site's name. In "Spouse visa application" you're the spouse; in "Child
                 // enrollment form", who knows.
-                return (relation(in: title) == nil && !title.hasAny(kin)) || title.has("visa") ? .you : .someoneElse
+                guard (relation(in: title) == nil && !title.hasAny(kin)) || title.has("visa") else { return .someoneElse }
+                break
             }
-            if title.hasAny(things) || title.hasAny(past) || isPlace(title) { return .someoneElse }
-            if let relation = relation(in: title) { return .relative(relation) }
+            // The titles above it can still say whose: "Employment — Co-applicant".
+            if title.hasAny(things + past) || isPlace(title) { isSomething = true; continue }
+            if let relation = relation(in: title) { return isSomething ? .someoneElse : .relative(relation) }
             // Some forms ask how you see yourself. Those answers are yours to give.
             if title.hasAny(kin + ["voluntary", "self identification", "equal opportunity"]) { return .someoneElse }
-            if title.hasAny(["you", "your", "yourself", "applicant", "personal", "my"]) { return .you }
+            if title.hasAny(["you", "your", "yourself", "applicant", "personal", "my"]) { break }
         }
-        return .you
+        return isSomething ? .something : .you
     }
 
     /// "Rental application", "Pet registration": what the form is for, and not whose details it asks.
@@ -517,13 +525,15 @@ nonisolated enum FormMatcher {
 
     /// The slot for a kind of value, given whose and which list.
     private static func ruleSlot(_ field: FieldDescriptor, reading: Reading, slots: Set<String>) -> String? {
-        let owner = owner(of: reading)
+        let owner = owner(of: reading), kind = kind(of: reading)
         // Your employer or emergency contact may be among your details, named as the field names it.
-        if owner == .someoneElse {
-            return reading.asked.has("current company") ? known("you.detail.employer", in: slots)
-                : detailSlot(reading.asked, prefix: "you.detail.", slots: slots.filter { SafariSharing.kind(ofSlot: $0) != .address })
+        if owner == .something || owner == .someoneElse {
+            let details = slots.filter { SafariSharing.kind(ofSlot: $0) != .address }
+            if owner == .someoneElse { return detailSlot(reading.asked, prefix: "you.detail.", slots: details, isTheirs: true) }
+            // Under "Insurance", the Social Security number can be the policy holder's.
+            if kind == "ssn" { return nil }
+            return reading.asked.has("current company") ? known("you.detail.employer", in: slots) : detailSlot(reading.asked, prefix: "you.detail.", slots: details)
         }
-        let kind = kind(of: reading)
         let stay = kind == nil ? stay(reading.label) : nil
         if case .relative(let relation) = owner {
             let prefix = "family.\(relation.rawValue)"
@@ -602,8 +612,9 @@ nonisolated enum FormMatcher {
         return names.map { slot[..<dot.upperBound] + $0 }.first(where: slots.contains)
     }
 
-    /// A detail you or a relative has, such as "Height" or "Occupation", named by the field.
-    private static func detailSlot(_ words: Words, prefix: String, slots: Set<String>) -> String? {
+    /// A detail you or a relative has, such as "Height" or "Occupation", named by the field. In a field about someone
+    /// else (`isTheirs`) only one about them, such as "Emergency contact".
+    private static func detailSlot(_ words: Words, prefix: String, slots: Set<String>, isTheirs: Bool = false) -> String? {
         // "Employer address" isn't your employer, and "Work phone" isn't your phone.
         let more: Set<String> = [
             "address", "street", "city", "state", "zip", "postal", "country", "phone", "telephone", "mobile", "fax", "email", "date", "from", "to", "start", "end", "since",
@@ -615,8 +626,10 @@ nonisolated enum FormMatcher {
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }
             .first { slot in
                 let named = slot.dropFirst(prefix.count).split(separator: "-").map(String.init)
-                guard !named.isEmpty, named.allSatisfy({ words.has($0 + "*") }) else { return false }
+                guard !named.isEmpty, named.allSatisfy({ words.has($0 + "*") }), !isTheirs || Words(named.joined(separator: " ")).hasAny(others + kin) else { return false }
                 let rest = words.list.filter { word in !named.contains { word.hasPrefix($0) } }
+                // "Emergency contact’s occupation" isn't your emergency contact.
+                if isTheirs { return rest.allSatisfy(filler.union(["name", "full", "person"]).contains) }
                 // A phone or email is yours only when the field says nothing more.
                 return SafariSharing.kind(ofSlot: slot) == .address ? rest.allSatisfy(filler.union(["number", "no", "address"]).contains) : !rest.contains(where: more.contains)
             }
@@ -628,6 +641,8 @@ nonisolated enum FormMatcher {
         let isDate = ["dateOfBirth", "issueDate", "expiryDate", "from", "to", "departure", "return", "date"].contains(last) || last.contains("date")
         let isName = last.lowercased().hasSuffix("name") || last == "givenNames"
         let isDetail = slot.contains(".detail.") && SafariSharing.kind(ofSlot: slot) != .address && !last.hasPrefix("social-security")
+        // "Last, First, Middle": your names are only here the other way round.
+        if isName, [field.label, field.placeholder ?? ""].contains(where: isLastNameFirst) { return false }
         switch field.inputType {
         case "date", "month": return isDate
         case "radio": return last == "sex" || isDetail
@@ -641,6 +656,11 @@ nonisolated enum FormMatcher {
         // "+46 Sweden": the code before a phone number.
         if ["country", "nationality"].contains(last), field.options.filter({ $0.contains("+") }).count * 2 > field.options.count { return false }
         return ["sex", "state", "country", "nationality", "countryOfBirth", "issuingCountry", "city", "cityOfBirth", "placeOfBirth", "destination"].contains(last) || isDetail
+    }
+
+    /// "Last, First", "Surname, given names", "Family name first".
+    private static func isLastNameFirst(_ text: String) -> Bool {
+        Words(text).text.range(of: " (last|sur|family) ?(names?)?( and)? (first|given|fore)", options: .regularExpression) != nil
     }
 
     // MARK: Parts of a value
@@ -737,8 +757,11 @@ nonisolated enum FormMatcher {
             if first.slot.contains(".detail."), lengths == [3, 3, 4] || lengths == [3, 2, 4] {
                 parts = [.first, .middle, .last]
             } else if lengths == [2, 2, 4], first.part == nil, matches[boxes[1].id]?.part == nil {
-                let order = boxes.lazy.compactMap { DateFormat(text: $0.placeholder ?? "") ?? DateFormat(text: $0.label) }.first ?? DateFormat(text: boxes[0].context)
+                let hints = boxes.map { $0.placeholder ?? "" }.joined(separator: "/")
+                let order = ([hints] + boxes.map(\.label) + [boxes[0].context]).lazy.compactMap { DateFormat(text: $0) }.first
                 parts = order?.startsWithDay == true ? [.day, .month, .year] : [.month, .day, .year]
+            } else if lengths == [4, 2, 2], boxes.allSatisfy({ matches[$0.id] != nil }), matches[boxes[1].id]?.part == nil, !first.slot.contains(".detail.") {
+                parts = [.year, .month, .day]
             } else {
                 continue
             }
@@ -802,12 +825,19 @@ nonisolated enum FormMatcher {
 
     // MARK: Values
 
+    /// "A-" → "A negative". "A+" and "A-" differ only in their sign.
+    static func signed(_ text: String) -> String {
+        [(#"\+"#, "positive"), ("[-−–]", "negative")].reduce(text.trimmingCharacters(in: .whitespaces)) { text, sign in
+            text.replacingOccurrences(of: #"\b(ab|a|b|o|rh)\s?"# + sign.0 + "(ve)?$", with: "$1 " + sign.1, options: [.regularExpression, .caseInsensitive])
+        }
+    }
+
     /// What will actually be entered: for a dropdown or radio group, the choice that matches. The page script
     /// chooses the same way (`match` in `WebFillScript.fill`).
     static func shown(_ candidates: [String], in field: FieldDescriptor) -> String? {
         guard !field.options.isEmpty else { return candidates.first }
         func words(_ text: String) -> String {
-            let plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased().filter { !"'’.".contains($0) }
+            let plain = signed(text).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased().filter { !"'’.".contains($0) }
             return " " + plain.map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined().split(separator: " ").joined(separator: " ") + " "
         }
         let options = field.options.map { ($0, words($0)) }, wanted = candidates.map(words).filter { $0 != "  " }
@@ -815,7 +845,9 @@ nonisolated enum FormMatcher {
             if let option = options.first(where: { $0.1.filter { $0 != " " } == candidate.filter { $0 != " " } }) { return option.0 }
         }
         let long = wanted.filter { $0.count > 5 || Int($0.trimmingCharacters(in: .whitespaces)) != nil }
-        for test in [{ (option: String, value: String) in option.hasPrefix(value) }, { $0.contains($1) }] {
+        // "Never married" isn't "Married".
+        func denies(_ words: String) -> Bool { words.range(of: " (never|not?|non|un|formerly|previously) ", options: .regularExpression) != nil }
+        for test in [{ (option: String, value: String) in option.hasPrefix(value) }, { $0.contains($1) && (denies($1) || !denies($0)) }] {
             for candidate in long {
                 if let option = options.filter({ test($0.1, candidate) }).min(by: { $0.1.count < $1.1.count }) { return option.0 }
             }
@@ -925,8 +957,14 @@ nonisolated struct DateFormat {
         }
     }
 
+    /// Letters say it best: in "Before 12/31/2008 (DD/MM/YYYY)" the number is only a limit.
     init?(text: String) {
         let text = text.lowercased()
+        guard let format = DateFormat(letters: text) ?? Self.spelled(text).flatMap(DateFormat.init(letters:)) else { return nil }
+        self = format
+    }
+
+    private init?(letters text: String) {
         if let range = text.range(of: #"\b(mmddyyyy|ddmmyyyy|yyyymmdd)\b"#, options: .regularExpression) {
             let run = text[range]
             self.init(pieces: run.hasPrefix("y") ? ["yyyy", "mm", "dd"] : [String(run.prefix(2)), String(run.dropFirst(2).prefix(2)), "yyyy"], separator: "")
@@ -940,6 +978,23 @@ nonisolated struct DateFormat {
         guard Set(pieces.map(\.first)).count == pieces.count, pieces.contains(where: { $0.hasPrefix("y") }) else { return nil }
         let between = String(found.drop { $0.isLetter }.prefix { !$0.isLetter }).trimmingCharacters(in: .whitespaces)
         self.init(pieces: pieces, separator: between.isEmpty ? (pieces.contains("mmm") ? " " : "/") : between == "," ? "/" : between)
+    }
+
+    /// An example with its letters: "31/12/1990" says "dd/mm/yyyy". A number over 12 is the day, and a date with dots
+    /// starts with it. "01/02/1990" can be both, so it says nothing. Nor does "1.2.3", which is the number of a question.
+    private static func spelled(_ text: String) -> String? {
+        guard let range = text.range(of: #"\b([0-9]{4}|[0-9]{1,2})\s?([/.\-\s])\s?[0-9]{1,2}\s?\2\s?([0-9]{4}|[0-9]{1,2})\b"#, options: .regularExpression) else { return nil }
+        let example = text[range], numbers = example.split { !$0.isNumber }.compactMap { Int($0) }, year = numbers[2] > 99 ? "yyyy" : "yy"
+        if year == "yy", !example.contains(where: { "/-".contains($0) }) { return nil }
+        let letters: [String]
+        switch (numbers[0], numbers[1]) {
+        case (1000..., 1...12): letters = ["yyyy", "mm", "dd"]
+        case (13...31, 1...12): letters = ["dd", "mm", year]
+        case (1...12, 13...31): letters = ["mm", "dd", year]
+        case (1...12, 1...12) where example.contains("."): letters = ["dd", "mm", year]
+        default: return nil
+        }
+        return letters.joined(separator: String(example.drop { $0.isNumber }.prefix { !$0.isNumber }))
     }
 
     func write(_ date: SimpleDate) -> String {

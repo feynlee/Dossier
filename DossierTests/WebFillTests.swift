@@ -26,8 +26,10 @@ struct WebFillTests {
         return await load(html: try String(contentsOf: url, encoding: .utf8))
     }
 
-    func load(html: String) async -> WebFillSession {
-        let session = WebFillSession()
+    /// In a session that's open already, or in a new one.
+    @discardableResult
+    func load(html: String, in open: WebFillSession? = nil) async -> WebFillSession {
+        let session = open ?? WebFillSession()
         // As wide as a phone, so every field has a size.
         session.webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         await withCheckedContinuation { continuation in
@@ -219,6 +221,42 @@ extension WebFillTests {
         #expect(await session.scan().map(\.currentValue) == ["", "ANNA", "ERIKSSON"])
     }
 
+    /// Between Dossier's look at a page and the fill, the site can hide a frame or go on to another page. Neither gets
+    /// anything then.
+    @Test func fillsOnlyWhatYouReviewed() async throws {
+        let field = "<label>Family name <input id='a'></label>"
+        let session = await load(html: field + "<iframe width='340' height='300' src=\"data:text/html,<label>First name <input name='b'></label>\"></iframe>")
+        let catalog = FormCatalog(entries: try SamplePerson.entries(isGated: false))
+        var plan = await session.plan(for: catalog)
+        for _ in 0..<50 where plan.fields.count < 2 {
+            try await Task.sleep(for: .milliseconds(100))
+            plan = await session.plan(for: catalog)
+        }
+        #expect(plan.items(in: catalog).count == 2)
+        _ = try await session.webView.evaluateJavaScript("document.querySelector('iframe').style.opacity = 0; true")
+        #expect(await session.fill(plan.items(in: catalog), on: plan.page, from: catalog).filled == 1)
+        #expect(try await value("a", in: session) == "ERIKSSON")
+
+        await load(html: field, in: session)
+        #expect(await session.scan().count == 1)
+        #expect(await session.fill(plan.items(in: catalog), on: plan.page, from: catalog).isEmpty)
+        #expect(try await value("a", in: session) == "")
+    }
+
+    /// Sites hide fields to catch robots, and some to get more than you'd give. One can also go while Face ID or the
+    /// review shows.
+    @Test func leavesFieldsThatYouCannotSee() async throws {
+        let hidden = ["opacity: .02", "filter: opacity(0)", "clip-path: inset(50%)", "height: 0; overflow: hidden", "position: fixed; left: 100vw"]
+        let session = await load(html: "<label>Family name <input id='a'></label><label>Email <input id='b'></label>"
+            + hidden.map { "<div style='\($0)'><label>Phone <input></label></div>" }.joined())
+        let catalog = FormCatalog(entries: try SamplePerson.entries(isGated: false))
+        let plan = await session.plan(for: catalog)
+        #expect(plan.fields.map(\.memoryKey) == ["id:a", "id:b"])
+        _ = try await session.webView.evaluateJavaScript("document.getElementById('b').style.opacity = 0; true")
+        #expect(await session.fill(plan.items(in: catalog), on: plan.page, from: catalog).filled == 1)
+        #expect(try await value("b", in: session) == "")
+    }
+
     /// A state that comes up after the country, and one tap takes both.
     @Test func fillsWhatComesUpAfterAChoice() async throws {
         let session = await load(html: """
@@ -251,6 +289,19 @@ extension WebFillTests {
         #expect(try item("address.state", holds: "Oregon", options: ["", "Ohio", "Oregon"]).isOnPage(in: catalog))
         #expect(try !item("you.familyName", holds: "Svensson").isOnPage(in: catalog))
         #expect(try !item("you.familyName", holds: "").isOnPage(in: catalog))
+        let blood = FormCatalog(entries: [try entry("you.detail.blood-type", "A-")])
+        #expect(!WebFillItem(field: FieldDescriptor(id: "b", memoryKey: "b", label: "Blood type", currentValue: "A+"), entry: blood.entries[0], part: nil).isOnPage(in: blood))
+    }
+
+    /// "A-" isn't "A+", and "Married" isn't "Never married".
+    @Test func picksTheChoiceThatSaysTheSame() async throws {
+        let session = await load(html: """
+            <label>Blood type <select id="a"><option></option><option>A+</option><option>A-</option></select></label>
+            <label>Marital status <select id="b"><option></option><option>Never married</option><option>Currently married</option></select></label>
+            """)
+        _ = await session.fillPage(from: FormCatalog(entries: [try entry("you.detail.blood-type", "A-"), try entry("you.detail.marital-status", "Married")]))
+        #expect(try await value("a", in: session) == "A-")
+        #expect(try await value("b", in: session) == "Currently married")
     }
 
     @Test func saysWhatAFillDid() {

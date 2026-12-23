@@ -41,6 +41,8 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var attached: Set<String> = []
     /// Fields of this page that didn't keep their value. They aren't filled again.
     @ObservationIgnored private var refused: Set<String> = []
+    /// Grows with each new page. Values for one page never go into the next.
+    @ObservationIgnored private(set) var page = 0
     @ObservationIgnored private var answered = Date.distantPast
     /// Dossier's scripts run here, out of the page's reach.
     private let world = WKContentWorld.world(name: "Dossier")
@@ -108,13 +110,18 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The page's fields, and those of the forms inside it, described for the matcher.
     func scan() async -> [FieldDescriptor] {
         var fields = Self.fields(await run(WebFillScript.scan), in: "")
-        guard !frames.isEmpty, let shown = await run(WebFillScript.shownFrames) as? [String] else { return fields }
-        for frame in frames.map(\.id) {
-            // One you can't see doesn't count: a site could ask for more there than it shows.
-            guard let place = await run(WebFillScript.framePlace, in: frame) as? String, shown.contains(place) else { continue }
-            fields += Self.fields(await run(WebFillScript.scan, in: frame), in: frame)
-        }
+        for frame in await shownFrames() { fields += Self.fields(await run(WebFillScript.scan, in: frame), in: frame) }
         return fields
+    }
+
+    /// The frames you can see now. A site could ask for more in the others than it shows.
+    private func shownFrames() async -> [String] {
+        guard !frames.isEmpty, let places = await run(WebFillScript.shownFrames) as? [String] else { return [] }
+        var shown: [String] = []
+        for frame in frames.map(\.id) {
+            if let place = await run(WebFillScript.framePlace, in: frame) as? String, places.contains(place) { shown.append(frame) }
+        }
+        return shown
     }
 
     /// A frame's fields have its name before their token: "k3x9/d4".
@@ -136,7 +143,9 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func fill(_ values: [String: [String]], more: Bool = false) async -> [String: Bool] {
         var results: [String: Bool] = [:]
         if !more { written = [] }
-        for (frame, values) in Dictionary(grouping: values, by: { Self.place(of: $0.key).frame }).sorted(by: { $0.key < $1.key }) {
+        // The site can hide a frame while Face ID or the review shows.
+        let shown = await shownFrames()
+        for (frame, values) in Dictionary(grouping: values, by: { Self.place(of: $0.key).frame }).sorted(by: { $0.key < $1.key }) where frame.isEmpty || shown.contains(frame) {
             let items: [[String: Any]] = values.map { ["token": Self.place(of: $0.key).token, "candidates": $0.value] }
             let kept = await run(WebFillScript.fill, ["items": items, "more": more && written.contains(frame)], in: frame) as? [String: Bool] ?? [:]
             for (token, isKept) in kept { results[frame.isEmpty ? token : "\(frame)/\(token)"] = isKept }
@@ -189,9 +198,9 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// The page's fields with the values Dossier knows for them, by its rules and by what you chose on this site.
     func plan(for catalog: FormCatalog) async -> WebFillPlan {
-        let fields = await scan()
+        let page = self.page, fields = await scan()
         let matches = FormMatcher.matches(fields, slots: Set(catalog.slots.map(\.slot)), memory: FormMemory.matches(for: site))
-        return WebFillPlan(site: site, fields: fields, matches: matches)
+        return WebFillPlan(page: page, site: site, fields: fields, matches: matches)
     }
 
     /// Counts what the Fill button can do, when the page shows other fields.
@@ -209,19 +218,19 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// One tap: writes every empty field Dossier knows, then the ones that come up because of it, such as the
     /// state after the country.
     func fillPage(from catalog: FormCatalog) async -> WebFillResult {
-        await fill(from: catalog) { [self] done in
+        await fill(from: catalog, on: page) { [self] done in
             open(in: await plan(for: catalog), catalog: catalog).filter { !done.contains($0.field.id) }
         }
     }
 
-    /// Writes the values you chose in the review, and attaches the files (upload field → file).
-    func fill(_ items: [WebFillItem], attaching files: [String: URL] = [:], from catalog: FormCatalog) async -> WebFillResult {
-        await fill(from: catalog, attaching: files) { done in done.isEmpty ? items : [] }
+    /// Writes the values you chose in the review of a page, and attaches the files (upload field → file).
+    func fill(_ items: [WebFillItem], attaching files: [String: URL] = [:], on page: Int, from catalog: FormCatalog) async -> WebFillResult {
+        await fill(from: catalog, attaching: files, on: page) { done in done.isEmpty ? items : [] }
     }
 
     /// Writes what `next` gives, in two rounds at most. It asks for Face ID once, and only for a number. Without
-    /// Face ID the numbers are left, and the rest still goes in.
-    private func fill(from catalog: FormCatalog, attaching files: [String: URL] = [:], next: (Set<String>) async -> [WebFillItem]) async -> WebFillResult {
+    /// Face ID the numbers are left, and the rest still goes in. It stops when the site goes on to another page.
+    private func fill(from catalog: FormCatalog, attaching files: [String: URL] = [:], on page: Int, next: (Set<String>) async -> [WebFillItem]) async -> WebFillResult {
         isFilling = true
         defer { isFilling = false }
         var result = WebFillResult()
@@ -230,7 +239,7 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         var done: Set<String> = [], skipped: Set<String> = []
         for round in 0..<2 {
             let items = await next(done)
-            guard !items.isEmpty else { break }
+            guard !items.isEmpty, page == self.page else { break }
             done.formUnion(items.map(\.field.id))
             if !hasAsked, items.contains(where: \.entry.isSensitive) {
                 context = try? await Authenticator.authenticate(reason: "Fill your document numbers")
@@ -241,6 +250,7 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
                 let candidates = item.candidates(in: catalog, context: context)
                 if !candidates.isEmpty { values[item.field.id] = candidates } else if item.entry.isSensitive { skipped.insert(item.field.id) }
             }
+            guard page == self.page else { break }
             let kept = await fill(values, more: round > 0)
             result.filled += kept.values.filter { $0 }.count
             let lost = kept.filter { !$0.value }.keys
@@ -248,7 +258,7 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             refused.formUnion(lost)
         }
         for (field, file) in files {
-            guard let data = await UploadFiles.read(file) else { continue }
+            guard let data = await UploadFiles.read(file), page == self.page else { continue }
             if await attach(data, name: file.lastPathComponent, type: UploadFiles.type(of: file), to: field) { result.attached += 1 }
         }
         let after = await plan(for: catalog)
@@ -336,6 +346,7 @@ final class WebFillSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Another page is there now.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        page += 1
         pageSite = webView.url?.host()?.lowercased() ?? ""
         frames = []
         written = []
@@ -414,7 +425,7 @@ struct WebFillItem {
 
     /// Whether the field holds this value already, however the site writes it: "(503) 555-0134".
     func isOnPage(in catalog: FormCatalog) -> Bool {
-        let plain = { (text: String) in text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let plain = { (text: String) in FormMatcher.signed(text).lowercased().filter { $0.isLetter || $0.isNumber } }
         let now = plain(field.currentValue)
         guard !now.isEmpty else { return false }
         // Only the last digits of a number are known without Face ID, and a third of one has none of those.
@@ -426,6 +437,8 @@ struct WebFillItem {
 /// A page's fields, and which value Dossier would put in each.
 struct WebFillPlan: Identifiable {
     let id = UUID()
+    /// Which page of the browser this is about.
+    var page = 0
     let site: String
     let fields: [FieldDescriptor]
     var matches: [String: FieldMatch]
