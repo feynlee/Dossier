@@ -333,6 +333,7 @@ final class ImportCoordinator {
                 // A document already in the vault that's read again (after an update, or Read Again) stays
                 // where it is: only a newly added file is compared with the others, and one you haven't decided about.
                 let isOpen = document.contentHash.hasPrefix(SourceDocument.pendingPrefix) || document.decision != nil
+                if keepsReading(of: document, insteadOf: reading, engine: engine, hash: loaded.hash, wasAsked: wasAsked) { continue }
                 try save(reading, engine: engine, pages: pages, hash: loaded.hash, info: info, into: document, context: context)
                 if isOpen {
                     finishDecision(document)
@@ -519,6 +520,20 @@ final class ImportCoordinator {
         return error == nil
     }
 
+    private static func version(readBy engine: ExtractionEngine) -> Int {
+        engine == .privateCloudCompute ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
+    }
+
+    /// Dossier read the same file again on its own, and found nothing in it this time. What was read before stays: without
+    /// its dates, an expired card would come back as one in use. Not private: tested without a model.
+    func keepsReading(of document: SourceDocument, insteadOf reading: DocumentReading, engine: ExtractionEngine, hash: String, wasAsked: Bool) -> Bool {
+        guard !wasAsked, hash == document.contentHash, !document.facts.isEmpty,
+              reading.fields.isEmpty, reading.details.isEmpty, reading.contents.isEmpty, reading.travel.isEmpty else { return false }
+        document.readVersion = Self.version(readBy: engine)
+        document.state = .ready
+        return true
+    }
+
     /// Reading a file didn't work. A document that Dossier read again on its own (with newer instructions, say)
     /// keeps what was read from the same file before, and isn't tried again during this launch.
     /// `hash` is the file's now, or nil when it isn't there or doesn't open. Not private: tested without a model.
@@ -645,7 +660,7 @@ final class ImportCoordinator {
         document.fileModifiedAt = info?.modified
         // When it was added, not when it was last read: the newest document's details are the ones forms use.
         if !isSameFile { document.ingestedAt = .now }
-        document.readVersion = engine == .privateCloudCompute ? DocumentExtractor.readingVersion : DocumentExtractor.readingVersion - 1
+        document.readVersion = Self.version(readBy: engine)
         document.identityKey = identityKey
         document.versionKey = versionKey
         document.contentSignature = contentSignature
