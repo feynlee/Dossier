@@ -15,6 +15,8 @@ struct CardInStack: View {
     let count: Int
     /// How many cards at the back are folded away.
     let folded: Int
+    /// It lies behind the last card that shows an edge.
+    let isCovered: Bool
     let place: Place
     let role: Placed.Role
     /// No other card lies on it, so it shows whole.
@@ -57,11 +59,16 @@ struct CardInStack: View {
             // The first and the last frame of its flight look just like it, so it goes and comes at once.
             .animation(nil, value: isAway)
             .allowsHitTesting(!isAway)
+            // It stays solid while the deck folds, and goes when the others lie on it. A card that fades would show
+            // the names of the cards behind it.
+            .opacity(isCovered ? 0 : 1)
+            // A short fade while it's still covered: the shadows of many cards add up to a dark edge.
+            .animation(isCovered ? .easeOut(duration: 0.2).delay(0.3) : .easeOut(duration: 0.12), value: isCovered)
             .overlay { if isAway, !stage.isOpen { EmptyPlace { actions.open(card, stage: stage) } } }
             .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
             .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
             .allowsHitTesting(!isAside)
-            .accessibilityHidden(while: isAside || isAway || isFolded || place.opacity == 0)
+            .accessibilityHidden(while: isAside || isAway || isFolded || isCovered || place.opacity == 0)
     }
 
     /// Touch and hold, then drag. A UIKit long press, so the Vault still scrolls when you drag a card

@@ -182,8 +182,11 @@ nonisolated struct FolderStack: Equatable, Sendable {
     // MARK: At rest
 
     func card(_ index: Int) -> Place {
-        Place(x: metrics.cardX, y: cardYs[index], scale: showsCard[index] ? 1 : 0.97, opacity: drawsCard[index] ? 1 : 0)
+        Place(x: metrics.cardX, y: cardYs[index], scale: showsCard[index] ? 1 : 0.97, opacity: showsCard[index] ? 1 : 0)
     }
+
+    /// It lies so deep in a folded deck that the cards over it cover it.
+    func isCovered(_ index: Int) -> Bool { showsCard[index] && !drawsCard[index] }
 
     func folder(_ index: Int) -> Place {
         Place(x: metrics.folderX, y: folderYs[index], scale: showsFolder[index] ? 1 : 0.97, opacity: showsFolder[index] ? 1 : 0)
