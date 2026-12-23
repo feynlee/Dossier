@@ -260,18 +260,29 @@ nonisolated final class ScanCamera: @unchecked Sendable {
 }
 
 private nonisolated final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
-    private let completion: (Result<UIImage, Error>) -> Void
+    private var completion: ((Result<UIImage, Error>) -> Void)?
 
     init(completion: @escaping (Result<UIImage, Error>) -> Void) { self.completion = completion }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let error {
-            completion(.failure(error))
+            finish(.failure(error))
         } else if let data = photo.fileDataRepresentation(), let image = UIImage(data: data) {
-            completion(.success(image))
+            finish(.success(image))
         } else {
-            completion(.failure(ScanCamera.CameraError.captureFailed))
+            finish(.failure(ScanCamera.CameraError.captureFailed))
         }
+    }
+
+    /// The last call for each photo, and the only one when the camera was stopped before the photo was made: by a
+    /// phone call, or because you left Dossier. Without an answer the scanner would wait forever, and couldn't save.
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        finish(.failure(error ?? ScanCamera.CameraError.captureFailed))
+    }
+
+    private func finish(_ result: Result<UIImage, Error>) {
+        completion?(result)
+        completion = nil
     }
 }
 

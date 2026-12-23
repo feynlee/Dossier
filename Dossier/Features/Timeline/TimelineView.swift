@@ -10,32 +10,43 @@ struct TimelineView: View {
         var id: String { rawValue }
     }
 
-    @Query(sort: \SourceDocument.ingestedAt) private var documents: [SourceDocument]
+    @Environment(\.modelContext) private var modelContext
     @State private var mode = Mode.list
     @State private var selectedYear = SimpleDate.today.year
-    @State private var timeline = LifeTimeline(homes: [], statuses: [], documents: [], travel: [], today: .today)
+    /// Nil until the documents were read.
+    @State private var timeline: LifeTimeline?
+    /// `VaultSaves.count` when they were read.
+    @State private var readAt = 0
+    /// Grows with each save.
+    @State private var saves = 0
     @State private var geocoder = Geocoder()
     @State private var gapToFill: LifeTimeline.Gap?
 
     var body: some View {
         NavigationStack {
             Group {
-                if timeline.isEmpty {
-                    ContentUnavailableView {
-                        Label("No history yet", systemImage: "clock")
-                    } description: {
-                        Text("Leases, licences, immigration documents and I-94 travel records you add to your folder will appear here.")
+                if let timeline {
+                    if timeline.isEmpty {
+                        ContentUnavailableView {
+                            Label("No history yet", systemImage: "clock")
+                        } description: {
+                            Text("Leases, licences, immigration documents and I-94 travel records you add to your folder will appear here.")
+                        }
+                    } else {
+                        switch mode {
+                        case .list: TimelineListView(timeline: timeline, selectedYear: $selectedYear, onFillGap: { gapToFill = $0 })
+                        case .map: TimelineMapView(timeline: timeline, selectedYear: $selectedYear, geocoder: geocoder)
+                        case .overview: TimelineOverviewView(timeline: timeline)
+                        }
                     }
                 } else {
-                    switch mode {
-                    case .list: TimelineListView(timeline: timeline, selectedYear: $selectedYear, onFillGap: { gapToFill = $0 })
-                    case .map: TimelineMapView(timeline: timeline, selectedYear: $selectedYear, geocoder: geocoder)
-                    case .overview: TimelineOverviewView(timeline: timeline)
-                    }
+                    // For the moment that reading takes: "No history yet" would be wrong.
+                    Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
                 }
             }
+            // One view fades into the next: they show the same years.
+            .animation(.smooth(duration: 0.25), value: mode)
             .navigationTitle("Timeline")
-            .navigationBarTitleDisplayMode(.inline)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -43,14 +54,12 @@ struct TimelineView: View {
                 }
             }
             .navigationDestination(for: LifeTimeline.Trip.self) { trip in
-                TripDetailView(trip: trip, timeline: timeline, documents: documents) { reload() }
+                if let timeline { TripDetailView(trip: trip, timeline: timeline) }
             }
-            .sheet(item: $gapToFill) { gap in
-                AddAddressView(gap: gap) { reload() }
-            }
+            .sheet(item: $gapToFill) { gap in AddAddressView(gap: gap) }
         }
-        .task(id: documents.map(\.persistentModelID)) { reload() }
-        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in saves += 1 }
+        .task(id: saves) { await load() }
     }
 
     private var modePicker: some View {
@@ -60,8 +69,14 @@ struct TimelineView: View {
         .pickerStyle(.segmented)
     }
 
-    private func reload() {
-        timeline = TimelineLoader.timeline(from: documents)
+    /// Reads the documents, when something was saved since the last time or it's another day.
+    private func load() async {
+        let count = VaultSaves.count
+        if let timeline, readAt == count, timeline.today == .today { return }
+        let oldestFirst = FetchDescriptor<SourceDocument>(sortBy: [SortDescriptor(\.ingestedAt)])
+        guard let documents = try? modelContext.fetch(oldestFirst), let timeline = await TimelineLoader.load(from: documents) else { return }
+        self.timeline = timeline
+        readAt = count
         if !timeline.years.contains(selectedYear) { selectedYear = timeline.years.upperBound }
     }
 }

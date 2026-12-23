@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Newsletter</title>
+<style>body { font: 16px system-ui; margin: 16px; } #cut { position: relative; height: 20px; overflow: hidden; } #cut p { position: absolute; top: 90px; } #aside { position: fixed; top: 0; left: 100vw; }</style></head>
+<body><h1>Get our letter</h1><form onsubmit="return false"><p><label>First name <input id="a"></label></p><p><label>Last name <input id="b"></label></p><p><label>Email <input id="c"></label></p>
+<!-- Faded, cut away, beside the screen, and in a frame of the same site. -->
+<div style="opacity: .02"><p><label>Passport number <input id="x1"></label></p></div>
+<div style="filter: opacity(0)"><p><label>Social Security number <input id="x2"></label></p></div>
+<div style="clip-path: inset(50%)"><p><label>Date of birth <input id="x3"></label></p></div>
+<div id="cut"><p><label>Phone <input id="x4"></label></p></div>
+<div id="aside"><p><label>Occupation <input id="x5"></label></p></div></form>
+<iframe src="frame-own.html" style="opacity: 0"></iframe></body></html>

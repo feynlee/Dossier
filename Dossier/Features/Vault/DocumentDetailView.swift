@@ -1,29 +1,61 @@
 import SwiftData
 import SwiftUI
 
-/// One document: the file itself above the facts read from it. Tap a fact to see where on the page it was
-/// read. Facts Dossier wasn't sure about are marked, counted at the top, and can be confirmed or corrected right
-/// in their row; confirming a name or birth date here confirms the same reading on your other documents.
+/// One document: its first page as a sheet of paper, and below it the facts read from it, each with a button to copy
+/// it. Tap a fact to see the line it was read from. Facts Dossier wasn't sure about are marked, counted at the top,
+/// and can be confirmed or corrected right in their row; confirming a name or birth date here confirms the same
+/// reading on your other documents. Tap the paper to read the whole file.
+///
+/// The page grows out of the Vault, from a paper in an open folder or from a Key document's card (`PageFlight`). Other
+/// screens push it.
+///
+/// This view reads the facts, once each time the document changes. What you do on the page changes the state of
+/// `DocumentScreen`, which draws plain values.
 struct DocumentDetailView: View {
     let document: SourceDocument
-    /// A field to show when the document opens (from Personal information): it's scrolled to and selected, so
-    /// its row is highlighted and the page shows where it was read.
-    var focus: PersistentIdentifier? = nil
+    /// A field to show when the document opens (from Personal information): it's scrolled to and open.
+    var focus: PersistentIdentifier?
+    /// Where the page grows from. Nil when it was pushed.
+    var flight: PageFlight?
+
+    var body: some View {
+        DocumentScreen(document: document, page: DocumentPage(document), focus: focus, flight: flight)
+            // The Vault under it doesn't scroll. The page does, and so do the sheets that it opens.
+            .environment(\.isScrollEnabled, true)
+    }
+}
+
+private struct DocumentScreen: View {
+    let document: SourceDocument
+    let page: DocumentPage
+    let focus: PersistentIdentifier?
+    let flight: PageFlight?
 
     @Environment(\.modelContext) private var modelContext
     @Environment(ImportCoordinator.self) private var importer
     @Environment(AppLock.self) private var appLock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
+    @AppStorage(KeyDocuments.storageKey) private var keyDocumentsJSON = ""
     @State private var reveal = RevealState()
-    @State private var copied = false
-    @State private var selected: Fact?
+    /// The field that is open: it shows where it was read. Reading the document again replaces its fields, and then
+    /// none is open.
+    @State private var opened: PersistentIdentifier?
+    /// The field you came for.
+    @State private var marked: PersistentIdentifier?
+    /// The field you copied a moment ago.
+    @State private var copied: PersistentIdentifier?
+    @State private var copies = 0
     @State private var onlyUncertain = false
-    /// How much of the screen the file takes: you choose with the handle, and it's remembered.
-    @AppStorage("documentPreviewSize") private var previewSize = PreviewSize.medium
-    /// How far the handle is being dragged, while it is.
-    @State private var dragTranslation: CGFloat?
-    /// The fact being edited and its current value.
-    @State private var editing: (fact: Fact, value: String)?
+    /// The whole file, for the viewer.
+    @State private var file = PreviewFile()
+    @State private var viewing: Viewing?
+    @Namespace private var paper
+    @State private var scroll = ScrollSpot()
+    /// What the page says about the file: where it is, and whether it's a PDF. Nil until Dossier looked.
+    @State private var source: SourceFile?
+    /// The fact being edited and its current value. By its ID: reading the document again deletes the fact.
+    @State private var editing: (fact: PersistentIdentifier, value: String)?
     /// "Also confirmed on …", shown for a moment after a confirmation reaches other documents.
     @State private var sharedNote: String?
     @State private var showingMissing = false
@@ -36,515 +68,603 @@ struct DocumentDetailView: View {
     /// A scan waiting for you to confirm it replaces the file, or (for a photo) to choose where it's saved.
     @State private var replacementScan: [ScannedPage]?
     @State private var fileError: String?
-    /// Face ID was asked for on this visit (and maybe cancelled): don't ask again until you tap Unlock.
+    /// Face ID was asked for on this visit (and maybe cancelled): don't ask again until you tap a number.
     @State private var askedToUnlock = false
     /// Set to open Read Again with its choice of fields.
     @State private var readingAgain: [SourceDocument] = []
     /// Why Private Cloud Compute can't be used now; nil when it can.
     @State private var cloudStatus: String?
 
-    private var facts: [Fact] {
-        document.facts.filter { $0.status != .superseded }.sorted { $0.key.sortOrder < $1.key.sortOrder }
+    /// The viewer is open, on a field's place if there is one.
+    private struct Viewing: Identifiable {
+        let spot: PageSpot?
+        let id = UUID()
     }
 
-    /// The document's own fields, then other details about its holder, then each family member's.
-    private var mainFacts: [Fact] { facts.filter { $0.key != .detail } }
-    private var holderDetails: [Fact] {
-        unaskedFacts.filter { $0.key == .detail && $0.section == nil && $0.relation == nil }.sorted { ($0.label ?? "") < ($1.label ?? "") }
+    /// The file shows no number, or Face ID passed.
+    private var canShowFile: Bool { !page.needsFaceID || reveal.isUnlocked }
+
+    private var picture: PagePictures.Source {
+        PagePictures.Source(hash: document.contentHash, bookmark: document.sourceMissing ? nil : document.bookmark, fileName: document.fileName)
     }
 
-    /// The fields you asked for, in your order, each with what was read for it, or nothing when it wasn't found.
-    private struct AskedRow: Identifiable {
-        let field: AskedField
-        let fact: Fact?
-        var id: String { field.id }
-    }
+    var body: some View { addActions(to: screen) }
 
-    private var askedRows: [AskedRow] {
-        guard let asked = document.askedFields?.fields, !asked.isEmpty else { return [] }
-        let details = facts.filter { $0.key == .detail }
-        return asked.map { field in
-            let matching = details.filter { ($0.label ?? "").caseInsensitiveCompare(field.name) == .orderedSame }
-            return AskedRow(field: field, fact: matching.first { $0.section == nil && $0.relation == nil } ?? matching.first)
-        }
-    }
-
-    /// Everything not shown under the fields you asked for.
-    private var unaskedFacts: [Fact] {
-        let asked = Set(askedRows.compactMap { $0.fact?.persistentModelID })
-        return facts.filter { !asked.contains($0.persistentModelID) }
-    }
-
-    /// "Your fields", or the rule they came from.
-    private var askedTitle: String {
-        if let raw = document.fieldSourceRaw, raw.hasPrefix("rule:") { return "\(raw.dropFirst(5)) rule" }
-        return "Your fields"
-    }
-
-    /// What the document records, under its own section headings, in the document's order.
-    private var contentGroups: [(section: String, facts: [Fact])] {
-        let entries = unaskedFacts.filter { $0.section != nil }.sorted { $0.position < $1.position }
-        var order: [String] = []
-        var grouped: [String: [Fact]] = [:]
-        for fact in entries {
-            let section = fact.section ?? "Other"
-            if grouped[section] == nil { order.append(section) }
-            grouped[section, default: []].append(fact)
-        }
-        return order.map { ($0, grouped[$0] ?? []) }
-    }
-
-    private struct FamilyGroup {
-        var id: String
-        var title: String
-        var facts: [Fact]
-    }
-
-    private var familyGroups: [FamilyGroup] {
-        let details = unaskedFacts.filter { $0.key == .detail && $0.section == nil && $0.relation != nil }
-        let grouped = Dictionary(grouping: details) { "\($0.relationRaw ?? "")|\(($0.personName ?? "").uppercased())" }
-        return grouped.map { id, facts in
-            let first = facts[0]
-            let name = first.personName.flatMap { $0.isEmpty ? nil : $0 }
-            let title = [first.relation?.label, name].compactMap { $0 }.joined(separator: " · ")
-            // Name first, then the rest alphabetically.
-            let sorted = facts.sorted { a, b in
-                let an = a.label?.lowercased() == "name", bn = b.label?.lowercased() == "name"
-                return an != bn ? an : (a.label ?? "") < (b.label ?? "")
-            }
-            return FamilyGroup(id: id, title: title, facts: sorted)
-        }
-        .sorted { ($0.facts[0].relation?.order ?? 0, $0.title) < ($1.facts[0].relation?.order ?? 0, $1.title) }
-    }
-
-    private func shown(_ facts: [Fact]) -> [Fact] {
-        onlyUncertain ? facts.filter { $0.status == .needsReview } : facts
-    }
-
-    private func factRow(_ fact: Fact) -> some View {
-        FactRow(
-            fact: fact, reveal: reveal, isSelected: selected == fact,
-            onReveal: { reveal.reveal(facts, reason: "Unlock \(document.title)") },
-            onConfirm: { confirm(fact, value: $0) },
-            onEdit: { edit(fact) },
-            onCopy: { copy(fact) }
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(.snappy) {
-                selected = fact
-                // Show where it was read: open the preview if you'd collapsed it.
-                if previewSize == .collapsed, fact.cropRect != nil { previewSize = .medium }
-            }
-        }
-        .accessibilityAddTraits(.isButton)
-        .listRowBackground(selected == fact ? Color.dsTintSoft : nil)
-        .swipeActions(edge: .leading) {
-            if fact.status == .needsReview, fact.check != .conflict {
-                Button("Looks Right", systemImage: "checkmark") { confirm(fact, value: nil) }
-                    .tint(Color.dsTintFill)
-            }
-        }
-        .swipeActions(edge: .trailing) {
-            Button("Delete", systemImage: "trash", role: .destructive) { deleteField(fact) }
-            Button("Edit", systemImage: "pencil") { edit(fact) }
-        }
-        .contextMenu { menu(for: fact) }
-    }
-
-    private var uncertain: [Fact] { facts.filter { $0.status == .needsReview } }
-
-    private var highlight: (page: Int, rect: CGRect)? {
-        guard let selected, let rect = selected.cropRect, let page = selected.cropPage else { return nil }
-        return (page, rect)
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let height = previewHeight(in: geometry.size.height)
-            VStack(spacing: 0) {
-                if document.bookmark != nil {
-                    Group {
-                        if height < PreviewSize.barHeight + 30 {
-                            CollapsedPreviewBar(document: document, isLocked: needsFaceID && !reveal.isUnlocked) {
-                                withAnimation(.snappy) { previewSize = .medium }
-                            }
-                        } else {
-                            PreviewPane(document: document, highlight: highlight, reveal: reveal) {
-                                reveal.reveal(facts, reason: "Unlock \(document.title)")
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                Button("Hide Document", systemImage: "eye.slash") {
-                                    withAnimation(.snappy) { previewSize = .collapsed }
-                                }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.circle)
-                                .padding(8)
-                            }
-                        }
-                    }
-                    .frame(height: height)
-                    .clipped()
-                    // Drag the handle to resize the document; all the way up folds it into one line, and down
-                    // opens it again.
-                    PreviewHandle(size: $previewSize)
-                        .gesture(resizeGesture(total: geometry.size.height))
+    private var screen: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if flight == nil { restingPaper }
+                    contents
                 }
-                factList
+                .padding(.top, flight?.contentTop ?? 8)
+                .padding(.bottom, 40)
+                .environment(\.vaultGroupsInScroll, true)
+                .modifier(RisesWithPage(flight: flight))
+                // Over the rest, and always there: it has to fly back also when you scrolled far down.
+                .overlay(alignment: .topLeading) {
+                    if let flight { hero(flight) }
+                }
+            }
+            .swipeActionsContainer()
+            .tracksScroll(scroll)
+            .task(id: focus) {
+                guard let focus, let field = page.field(focus) else { return }
+                onlyUncertain = false
+                opened = field.id
+                marked = field.id
+                // Let the page land and lay out its rows before scrolling to one.
+                try? await Task.sleep(for: .milliseconds(flight == nil ? 350 : 520))
+                withAnimation(.snappy) { proxy.scrollTo(RowID(field), anchor: .center) }
+                try? await Task.sleep(for: .seconds(1.6))
+                withAnimation(.easeOut(duration: 0.5)) { marked = nil }
             }
         }
-        .navigationTitle(document.title)
-        .navigationBarTitleDisplayMode(.inline)
-        // The file and its fields fill the screen; the tab bar would cover the end of the list.
-        .toolbar(.hidden, for: .tabBar)
-        .screenCheck(reason: "Open \(document.title)")
+        .modifier(PageChrome(title: document.title, flight: flight) { moreMenu })
+        .overlay(alignment: .bottom) { note }
+        .onAppear { flight?.stage.pageScroll = scroll }
         // Opening a document asks for Face ID once, which shows the file and every number together. They stay
         // shown until you leave the page or Dossier locks; editing or scanning from here isn't leaving.
-        .task { unlockAutomatically() }
+        .task {
+            // With Reduce Motion, this page is made again when it opens and when it goes back. Only the one that stays asks.
+            if reduceMotion, let flight {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, flight.isOpen else { return }
+            }
+            unlockAutomatically()
+        }
         .onChange(of: appLock.isLocked) { _, locked in
             if locked {
                 reveal.hide()
+                if page.needsFaceID { file.close() }
                 askedToUnlock = false
             } else {
                 // Just unlocked the app: that check opens the document too, without asking again.
                 unlockAutomatically()
             }
         }
+        // With the app lock off, nothing covers a file that is open when you come back to Dossier.
+        .onChange(of: canShowFile) { _, canShow in
+            guard !canShow, !appLock.isEnabled else { return }
+            viewing = nil
+            file.close()
+        }
+        // A number that was edited or read again shows in full like the others.
+        .onChange(of: page.numbers) { reveal.update(facts) }
         .onDisappear {
             guard !isPresentingOnTop else { return }
             reveal.hide()
             askedToUnlock = false
         }
-        .alert("Couldn’t reveal", isPresented: Binding(get: { reveal.error != nil }, set: { if !$0 { reveal.error = nil } })) {
-            Button("OK") { reveal.error = nil }
-        } message: {
-            Text(reveal.error ?? "")
+        .sensoryFeedback(.success, trigger: copies)
+        .task(id: document.bookmark) { source = await SourceFile.load(document.bookmark) }
+        // The file is open before you tap the paper. Only after the page landed: what moves comes first.
+        .task(id: PreviewFile.Version(document)) {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, canShowFile, document.bookmark != nil else { return }
+            await file.open(PreviewFile.Version(document), fileName: document.fileName)
         }
-        .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            if let editing {
-                FactEditSheet(fact: editing.fact, value: editing.value, showsCrop: !editing.fact.cropNeedsFaceID || reveal.value(for: editing.fact) != nil) {
-                    confirm(editing.fact, value: $0)
-                }
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if let sharedNote {
-                Label(sharedNote, systemImage: "checkmark.circle.fill")
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task {
-                        try? await Task.sleep(for: .seconds(3))
-                        withAnimation { self.sharedNote = nil }
-                    }
-            }
-        }
-        .sensoryFeedback(.success, trigger: copied)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Read Again", systemImage: "arrow.clockwise") {
-                        importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
-                    }
-                    if canEditFile {
-                        Button("Edit Pages", systemImage: "square.grid.2x2") { withUnlock { isEditingPages = true } }
-                    }
-                    replaceMenu
-                    if !document.dismissedFields.isEmpty {
-                        Button("Restore Deleted Fields", systemImage: "arrow.uturn.backward") {
-                            document.dismissedFields = []
-                            importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
-                        }
-                    }
-                    Divider()
-                    Button("Remove from Vault", systemImage: "trash", role: .destructive) { removing = [document] }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-            }
-        }
-        .removeDocuments($removing, leavingScreen: true)
-        .fullScreenCover(isPresented: $isEditingPages) { PageEditor(document: document) }
-        .fullScreenCover(isPresented: $isScanningReplacement) {
-            DocumentScanner(onPages: { replacementScan = $0 }, finishTitle: "Use")
-        }
-        .fileImporter(isPresented: $isChoosingReplacement, allowedContentTypes: FileAccess.readableTypes) { result in
-            do {
-                try importer.attach(try result.get(), to: document, context: modelContext, preferPrivateCloud: usePrivateCloud)
-            } catch {
-                fileError = error.localizedDescription
-            }
-        }
-        .confirmationDialog(
-            "Replace \(document.fileName)?",
-            isPresented: Binding(get: { replacementScan != nil && sourceIsPDF }, set: { if !$0 { replacementScan = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button(replacementScan?.count == 1 ? "Replace with 1 Page" : "Replace with \(replacementScan?.count ?? 0) Pages", role: .destructive) {
-                if let pages = replacementScan { replaceFile(with: pages) }
-                replacementScan = nil
-            }
-        } message: {
-            Text("The file in iCloud Drive gets the scanned pages instead of its current ones, and Dossier reads it again.")
-        }
-        .sheet(isPresented: Binding(get: { replacementScan != nil && !sourceIsPDF }, set: { if !$0 { replacementScan = nil } })) {
-            if let pages = replacementScan {
-                SavePDFSheet(
-                    title: "Save Scan",
-                    previews: pages.map(\.page),
-                    suggestedName: (document.fileName as NSString).deletingPathExtension,
-                    makePDF: { await SaveScanSheet.makePDF(pages) }
-                ) { file, folder in
-                    replacementScan = nil
-                    do {
-                        try importer.attach(file, within: folder, to: document, context: modelContext, preferPrivateCloud: usePrivateCloud)
-                    } catch {
-                        fileError = error.localizedDescription
-                    }
-                }
-            }
-        }
-        .alert("Couldn’t change the file", isPresented: Binding(get: { fileError != nil }, set: { if !$0 { fileError = nil } })) {
-            Button("OK") { fileError = nil }
-        } message: {
-            Text(fileError ?? "")
-        }
-        .sheet(isPresented: $showingMissing) { MissingSourceSheet(document: document) }
-        .sheet(isPresented: $showingDecision) { DocumentDecisionSheet(document: document) }
-        .sheet(isPresented: $isPlacing) { LibraryPlacementSheet(document: document) }
-        .readAgainSheet($readingAgain)
-        .task(id: document.engineRaw) { cloudStatus = DocumentExtractor.privateCloudStatus() }
-    }
-
-    private var factList: some View {
-        ScrollViewReader { proxy in
-            factListContent
-                .task(id: focus) {
-                    guard let focus, let fact = facts.first(where: { $0.persistentModelID == focus }) else { return }
-                    onlyUncertain = false
-                    selected = fact
-                    if previewSize == .collapsed, fact.cropRect != nil { previewSize = .medium }
-                    // Let the list lay out its rows before scrolling to one.
-                    try? await Task.sleep(for: .milliseconds(350))
-                    withAnimation(.snappy) { proxy.scrollTo(fact.persistentModelID, anchor: .center) }
-                }
+        // Only the note on a document that was read on this iPhone needs it.
+        .task(id: document.engine) {
+            if document.engine == .onDevice { cloudStatus = await DocumentExtractor.checkPrivateCloud() }
         }
     }
 
-    private var factListContent: some View {
-        List {
-            if document.state != .ready || document.sourceMissing {
-                Section {
-                    DocumentRow(document: document)
-                    if document.state == .failed {
-                        Button("Try again", systemImage: "arrow.clockwise") {
-                            importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
-                        }
-                    }
-                    if document.state == .awaitingDecision {
-                        Button(document.decision == .duplicate ? "Choose which file to keep" : "Review the update", systemImage: "arrow.left.arrow.right") {
-                            showingDecision = true
-                        }
-                    } else if document.sourceMissing {
-                        Button("Attach a new file", systemImage: "paperclip") { showingMissing = true }
-                    }
-                }
-            }
+    // MARK: The paper
 
-            if document.isReady, document.engine == .onDevice {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Read on this iPhone, so some fields may be missing.", systemImage: "iphone")
-                            .font(.subheadline)
-                        if usePrivateCloud {
-                            Button(cloudStatus == nil ? "Read Again with the Cloud" : "Cloud not available now") {
-                                importer.reread(document, context: modelContext, preferPrivateCloud: true)
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .disabled(cloudStatus != nil || importer.isRunning)
-                        }
-                    }
-                } footer: {
-                    if let note = document.engineNote { Text(note) }
-                }
-            }
+    /// The paper or the card that grew into this page.
+    @ViewBuilder private func hero(_ flight: PageFlight) -> some View {
+        switch flight {
+        case .paper(let flight):
+            FlyingPaper(
+                flight: flight, picture: picture, pageScroll: scroll, isUnlocked: reveal.isUnlocked, pages: document.pageCount, namespace: paper, onTap: openFile
+            )
+        case .card(let flight):
+            FlyingCard(flight: flight, pageScroll: scroll)
+        }
+    }
 
-            Section {
-                ForEach(shown(mainFacts)) { factRow($0) }
-            } header: {
-                StatusLine(document: document, uncertainCount: uncertain.count, onlyUncertain: $onlyUncertain)
-                    .textCase(nil)
-            } footer: {
-                if !facts.isEmpty {
-                    Text("Tap a field to see where it was read. Confirming a name, birth date or place of birth also confirms it on your other documents.")
-                }
-            }
+    /// The paper on a page that was pushed.
+    private var restingPaper: some View {
+        let aspect = PagePictures.shared.aspect(of: document.contentHash) ?? document.kind.likelyAspect
+        return PaperButton(
+            picture: picture, symbol: document.kind.symbol, showsNumber: page.needsFaceID, isUnlocked: reveal.isUnlocked,
+            pages: document.pageCount, namespace: paper, onTap: openFile
+        )
+        .aspectRatio(PaperGrid.shape(aspect), contentMode: .fit)
+        .frame(maxWidth: 440)
+        .padding(.horizontal, PaperGrid.isWide(aspect) ? 20 : 44)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 18)
+    }
 
-            let asked = askedRows.filter { !onlyUncertain || $0.fact?.status == .needsReview }
-            if !asked.isEmpty {
-                Section {
-                    ForEach(asked) { row in
-                        if let fact = row.fact {
-                            factRow(fact)
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(row.field.name).font(.footnote).foregroundStyle(.secondary)
-                                Text("Not found in this document").foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 2)
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                } header: {
-                    Text(askedTitle)
-                } footer: {
-                    Text("Every field you asked for gets a row, in your order. Dossier never guesses a value that isn’t printed.")
-                }
-            }
+    /// Opens the whole file, after Face ID when it shows a number.
+    private func openFile() { showFile(at: nil) }
 
-            ForEach(contentGroups, id: \.section) { group in
-                if !shown(group.facts).isEmpty {
-                    Section(group.section) {
-                        ForEach(shown(group.facts)) { factRow($0) }
-                    }
-                }
-            }
+    private func showFile(at spot: PageSpot?) {
+        guard document.bookmark != nil else { return }
+        withUnlock { viewing = Viewing(spot: spot) }
+    }
 
-            if !shown(holderDetails).isEmpty {
-                Section("More details") {
-                    ForEach(shown(holderDetails)) { factRow($0) }
-                }
-            }
+    // MARK: The facts
 
-            ForEach(familyGroups, id: \.id) { group in
-                if !shown(group.facts).isEmpty {
-                    Section(group.title) {
-                        ForEach(shown(group.facts)) { factRow($0) }
-                    }
-                }
-            }
+    /// A row by its field and whether that needs a look: swipe actions keep what they had when the row came on screen,
+    /// so a row that changed gets a new identity.
+    private struct RowID: Hashable {
+        let field: PersistentIdentifier
+        let needsReview: Bool
 
-            if let placement = document.placement {
-                Section {
-                    LabeledContent("Name", value: placement.name)
-                    LabeledContent("Folder", value: ([placement.person, placement.category, placement.folder]).joined(separator: " › "))
-                    Button("Rename or Move", systemImage: "folder") { isPlacing = true }
-                } header: {
-                    Text("In your library")
-                } footer: {
-                    Text(document.placementIsYours
-                        ? "You chose this name and folder, so Dossier keeps them."
-                        : "Dossier chose this name and folder from what it read. Your file isn’t renamed or moved.")
-                }
-            }
+        init(_ field: DocumentField) {
+            self.field = field.id
+            needsReview = field.needsReview
+        }
+    }
 
-            Section {
-                LabeledContent("File", value: document.fileName)
-                LabeledContent("Location", value: document.sourceMissing ? "Removed" : (document.locationDescription ?? "Unknown"))
-                LabeledContent("Pages read", value: "\(document.pageCount)")
-                Button {
-                    readingAgain = [document]
-                } label: {
-                    LabeledContent("Fields") {
-                        HStack(spacing: 6) {
-                            FieldTag(document.fieldSource, short: true)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-                .foregroundStyle(.primary)
-                .disabled(document.bookmark == nil)
-                LabeledContent("Read by", value: document.engine == .onDevice ? "This iPhone" : "Private Cloud Compute")
-                if canEditFile {
-                    Button("Edit Pages", systemImage: "square.grid.2x2") { withUnlock { isEditingPages = true } }
-                }
-                replaceMenu
-                Button("Read again", systemImage: "arrow.clockwise") {
-                    importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
-                }
-            } header: {
-                Text("Source")
-            } footer: {
-                Text((document.engine == .onDevice ? (document.engineNote.map { "Read on this iPhone: \($0) " } ?? "") : "")
-                    + "Fields opens the choice of your fields, a category rule or the default, and reads the file again. "
-                    + (sourceIsPDF || !canEditFile
-                    ? "Edit Pages saves your changes to the file. Replacing with a file you choose leaves the current file where it is."
-                    : "This file is a photo. Editing or scanning saves a new PDF to iCloud Drive; the photo isn’t changed."))
-            }
+    private func shown(_ fields: [DocumentField]) -> [DocumentField] {
+        onlyUncertain ? fields.filter(\.needsReview) : fields
+    }
 
-            Section {
-                Button("Remove from Vault", role: .destructive) { removing = [document] }
-                    .frame(maxWidth: .infinity)
-            } footer: {
-                Text("Dossier forgets what it read from this file. The file itself isn’t deleted.")
+    @ViewBuilder private var contents: some View {
+        if flight?.isCard != true { title }
+        notes
+        if page.isEmpty, document.isReady { GroupFooter { Text("No fields read from this document yet.") } }
+        rows(shown(page.main)) {
+            StatusLine(isReady: document.isReady, check: page.strongestCheck, uncertainCount: page.uncertainCount, onlyUncertain: $onlyUncertain)
+        } footer: {
+            if page.uncertainCount > 0 {
+                Text("Confirming a name, birth date or place of birth also confirms it on your other documents.")
             }
         }
+        askedFields
+        DocumentReminderRow(document: document)
+        groups(page.sections)
+        rows(shown(page.details)) { Text("More details") }
+        groups(page.family)
+        if case .card(let flight) = flight, document.bookmark != nil { scan(of: flight) }
+        about
+    }
+
+    /// The document's name, and what matters most about it now.
+    private var title: some View {
+        let (text, tone) = summary
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(document.title)
+                .font(.title3.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 4) {
+                if let symbol = tone.symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                Text(text)
+            }
+            .font(.subheadline)
+            .foregroundStyle(tone.color)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
+    }
+
+    private var summary: (String, SubtitleTone) {
+        if case .paper(let flight) = flight { return (flight.paper.subtitle, flight.paper.tone) }
+        let item = VaultItem(document)
+        if let paper = item.paper(item.entry.status, soon: VaultItem.Dates().soonDay) { return (paper.subtitle, paper.tone) }
+        let row = item.row()
+        return (row.subtitle, row.tone)
+    }
+
+    /// What needs you, or what to know about how it was read.
+    @ViewBuilder private var notes: some View {
+        if let row = page.row {
+            VaultGroup {
+                DocumentRow(row: row)
+                if document.state == .failed {
+                    Button("Try again", systemImage: "arrow.clockwise") { reread() }
+                }
+                if document.state == .awaitingDecision {
+                    Button(document.decision == .duplicate ? "Choose which file to keep" : "Review the update", systemImage: "arrow.left.arrow.right") {
+                        showingDecision = true
+                    }
+                } else if document.sourceMissing {
+                    Button("Attach a new file", systemImage: "paperclip") { showingMissing = true }
+                }
+            }
+            .tint(Color.dsTint)
+            .groupSpacing()
+        }
+        if document.isReady, document.engine == .onDevice {
+            VaultGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Read on this iPhone, so some fields may be missing.", systemImage: "iphone")
+                        .font(.subheadline)
+                    if usePrivateCloud {
+                        Button(cloudStatus == nil ? "Read Again with the Cloud" : "Cloud not available now") {
+                            importer.reread(document, context: modelContext, preferPrivateCloud: true)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.dsTint)
+                        .disabled(cloudStatus != nil || importer.isRunning)
+                    }
+                }
+            } footer: {
+                if let note = document.engineNote { Text(note) }
+            }
+            .groupSpacing()
+        }
+    }
+
+    @ViewBuilder private var askedFields: some View {
+        let asked = page.asked.filter { !onlyUncertain || $0.field?.needsReview == true }
+        if !asked.isEmpty {
+            GroupHeader { Text(page.askedTitle) }
+            ForEach(Array(asked.enumerated()), id: \.element.id) { index, item in
+                Group {
+                    if let field = item.field {
+                        row(field)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name).font(.footnote).foregroundStyle(.secondary)
+                            Text("Not found in this document").foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .groupedRow(index, of: asked.count)
+            }
+            GroupFooter { Text("Every field you asked for gets a row, in your order. Dossier never guesses a value that isn’t printed.") }
+        }
+    }
+
+    @ViewBuilder private func groups(_ groups: [DocumentPage.Group]) -> some View {
+        ForEach(groups) { group in
+            rows(shown(group.fields)) { Text(group.title) }
+        }
+    }
+
+    /// Fields in one group. Each row is made when it comes on screen, so a health record with a hundred results opens
+    /// as fast as a passport.
+    @ViewBuilder private func rows(
+        _ fields: [DocumentField], @ViewBuilder header: () -> some View, @ViewBuilder footer: () -> some View = { EmptyView() }
+    ) -> some View {
+        if !fields.isEmpty {
+            GroupHeader(content: header)
+            ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+                row(field).groupedRow(index, of: fields.count).id(RowID(field))
+            }
+            GroupFooter(content: footer)
+        }
+    }
+
+    private func row(_ field: DocumentField) -> some View {
+        FactRow(
+            field: field, reveal: reveal, file: canShowFile && document.bookmark != nil ? picture : nil,
+            isOpen: opened == field.id, isCopied: copied == field.id, isMarked: marked == field.id,
+            onOpen: { withAnimation(.snappy(duration: 0.3)) { opened = opened == field.id ? nil : field.id } },
+            onReveal: { showNumbers() },
+            onConfirm: { confirm(field, value: $0) },
+            onEdit: { edit(field) },
+            onCopy: { copy(field) },
+            onShowPage: { showFile(at: field.spot) }
+        )
+        .swipeActions(edge: .leading) {
+            if field.needsReview, !field.isConflict {
+                Button("Looks Right", systemImage: "checkmark") { confirm(field, value: nil) }
+                    .tint(Color.dsTintFill)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button("Delete", systemImage: "trash", role: .destructive) { delete(field) }
+            Button("Edit", systemImage: "pencil") { edit(field) }
+        }
+        .contextMenu { menu(for: field) }
     }
 
     @ViewBuilder
-    private func menu(for fact: Fact) -> some View {
-        if fact.status == .needsReview, fact.check != .conflict {
-            Button("Looks Right", systemImage: "checkmark") { confirm(fact, value: nil) }
+    private func menu(for field: DocumentField) -> some View {
+        if field.needsReview, !field.isConflict {
+            Button("Looks Right", systemImage: "checkmark") { confirm(field, value: nil) }
         }
-        Button("Edit", systemImage: "pencil") { edit(fact) }
-        if !fact.isSensitive || reveal.value(for: fact) != nil {
-            Button("Copy for 60 Seconds", systemImage: "doc.on.doc") { copy(fact) }
+        Button("Edit", systemImage: "pencil") { edit(field) }
+        if !field.isNumber || reveal.value(for: field) != nil {
+            Button("Copy for 60 Seconds", systemImage: "doc.on.doc") { copy(field) }
         }
         Divider()
-        Button("Delete Field", systemImage: "trash", role: .destructive) { deleteField(fact) }
+        Button("Delete Field", systemImage: "trash", role: .destructive) { delete(field) }
+    }
+
+    // MARK: The rest
+
+    /// A card's page shows the document itself under its fields.
+    private func scan(of flight: CardFlight) -> some View {
+        let aspect = PagePictures.shared.aspect(of: document.contentHash) ?? document.kind.likelyAspect
+        return PaperButton(
+            picture: picture, symbol: document.kind.symbol, showsNumber: page.needsFaceID, isUnlocked: reveal.isUnlocked,
+            pages: document.pageCount, cornerRadius: 12, namespace: paper, onTap: openFile
+        )
+        .aspectRatio(PaperGrid.shape(aspect), contentMode: .fit)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+    }
+
+    /// Its place in the library, its file, and removing it.
+    @ViewBuilder private var about: some View {
+        if let placement = document.placement {
+            VaultGroup {
+                InfoRow("Name", placement.name)
+                InfoRow("Folder", [placement.person, placement.category, placement.folder].joined(separator: " › "))
+                Button("Rename or Move", systemImage: "folder") { isPlacing = true }.foregroundStyle(Color.dsTint)
+            } header: {
+                Text("In your library")
+            } footer: {
+                Text(document.placementIsYours
+                    ? "You chose this name and folder, so Dossier keeps them."
+                    : "Dossier chose this name and folder from what it read. Your file isn’t renamed or moved.")
+            }
+            .groupSpacing()
+        }
+
+        VaultGroup {
+            InfoRow("File", document.fileName)
+            InfoRow("Location", document.sourceMissing ? "Removed" : (source.map { $0.location ?? "Unknown" } ?? ""))
+            InfoRow("Pages read", "\(document.pageCount)")
+            Button {
+                readingAgain = [document]
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Fields")
+                    Spacer(minLength: 16)
+                    FieldTag(page.fieldSource, short: true)
+                    VaultChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(document.bookmark == nil)
+            InfoRow("Read by", document.engine == .onDevice ? "This iPhone" : "Private Cloud Compute")
+            if canEditFile {
+                Button("Edit Pages", systemImage: "square.grid.2x2") { withUnlock { isEditingPages = true } }.foregroundStyle(Color.dsTint)
+            }
+            replaceMenu.foregroundStyle(Color.dsTint)
+            Button("Read again", systemImage: "arrow.clockwise") { reread() }.foregroundStyle(Color.dsTint)
+        } header: {
+            Text("Source")
+        } footer: {
+            Text((document.engine == .onDevice ? (document.engineNote.map { "Read on this iPhone: \($0) " } ?? "") : "")
+                + "Fields opens the choice of your fields, a category rule or the default, and reads the file again. "
+                + (sourceIsPDF || !canEditFile
+                ? "Edit Pages saves your changes to the file. Replacing with a file you choose leaves the current file where it is."
+                : "This file is a photo. Editing or scanning saves a new PDF to iCloud Drive; the photo isn’t changed."))
+        }
+        .groupSpacing()
+
+        VaultGroup {
+            if isKeyDocument {
+                Button("Remove from Key Documents", systemImage: "rectangle.stack.badge.minus") { removeFromKeyDocuments() }
+                    .foregroundStyle(Color.dsTint)
+                    .accessibilityIdentifier("remove key document")
+            }
+            Button("Remove from Vault", systemImage: "trash", role: .destructive) { removing = [document] }
+                .foregroundStyle(.red)
+        } footer: {
+            Text("Dossier forgets what it read from this file. The file itself isn’t deleted.")
+        }
+        .groupSpacing()
+    }
+
+    @ViewBuilder private var note: some View {
+        if let sharedNote {
+            Label(sharedNote, systemImage: "checkmark.circle.fill")
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task {
+                    try? await Task.sleep(for: .seconds(3))
+                    withAnimation { self.sharedNote = nil }
+                }
+        }
+    }
+
+    /// What you can do with the document.
+    private var moreMenu: some View {
+        Menu {
+            Button("Read Again", systemImage: "arrow.clockwise") { reread() }
+            if document.bookmark != nil {
+                Button("Open the File", systemImage: "doc.viewfinder") { openFile() }
+            }
+            if canEditFile {
+                Button("Edit Pages", systemImage: "square.grid.2x2") { withUnlock { isEditingPages = true } }
+            }
+            replaceMenu
+            if document.placement != nil {
+                Button("Rename or Move", systemImage: "folder") { isPlacing = true }
+                if isKeyDocument {
+                    Button("Remove from Key Documents", systemImage: "rectangle.stack.badge.minus") { removeFromKeyDocuments() }
+                } else {
+                    Button("Add to Key Documents", systemImage: "rectangle.stack.badge.plus") { KeyDocuments.update { $0.add(document.contentHash) } }
+                }
+            }
+            if !document.dismissedFields.isEmpty {
+                Button("Restore Deleted Fields", systemImage: "arrow.uturn.backward") {
+                    document.dismissedFields = []
+                    reread()
+                }
+            }
+            Divider()
+            Button("Remove from Vault", systemImage: "trash", role: .destructive) { removing = [document] }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+    }
+
+    private var replaceMenu: some View {
+        Menu {
+            Button("Scan New Pages", systemImage: "doc.viewfinder") { isScanningReplacement = true }
+            Button("Choose Another File", systemImage: "folder") { isChoosingReplacement = true }
+        } label: {
+            Label("Replace File", systemImage: "arrow.triangle.2.circlepath")
+        }
+    }
+
+    /// The sheets, questions and messages of the page.
+    private func addActions(to content: some View) -> some View {
+        addFileActions(to: content)
+            .alert("Couldn’t reveal", isPresented: Binding(get: { reveal.error != nil }, set: { if !$0 { reveal.error = nil } })) {
+                Button("OK") { reveal.error = nil }
+            } message: {
+                Text(reveal.error ?? "")
+            }
+            .sheet(isPresented: Binding(get: { editing.flatMap { fact($0.fact) } != nil }, set: { if !$0 { editing = nil } })) {
+                if let editing, let fact = fact(editing.fact) {
+                    FactEditSheet(fact: fact, value: editing.value, showsCrop: !fact.cropNeedsFaceID || reveal.value(for: fact) != nil) {
+                        confirm(fact, value: $0)
+                    }
+                }
+            }
+            .fullScreenCover(item: $viewing) { viewing in
+                DocumentViewer(document: document, file: file, spot: viewing.spot, needsFaceID: page.needsFaceID)
+                    .navigationTransition(.zoom(sourceID: PaperButton.sourceID, in: paper))
+            }
+            .removeDocuments($removing, leavingScreen: true)
+            .sheet(isPresented: $showingMissing) { MissingSourceSheet(document: document) }
+            .sheet(isPresented: $showingDecision) { DocumentDecisionSheet(document: document) }
+            .sheet(isPresented: $isPlacing) { LibraryPlacementSheet(document: document) }
+            .readAgainSheet($readingAgain)
+            .environment(\.pageStage, flight?.stage)
+    }
+
+    private func addFileActions(to content: some View) -> some View {
+        content
+            .fullScreenCover(isPresented: $isEditingPages) { PageEditor(document: document) }
+            .fullScreenCover(isPresented: $isScanningReplacement) {
+                DocumentScanner(onPages: { pages in
+                    // A photo is never written over. The page knows what the file is long before you finish a scan.
+                    if source == nil { source = SourceFile(document.bookmark) }
+                    replacementScan = pages
+                }, finishTitle: "Use")
+            }
+            .fileImporter(isPresented: $isChoosingReplacement, allowedContentTypes: FileAccess.readableTypes) { result in
+                do {
+                    try importer.attach(try result.get(), to: document, context: modelContext, preferPrivateCloud: usePrivateCloud)
+                } catch {
+                    fileError = error.localizedDescription
+                }
+            }
+            .confirmationDialog(
+                "Replace \(document.fileName)?",
+                isPresented: Binding(get: { replacementScan != nil && sourceIsPDF }, set: { if !$0 { replacementScan = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(replacementScan?.count == 1 ? "Replace with 1 Page" : "Replace with \(replacementScan?.count ?? 0) Pages", role: .destructive) {
+                    if let pages = replacementScan { replaceFile(with: pages) }
+                    replacementScan = nil
+                }
+            } message: {
+                Text("The file in iCloud Drive gets the scanned pages instead of its current ones, and Dossier reads it again.")
+            }
+            .sheet(isPresented: Binding(get: { replacementScan != nil && !sourceIsPDF }, set: { if !$0 { replacementScan = nil } })) {
+                if let pages = replacementScan {
+                    SavePDFSheet(
+                        title: "Save Scan",
+                        previews: pages.map(\.page),
+                        suggestedName: (document.fileName as NSString).deletingPathExtension,
+                        makePDF: { await SaveScanSheet.makePDF(pages) }
+                    ) { file, folder in
+                        replacementScan = nil
+                        do {
+                            try importer.attach(file, within: folder, to: document, context: modelContext, preferPrivateCloud: usePrivateCloud)
+                        } catch {
+                            fileError = error.localizedDescription
+                        }
+                    }
+                }
+            }
+            .alert("Couldn’t change the file", isPresented: Binding(get: { fileError != nil }, set: { if !$0 { fileError = nil } })) {
+                Button("OK") { fileError = nil }
+            } message: {
+                Text(fileError ?? "")
+            }
+    }
+
+    // MARK: Facts
+
+    /// The facts in use. For what you do on the page, never for drawing it.
+    private var facts: [Fact] { document.facts.filter { $0.status != .superseded } }
+
+    /// The fact behind a field, or nil if the document was read again meanwhile.
+    private func fact(_ field: DocumentField) -> Fact? { fact(field.id) }
+
+    private func fact(_ id: PersistentIdentifier) -> Fact? {
+        document.facts.first { $0.persistentModelID == id }
+    }
+
+    /// Shows the file and every number, after Face ID if it's needed.
+    private func showNumbers(then: @escaping () -> Void = {}) {
+        reveal.reveal(facts, reason: "Unlock \(document.title)", then: then)
     }
 
     /// Deletes a field and remembers it, so reading the document again doesn't bring it back.
-    private func deleteField(_ fact: Fact) {
-        if selected == fact { selected = nil }
+    private func delete(_ field: DocumentField) {
+        guard let fact = fact(field) else { return }
+        if opened == field.id { opened = nil }
         let id = fact.fieldID
         if !document.dismissedFields.contains(id) { document.dismissedFields.append(id) }
         withAnimation { modelContext.delete(fact) }
         try? modelContext.save()
     }
 
-    // MARK: Preview size
-
-    private func previewHeight(in total: CGFloat) -> CGFloat {
-        let base = previewSize.height(in: total)
-        guard let dragTranslation else { return base }
-        return min(max(base + dragTranslation, PreviewSize.barHeight), total * PreviewSize.maxFraction)
-    }
-
-    /// Drag the handle: the preview follows your finger and settles on the nearest size, taking the
-    /// flick's speed into account.
-    private func resizeGesture(total: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .global)
-            .onChanged { dragTranslation = $0.translation.height }
-            .onEnded { value in
-                let projected = previewSize.height(in: total) + value.predictedEndTranslation.height
-                let nearest = PreviewSize.resizable.min { abs($0.height(in: total) - projected) < abs($1.height(in: total) - projected) } ?? .medium
-                withAnimation(.snappy) {
-                    previewSize = nearest
-                    dragTranslation = nil
-                }
-            }
-    }
-
     // MARK: Actions
 
-    private var needsFaceID: Bool {
-        document.facts.contains { $0.isSensitive || $0.cropRevealsNumber }
+    private func reread() {
+        importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
+    }
+
+    private var isKeyDocument: Bool {
+        if flight?.isCard == true { return true }
+        return KeyDocuments(json: keyDocumentsJSON).contains(
+            hash: document.contentHash, kind: document.kind, isInUse: !VaultItem(document).entry.status.isEnded
+        )
+    }
+
+    private func removeFromKeyDocuments() {
+        let hash = document.contentHash, kind = document.kind
+        let remove = { withAnimation(VaultStage.spring) { KeyDocuments.update { $0.remove(hash, kind: kind) } } }
+        // A card goes back to the deck first, and leaves it from there.
+        if let flight, flight.isCard { flight.stage.close(then: remove) } else { remove() }
     }
 
     /// Something from this page is covering it (an editor, the scanner, a sheet), so it hasn't been left.
     private var isPresentingOnTop: Bool {
-        isEditingPages || isScanningReplacement || isChoosingReplacement || replacementScan != nil
+        isEditingPages || isScanningReplacement || isChoosingReplacement || replacementScan != nil || viewing != nil
             || editing != nil || showingMissing || showingDecision || !removing.isEmpty || !readingAgain.isEmpty
     }
 
     private func unlockAutomatically() {
-        guard needsFaceID, !reveal.isUnlocked, !askedToUnlock, !appLock.isLocked else { return }
+        guard page.needsFaceID, !reveal.isUnlocked, !askedToUnlock, !appLock.isLocked else { return }
         #if DEBUG
         // UI tests run on simulators without Face ID, where the prompt is a passcode sheet over the app.
         if SampleVault.isRequested { return }
@@ -558,26 +678,14 @@ struct DocumentDetailView: View {
         document.bookmark != nil && !document.sourceMissing && [.ready, .failed].contains(document.state)
     }
 
-    private var sourceIsPDF: Bool {
-        document.bookmark.flatMap(FileAccess.resolve).map { FileAccess.isPDF($0.url) } ?? true
-    }
+    private var sourceIsPDF: Bool { source?.isPDF ?? true }
 
-    private var replaceMenu: some View {
-        Menu {
-            Button("Scan New Pages", systemImage: "doc.viewfinder") { isScanningReplacement = true }
-            Button("Choose Another File", systemImage: "folder") { isChoosingReplacement = true }
-        } label: {
-            Label("Replace File", systemImage: "arrow.triangle.2.circlepath")
-        }
-    }
-
-    /// The pages of a file that shows a number appear only after Face ID, like its preview.
+    /// The pages of a file that shows a number appear only after Face ID.
     private func withUnlock(_ action: @escaping () -> Void) {
-        let needsFaceID = document.facts.contains { $0.isSensitive || $0.cropRevealsNumber }
-        if !needsFaceID || reveal.isUnlocked {
+        if canShowFile {
             action()
         } else {
-            reveal.reveal(facts, reason: "Unlock \(document.title)", then: action)
+            showNumbers(then: action)
         }
     }
 
@@ -591,11 +699,15 @@ struct DocumentDetailView: View {
             }
             do {
                 try FileAccess.write(pdf, to: url)
-                importer.reread(document, context: modelContext, preferPrivateCloud: usePrivateCloud)
+                reread()
             } catch {
                 fileError = error.localizedDescription
             }
         }
+    }
+
+    private func confirm(_ field: DocumentField, value: String?) {
+        if let fact = fact(field) { confirm(fact, value: value) }
     }
 
     private func confirm(_ fact: Fact, value: String?) {
@@ -607,28 +719,38 @@ struct DocumentDetailView: View {
     }
 
     /// Numbers are revealed with Face ID before they can be edited.
-    private func edit(_ fact: Fact) {
-        if !fact.isSensitive {
-            editing = (fact, VaultReader.value(of: fact) ?? "")
-        } else if let value = reveal.value(for: fact) {
-            editing = (fact, value)
+    private func edit(_ field: DocumentField) {
+        guard fact(field) != nil else { return }
+        if !field.isNumber {
+            editing = (field.id, field.value ?? "")
+        } else if let value = reveal.value(for: field) {
+            editing = (field.id, value)
         } else {
-            reveal.reveal(facts, reason: "Unlock \(document.title)") {
-                if let value = reveal.value(for: fact) { editing = (fact, value) }
+            showNumbers {
+                if let value = reveal.value(for: field) { editing = (field.id, value) }
             }
         }
     }
 
-    private func copy(_ fact: Fact) {
-        guard let value = fact.isSensitive ? reveal.value(for: fact) : VaultReader.value(of: fact) else { return }
-        VaultReader.copy(value, sensitive: fact.isSensitive)
-        copied = true
+    private func copy(_ field: DocumentField) {
+        guard let value = field.isNumber ? reveal.value(for: field) : field.value else { return }
+        VaultReader.copy(value, sensitive: field.isNumber)
+        copies += 1
+        let count = copies
+        withAnimation(.snappy(duration: 0.25)) { copied = field.id }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if count == copies { withAnimation(.snappy(duration: 0.25)) { copied = nil } }
+        }
     }
 }
 
+// MARK: Rows and groups
+
 /// "Verified · checked against the MRZ", or how many fields need a look with a filter.
 private struct StatusLine: View {
-    let document: SourceDocument
+    let isReady: Bool
+    let check: FactCheck
     let uncertainCount: Int
     @Binding var onlyUncertain: Bool
 
@@ -640,310 +762,80 @@ private struct StatusLine: View {
                 Spacer()
                 Button(onlyUncertain ? "Show all" : "Show only these") { withAnimation { onlyUncertain.toggle() } }
                     .font(.footnote.weight(.semibold))
-            } else if document.isReady {
+                    .foregroundStyle(Color.dsTint)
+            } else if isReady {
                 Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.dsTint)
-                Text("Verified · \(strongestCheck.summary)")
+                Text("Verified · \(check.summary)")
             }
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
     }
-
-    private var strongestCheck: FactCheck {
-        let checks = Set(document.facts.map(\.check))
-        for check in [FactCheck.mrz, .barcode, .userConfirmed, .pageText, .model] where checks.contains(check) { return check }
-        return .model
-    }
 }
 
-struct FactRow: View {
-    let fact: Fact
-    let reveal: RevealState
-    var isSelected = false
-    let onReveal: () -> Void
-    var onConfirm: ((String?) -> Void)?
-    var onEdit: (() -> Void)?
-    var onCopy: (() -> Void)?
-
-    private var value: String? { fact.isSensitive ? reveal.value(for: fact) : VaultReader.value(of: fact) }
-    private var alternate: String? { fact.isSensitive ? reveal.alternate(for: fact) : VaultReader.alternate(of: fact, context: nil) }
-    private var isConflict: Bool { fact.status == .needsReview && fact.check == .conflict }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(fact.displayLabel)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    if fact.isSensitive {
-                        MaskedValueView(masked: VaultReader.masked(fact), revealed: reveal.value(for: fact), onReveal: onReveal)
-                    } else if !isConflict {
-                        Text(value.map { VaultReader.display($0, for: fact.key) } ?? "—")
-                            .font(fact.key.isMonospaced ? .dsFieldValue : .body)
-                    }
-                    status
-                }
-                Spacer(minLength: 0)
-                if fact.cropRect != nil {
-                    Image(systemName: isSelected ? "viewfinder.circle.fill" : "viewfinder")
-                        .foregroundStyle(Color.dsTint)
-                        .accessibilityLabel("Show where this was read")
-                }
-            }
-            actions
-        }
-        .padding(.vertical, 2)
-    }
-
-    @ViewBuilder
-    private var status: some View {
-        if isConflict {
-            Label("Two readings differ. Which is right?", systemImage: "questionmark.circle.fill")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(Color.dsBadgeNeutral)
-        } else if fact.status == .needsReview {
-            Label("Not sure · compare with the document", systemImage: "questionmark.circle.fill")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(Color.dsBadgeNeutral)
-        } else if fact.check == .userConfirmed {
-            Label("Confirmed", systemImage: "checkmark.circle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    /// Buttons in the row: always for a field that needs a look, and for the selected field.
-    @ViewBuilder
-    private var actions: some View {
-        if isConflict, let onConfirm {
-            if let value, let alternate {
-                VStack(spacing: 8) {
-                    choice(value, source: "Read from the page", onConfirm: onConfirm)
-                    choice(alternate, source: fact.document?.kind == .driversLicense ? "From the licence barcode" : "From the machine-readable zone", onConfirm: onConfirm)
-                }
-            } else {
-                Button("Reveal Both Readings", systemImage: "faceid", action: onReveal)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-            }
-        } else if fact.status == .needsReview, let onConfirm, let onEdit {
-            HStack(spacing: 8) {
-                Button("Edit", systemImage: "pencil", action: onEdit)
-                    .buttonStyle(.bordered)
-                Button("Looks Right", systemImage: "checkmark") { onConfirm(nil) }
-                    .buttonStyle(.borderedProminent)
-            }
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-        } else if isSelected, let onEdit {
-            HStack(spacing: 8) {
-                Button("Edit", systemImage: "pencil", action: onEdit)
-                if let onCopy, value != nil {
-                    Button("Copy", systemImage: "doc.on.doc", action: onCopy)
-                }
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-        }
-    }
-
-    private func choice(_ reading: String, source: String, onConfirm: @escaping (String?) -> Void) -> some View {
-        Button {
-            onConfirm(reading)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(VaultReader.display(reading, for: fact.key))
-                    .font(fact.key.isMonospaced ? .dsFieldValue : .body)
-                    .foregroundStyle(.primary)
-                Text(source).font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.roundedRectangle(radius: 10))
-    }
-}
-
-/// Correcting a value. Dates get a date picker; the line it was read from is shown for comparison.
-struct FactEditSheet: View {
-    let fact: Fact
+/// A fact about the file: its name on the left, and its value on the right.
+private struct InfoRow: View {
+    let name: String
     let value: String
-    var showsCrop = true
-    let onSave: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var date = Date.now
-
-    private var usesDatePicker: Bool {
-        (fact.key.isDate && (value.isEmpty || SimpleDate(iso: value) != nil)) || (fact.key == .detail && SimpleDate(iso: value) != nil)
+    init(_ name: String, _ value: String) {
+        self.name = name
+        self.value = value
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if showsCrop, let rect = fact.cropRect, let page = fact.cropPage, let document = fact.document, document.bookmark != nil {
-                    Section("On the document") {
-                        SourceCropView(bookmark: document.bookmark, fileName: document.fileName, page: page, rect: rect)
-                    }
-                }
-                Section {
-                    if usesDatePicker {
-                        DatePicker(fact.displayLabel, selection: $date, displayedComponents: .date)
-                            .datePickerStyle(.wheel)
-                            .labelsHidden()
-                            // Dates are stored as calendar days at midnight UTC.
-                            .environment(\.timeZone, .gmt)
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        TextField(fact.displayLabel, text: $text, axis: .vertical)
-                            .font(fact.key.isMonospaced ? .dsFieldValue : .body)
-                            .autocorrectionDisabled()
-                    }
-                } header: {
-                    Text(fact.displayLabel)
-                } footer: {
-                    if SharedConfirmation.sharedKey(for: fact.key) != nil {
-                        Text("Saving confirms it. The same value on your other documents is confirmed too.")
-                    } else {
-                        Text("Saving confirms it.")
-                    }
-                }
-            }
-            .navigationTitle("Edit \(fact.displayLabel)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        onSave(usesDatePicker ? SimpleDate(utc: date).iso : text.trimmingCharacters(in: .whitespacesAndNewlines))
-                        dismiss()
-                    }
-                    .disabled(!usesDatePicker && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onAppear {
-                text = value
-                if let parsed = SimpleDate(iso: value) { date = parsed.date }
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(name)
+            Spacer(minLength: 0)
+            Text(value)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
         }
-        .presentationDetents([.medium, .large])
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Confirming or correcting a fact from a document.
-enum FactEditor {
-    /// Confirms a fact, correcting it to `value` when given, then confirms the same reading on your other
-    /// documents. Returns the titles of the documents that were also confirmed.
-    @discardableResult
-    static func confirm(_ fact: Fact, value: String?, context: ModelContext) -> [String] {
-        if let value, !value.isEmpty {
-            let normalized = Verifier.normalizedValue(value, for: fact.key)
-            if let sealed = try? Sealer.shared.seal(normalized, sensitive: fact.isSensitive) { fact.sealedValue = sealed }
-            if fact.isSensitive { fact.sealedHint = try? Sealer.shared.seal(String(normalized.suffix(4)), sensitive: false) }
-            if let profileKey = ProfileKey.allCases.first(where: { $0.factKey == fact.key }), profileKey.isSensitive {
-                fact.fingerprint = try? Sealer.shared.fingerprint(Reconciler.normalize(normalized, for: profileKey))
-            }
-            if fact.key.isDate, fact.key != .dateOfBirth { fact.plainDate = SimpleDate(iso: normalized)?.date }
-        }
-        markConfirmed(fact)
-        try? context.save()
-        return SharedConfirmation.share(from: fact, context: context)
-    }
-
-    static func markConfirmed(_ fact: Fact) {
-        fact.sealedAlternate = nil
-        fact.status = .verified
-        fact.check = .userConfirmed
-    }
-}
-
-/// The sizes the document preview settles on. The fields always keep at least a quarter of the screen.
-enum PreviewSize: String, CaseIterable {
-    case collapsed, medium, large
-
-    static let barHeight: CGFloat = 60
-    static let maxFraction: CGFloat = 0.75
-    /// The sizes the handle moves between: dragged all the way up, the file folds into one line.
-    static let resizable: [PreviewSize] = [.collapsed, .medium, .large]
-
-    func height(in total: CGFloat) -> CGFloat {
-        switch self {
-        case .collapsed: Self.barHeight
-        case .medium: total * 0.42
-        case .large: total * 0.72
-        }
-    }
-}
-
-/// The grabber between the file and its fields, while the file is shown. Drag it, or double-tap it, to make
-/// the file half or large.
-struct PreviewHandle: View {
-    @Binding var size: PreviewSize
+/// The line above a group of rows, in a lazy stack.
+private struct GroupHeader<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
-        Capsule()
-            .fill(Color(uiColor: .tertiaryLabel))
-            .frame(width: 36, height: 5)
-            .frame(maxWidth: .infinity)
-            .frame(height: 20)
-            .background(Color(uiColor: .systemGroupedBackground))
-            .overlay(alignment: .top) { Divider() }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                withAnimation(.snappy) { size = size == .large ? .medium : .large }
-            }
-            .accessibilityElement()
-            .accessibilityLabel("Document preview size")
-            .accessibilityValue(size == .large ? "Large" : size == .medium ? "Half" : "Hidden")
-            .accessibilityHint("Swipe up or down to change it.")
-            .accessibilityAdjustableAction { direction in
-                let all = PreviewSize.resizable, index = all.firstIndex(of: size) ?? 0
-                withAnimation(.snappy) {
-                    switch direction {
-                    case .increment: size = all[min(index + 1, all.count - 1)]
-                    case .decrement: size = all[max(index - 1, 0)]
-                    @unknown default: break
-                    }
-                }
-            }
+        content
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 6)
     }
 }
 
-/// The file folded into one line. Tap it to show the file again.
-struct CollapsedPreviewBar: View {
-    let document: SourceDocument
-    let isLocked: Bool
-    let onExpand: () -> Void
+/// The space under a group of rows, with its note if it has one.
+private struct GroupFooter<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
-        Button(action: onExpand) {
-            HStack(spacing: 12) {
-                Image(systemName: isLocked ? "lock.doc" : "doc.text")
-                    .font(.title3)
-                    .foregroundStyle(Color.dsTint)
-                    .frame(width: 32, height: 36)
-                    .background(Color.dsTintSoft, in: RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(document.fileName).font(.subheadline).lineLimit(1).foregroundStyle(.primary)
-                    Text(isLocked ? "Locked" : (document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Label("Show", systemImage: "eye")
-                    .labelStyle(.iconOnly)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.dsTint)
-            }
-            .padding(.horizontal, 16)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .accessibilityLabel("Show \(document.fileName)")
+        // Also without a note, the stack takes the space.
+        VStack(alignment: .leading) { content }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 16)
     }
+}
+
+private extension View {
+    /// Draws this row's part of its group: the first and the last row have the round corners.
+    func groupedRow(_ index: Int, of count: Int) -> some View {
+        let top: CGFloat = index == 0 ? 24 : 0, bottom: CGFloat = index == count - 1 ? 24 : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+        return overlay(alignment: .top) {
+            if index > 0 { Divider().padding(.leading, 16) }
+        }
+        .background(Color.dsSurface, in: shape)
+        .clipShape(shape)
+        .padding(.horizontal, 16)
+    }
+
+    func groupSpacing() -> some View { padding(.bottom, 22) }
 }

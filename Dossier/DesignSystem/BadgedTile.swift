@@ -21,7 +21,7 @@ struct BadgedTile: View {
     let symbol: String
     let badge: TileBadge?
     var size: CGFloat = 32
-    /// The symbol's color and the tile's fill. The Vault's shelves color each category.
+    /// The symbol's color and the tile's fill. Each category has its own.
     var tint: Color = .dsTint
     var soft: Color = .dsTintSoft
 
@@ -56,8 +56,10 @@ struct BadgedTile: View {
     }
 }
 
-private struct BadgeDisc: View {
+/// A document's status as a small disc, on the corner of its icon or of its paper.
+struct BadgeDisc: View {
     let badge: TileBadge
+    var size: CGFloat = 14
 
     var body: some View {
         Group {
@@ -70,8 +72,8 @@ private struct BadgeDisc: View {
             case .reading:
                 ProgressView()
                     .controlSize(.mini)
-                    .frame(width: 14, height: 14)
-                    .background(Circle().fill(Color.dsSurface).frame(width: 18, height: 18))
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(Color.dsSurface).frame(width: size + 4, height: size + 4))
             }
         }
     }
@@ -79,10 +81,10 @@ private struct BadgeDisc: View {
     private func disc(_ fill: Color, glyph: String, glyphColor: Color) -> some View {
         Circle()
             .fill(fill)
-            .frame(width: 14, height: 14)
+            .frame(width: size, height: size)
             .overlay {
                 Image(systemName: glyph)
-                    .font(.system(size: 7, weight: .heavy))
+                    .font(.system(size: size / 2, weight: .heavy))
                     .foregroundStyle(glyphColor)
             }
             .padding(2)
@@ -96,7 +98,7 @@ extension TileBadge {
 }
 
 /// How a row's subtitle is drawn: plain, or in a status color with its symbol in front.
-enum SubtitleTone {
+nonisolated enum SubtitleTone: Sendable {
     case plain
     /// Expiring soon, a gap, a problem: warning color and a clock.
     case warning
@@ -114,7 +116,7 @@ enum SubtitleTone {
         }
     }
 
-    var color: Color {
+    @MainActor var color: Color {
         switch self {
         case .plain: .secondary
         case .warning: .dsWarning

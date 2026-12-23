@@ -1,11 +1,12 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// True in the Vault's wallet layout, a scroll view and not a list: `VaultGroup` draws its own rounded group.
+    /// True in the Vault and on a document's page. Those are scroll views and not lists, so `VaultGroup` draws its own
+    /// rounded group.
     @Entry var vaultGroupsInScroll = false
 }
 
-/// A group of rows with a header and a footer. In a list it's a `Section`; in the Vault's wallet layout (a
+/// A group of rows with a header and a footer. In a list it's a `Section`; in the Vault (a
 /// scroll view) it draws the same rounded group itself, with a divider between rows.
 struct VaultGroup<Content: View, Header: View, Footer: View>: View {
     @ViewBuilder var content: Content
@@ -76,7 +77,7 @@ extension VaultGroup where Header == Text, Footer == EmptyView {
     }
 }
 
-/// A row that opens something, in a `VaultGroup`: a chevron at the end in the wallet layout, where the list
+/// A row that opens something, in a `VaultGroup`: a chevron at the end in a scroll view, where the list
 /// doesn't draw one.
 struct VaultChevron: View {
     @Environment(\.vaultGroupsInScroll) private var inScroll

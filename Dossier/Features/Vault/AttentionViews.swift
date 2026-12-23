@@ -4,30 +4,23 @@ import UniformTypeIdentifiers
 
 /// Documents that need you: a second file for the same document, or a source file that was removed.
 struct AttentionSection: View {
-    let documents: [SourceDocument]
+    let notices: [VaultNotice]
+    let actions: VaultActions
 
     @State private var deciding: SourceDocument?
     @State private var missing: SourceDocument?
 
-    private var decisions: [SourceDocument] { documents.filter { $0.state == .awaitingDecision } }
-    private var removed: [SourceDocument] { documents.filter { $0.sourceMissing && !$0.missingAcknowledged && $0.state != .awaitingDecision } }
-
     var body: some View {
-        if !decisions.isEmpty || !removed.isEmpty {
+        if !notices.isEmpty {
             VaultGroup("Needs your attention") {
-                ForEach(decisions) { document in
-                    Button { deciding = document } label: {
-                        TileRow(
-                            symbol: document.kind.symbol, badge: .review,
-                            title: document.decision == .duplicate ? "Two files for the same \(document.kind.displayName.lowercased())" : "Updated \(document.kind.displayName.lowercased())",
-                            subtitle: document.decision == .duplicate ? "Choose which file to keep: \(document.fileName)" : "Replace the one in your vault with \(document.fileName)?"
-                        )
-                    }
-                    .foregroundStyle(.primary)
-                }
-                ForEach(removed) { document in
-                    Button { missing = document } label: {
-                        TileRow(symbol: document.kind.symbol, badge: .review, title: "File removed: \(document.title)", subtitle: "\(document.fileName) was deleted or can’t be found. Attach a new file.")
+                ForEach(notices) { notice in
+                    Button {
+                        switch notice.need {
+                        case .decision: deciding = actions.document(notice.id)
+                        case .file: missing = actions.document(notice.id)
+                        }
+                    } label: {
+                        TileRow(symbol: notice.symbol, badge: .review, title: notice.title, subtitle: notice.subtitle)
                     }
                     .foregroundStyle(.primary)
                 }
@@ -46,11 +39,16 @@ struct DocumentDecisionSheet: View {
     @Environment(ImportCoordinator.self) private var importer
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query private var documents: [SourceDocument]
+    /// The one it's compared with.
+    @Query private var related: [SourceDocument]
 
-    private var other: SourceDocument? {
-        documents.first { $0.contentHash == document.relatedHash }
+    init(document: SourceDocument) {
+        self.document = document
+        let hash = document.relatedHash ?? ""
+        _related = Query(filter: #Predicate<SourceDocument> { $0.contentHash == hash })
     }
+
+    private var other: SourceDocument? { related.first }
 
     var body: some View {
         NavigationStack {
@@ -133,10 +131,11 @@ struct DocumentDecisionSheet: View {
 
     /// Fields whose readable values differ. Sensitive numbers aren't opened here.
     private func differences(from other: SourceDocument) -> [Change] {
-        document.kind.importantKeys.compactMap { key in
+        let oldFacts = CurrentFacts(other), newFacts = CurrentFacts(document)
+        return document.kind.importantKeys.compactMap { key in
             guard !key.isSensitive else { return nil }
-            let old = other.fact(key).flatMap { VaultReader.value(of: $0) }.map { VaultReader.display($0, for: key) }
-            let new = document.fact(key).flatMap { VaultReader.value(of: $0) }.map { VaultReader.display($0, for: key) }
+            let old = oldFacts[key].flatMap { VaultReader.value(of: $0) }.map { VaultReader.display($0, for: key) }
+            let new = newFacts[key].flatMap { VaultReader.value(of: $0) }.map { VaultReader.display($0, for: key) }
             guard old != new else { return nil }
             return Change(key: key, old: old ?? "—", new: new ?? "—")
         }
@@ -153,23 +152,19 @@ struct FileSummary: View {
     let document: SourceDocument
     var label: String?
 
+    @State private var file: SourceFile?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let label { Text(label).font(.footnote).foregroundStyle(.secondary) }
             Text(document.fileName)
-            Text(document.locationDescription ?? "Location unknown")
+            // A space keeps the line's place until Dossier found the file.
+            Text(file.map { $0.location ?? "Location unknown" } ?? " ")
                 .font(.footnote).foregroundStyle(.secondary)
             Text("Added \(document.ingestedAt.formatted(date: .abbreviated, time: .omitted))")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-    }
-}
-
-extension SourceDocument {
-    /// "iCloud Drive › Documents › IDs": the folder the file is in now. Follows the file if it was moved.
-    var locationDescription: String? {
-        guard let url = bookmark.flatMap(FileAccess.resolve)?.url else { return nil }
-        return FolderAccess.displayPath(for: url.deletingLastPathComponent())
+        .task(id: document.bookmark) { file = await SourceFile.load(document.bookmark) }
     }
 }
 

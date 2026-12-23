@@ -421,7 +421,7 @@ struct SavePDFSheet: View {
     let suggestedName: String
     /// The file's extension: scans are always PDFs; a file sent from another app keeps its type.
     var fileExtension = "pdf"
-    var footer = "Saved as a PDF in iCloud Drive, then read like any other file you add. Set a default folder in Settings; otherwise Dossier uses the folder you saved to last."
+    var footer = "Saved as a PDF in iCloud Drive, then read like any other file you add. You can set a default folder in Settings."
     let makePDF: () async -> Data?
     /// The saved file and its folder.
     let onSaved: (URL, URL) -> Void
@@ -429,7 +429,8 @@ struct SavePDFSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var folder = ScanFolders.preferredFolder
-    /// iCloud Drive › Dossier, where new files go unless you choose another folder.
+    @State private var hasChosenFolder = false
+    /// iCloud Drive › Dossier, where new files go unless you choose another folder, here or in Settings.
     @State private var library: URL?
     @State private var isChoosingFolder = false
     @State private var isWorking = false
@@ -487,7 +488,8 @@ struct SavePDFSheet: View {
             .task {
                 guard let found = await LibraryFolder.findRoot() else { return }
                 library = found
-                folder = found
+                // Finding it can take a moment, and you may have chosen a folder meanwhile.
+                if !hasChosenFolder, ScanFolders.defaultFolder == nil { folder = found }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -505,7 +507,7 @@ struct SavePDFSheet: View {
             .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
                 switch result {
                 case .success(let url):
-                    if ScanFolders.isInICloud(url) { folder = url } else { errorMessage = ScanFolders.SaveError.notInICloud.localizedDescription }
+                    if ScanFolders.isInICloud(url) { (folder, hasChosenFolder) = (url, true) } else { errorMessage = ScanFolders.SaveError.notInICloud.localizedDescription }
                 case .failure(let error):
                     errorMessage = error.localizedDescription
                 }

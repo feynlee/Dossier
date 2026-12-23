@@ -16,6 +16,17 @@ struct LibraryIndexTests {
         ], updated: .now)
     }
 
+    /// Files also asks while the iPhone is locked. "Can't be read" must not look like "there's nothing".
+    @Test func aLibraryThatCannotBeReadIsNotAnEmptyOne() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try LibraryIndex.read(from: url) == nil, "Nothing was published")
+        try JSONEncoder().encode(index).write(to: url)
+        #expect(try LibraryIndex.read(from: url)?.entries.count == 4)
+        try Data("sealed".utf8).write(to: url)
+        #expect(throws: (any Error).self) { try LibraryIndex.read(from: url) }
+    }
+
     @Test func foldersIncludeEveryLevelAboveADocument() {
         let folders = index.folders
         #expect(folders.contains(["Mei"]))

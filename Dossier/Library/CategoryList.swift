@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// One filing line for a category: what goes in it, or what goes in another category instead.
 nonisolated struct FilingLine: Codable, Equatable, Hashable, Sendable, Identifiable {
@@ -13,7 +14,7 @@ nonisolated struct FilingLine: Codable, Equatable, Hashable, Sendable, Identifia
     var isExclusion: Bool { pointsTo != nil }
 }
 
-/// One category: a shelf in the Vault and a top-level folder in the library.
+/// One category: a folder in the Vault and a top-level folder in the library.
 nonisolated struct CategoryDefinition: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The name you see. Unique in the list, ignoring case.
     var name: String
@@ -27,7 +28,7 @@ nonisolated struct CategoryDefinition: Codable, Equatable, Hashable, Sendable, I
     var exclusions: [FilingLine] { lines.filter(\.isExclusion) }
 }
 
-/// Your categories, in shelf order. The on-device model files documents into these only, following their
+/// Your categories, in the order of the Vault. The on-device model files documents into these only, following their
 /// lines. Saved as JSON in UserDefaults under `storageKey`, so a view that reads it with
 /// `@AppStorage(CategoryList.storageKey)` updates when it changes.
 nonisolated struct CategoryList: Codable, Equatable, Sendable {
@@ -55,9 +56,24 @@ nonisolated struct CategoryList: Codable, Equatable, Sendable {
     }
 
     /// The saved list, or the defaults when nothing is saved.
-    static var current: CategoryList {
-        CategoryList(json: UserDefaults.standard.string(forKey: storageKey) ?? "")
+    static var current: CategoryList { saved(UserDefaults.standard.string(forKey: storageKey) ?? "") }
+
+    /// The list saved as this JSON. The last one stays decoded: screens ask for the same list many times.
+    static func saved(_ json: String) -> CategoryList {
+        lastDecoded.withLock { last in
+            if let last, last.json == json { return last.list }
+            let list = CategoryList(json: json)
+            last = Decoded(json: json, list: list)
+            return list
+        }
     }
+
+    private struct Decoded {
+        var json: String
+        var list: CategoryList
+    }
+
+    private static let lastDecoded = Mutex<Decoded?>(nil)
 
     /// Changes the saved list.
     static func update(_ change: (inout CategoryList) -> Void) {
@@ -235,7 +251,7 @@ nonisolated struct CategoryList: Codable, Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    /// Lines you wrote, with the category each is on, in shelf order.
+    /// Lines you wrote, with the category each is on, in the order of the Vault.
     var rules: [(category: String, line: FilingLine)] {
         categories.flatMap { category in
             category.lines.filter { $0.isYours && !$0.text.isEmpty }.map { (category: category.name, line: $0) }
@@ -244,7 +260,7 @@ nonisolated struct CategoryList: Codable, Equatable, Sendable {
 
     // MARK: Defaults
 
-    /// The 14 default categories and their lines, in shelf order. Old names are aliases.
+    /// The 14 default categories and their lines, in the order of the Vault. Old names are aliases.
     static let defaults: CategoryList = {
         func c(_ name: String, _ includes: [String], _ exclusions: [(String, String)] = []) -> CategoryDefinition {
             CategoryDefinition(

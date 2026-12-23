@@ -68,6 +68,8 @@ final class SourceDocument {
     var engineNote: String?
     /// You chose to wait for Private Cloud Compute instead of reading it on this iPhone now.
     var waitsForCloud: Bool = false
+    /// You don't want reminders before this document ends.
+    var remindersOff: Bool = false
 
     init(contentHash: String, fileName: String, relativePath: String = "", folderID: String = "", kind: DocumentKind, title: String, engine: ExtractionEngine, pageCount: Int) {
         self.contentHash = contentHash
@@ -152,8 +154,8 @@ final class SourceDocument {
         facts.first { $0.key == key && $0.status != .superseded }
     }
 
-    /// Read, and past its expiry date.
-    var isExpired: Bool { isReady && (expiryDate.map { $0 < .now } ?? false) }
+    /// Read, and past its expiry date. It's still valid on that day.
+    var isExpired: Bool { isReady && (expiryDate.map { SimpleDate(utc: $0) < .today } ?? false) }
 
     var expiryDate: Date? {
         facts.first { $0.key == .expiryDate && $0.status != .superseded }?.plainDate
@@ -343,6 +345,8 @@ nonisolated enum FactCheck: String, Codable, Sendable {
     case pageText
     case userConfirmed
     case conflict
+    /// The file changed and says something else than what you confirmed, which is the second reading.
+    case differsFromYours
     case model
     case unchecked
 
@@ -353,6 +357,7 @@ nonisolated enum FactCheck: String, Codable, Sendable {
         case .pageText: "found in the page text"
         case .userConfirmed: "confirmed by you"
         case .conflict: "the readings differ"
+        case .differsFromYours: "differs from what you confirmed"
         case .model: "read with high confidence"
         case .unchecked: "not checked yet"
         }

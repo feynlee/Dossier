@@ -30,7 +30,13 @@ final class IncomingFiles {
         url.standardizedFileURL.path.hasPrefix(URL.homeDirectory.standardizedFileURL.path)
     }
 
-    enum Route {
+    /// What the banner says about files that turned out to be in the vault already, after it said they were added.
+    static func notice(copies: [ImportCoordinator.KnownFile], found: Int) -> String? {
+        guard found > 0, let last = copies.last else { return nil }
+        return found == 1 ? "\(last.file) is already in Dossier" : "\(found) files are already in Dossier"
+    }
+
+    nonisolated enum Route {
         /// Not a PDF or photo.
         case unsupported
         /// Already in iCloud Drive: add it where it is.
@@ -64,12 +70,18 @@ struct IncomingFilesModifier: ViewModifier {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
     @State private var choosingFolder: URL?
+    /// The unlock screen came up for this file.
+    @State private var offered: URL?
+    @State private var unlimited = Unlimited.shared
 
     func body(content: Content) -> some View {
         content
             .onOpenURL { incoming.receive($0) }
-            .onChange(of: incoming.current, initial: true) { handleNext() }
-            .onChange(of: isLocked) { handleNext() }
+            .task(id: Waiting(url: incoming.current, isLocked: isLocked || unlimited.isOffered)) { await handleNext() }
+            // A file is compared with the others when it's read.
+            .onChange(of: importer.copiesFound) { _, found in
+                if let notice = IncomingFiles.notice(copies: importer.duplicates, found: found) { show(notice) }
+            }
             .sheet(item: Binding(get: { choosingFolder.map(IncomingURL.init) }, set: { if $0 == nil { done() } })) { item in
                 let url = item.url
                 SavePDFSheet(
@@ -105,9 +117,29 @@ struct IncomingFilesModifier: ViewModifier {
             }
     }
 
-    private func handleNext() {
-        guard !isLocked, choosingFolder == nil, let url = incoming.current else { return }
-        switch IncomingFiles.route(for: url) {
+    /// The file to handle next. Handling starts over when it changes, and when Dossier is locked or unlocked. The
+    /// unlock screen covers it like the lock.
+    private struct Waiting: Equatable {
+        var url: URL?
+        var isLocked: Bool
+    }
+
+    private func handleNext() async {
+        guard !isLocked, !unlimited.isOffered, choosingFolder == nil, let url = incoming.current else { return }
+        let route = IncomingFiles.route(for: url)
+        if route != .unsupported, !unlimited.hasRoom(in: modelContext) {
+            let isKnown = await importer.hasFile(url, context: modelContext)
+            guard !Task.isCancelled else { return }
+            if isKnown || offered == url {
+                show(isKnown ? "\(url.lastPathComponent) is already in Dossier" : "\(url.lastPathComponent) wasn’t added")
+                incoming.finish(url)
+            } else {
+                offered = url
+                unlimited.isOffered = true
+            }
+            return
+        }
+        switch route {
         case .unsupported:
             show("\(url.lastPathComponent) isn’t a PDF or photo, so it wasn’t added.")
             incoming.finish(url)
@@ -117,7 +149,15 @@ struct IncomingFilesModifier: ViewModifier {
             show(added > 0 ? "Added \(url.lastPathComponent) from \(location)" : "\(url.lastPathComponent) is already in Dossier")
             incoming.finish(url)
         case .chooseFolder:
-            choosingFolder = url
+            // Don't ask where to keep a file you already have, such as an attachment you shared twice.
+            let isKnown = await importer.hasFile(url, context: modelContext)
+            guard !Task.isCancelled else { return }
+            if isKnown {
+                show("\(url.lastPathComponent) is already in Dossier")
+                incoming.finish(url)
+            } else {
+                choosingFolder = url
+            }
         }
     }
 

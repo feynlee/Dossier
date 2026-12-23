@@ -154,7 +154,7 @@ struct KnowledgeEntity: IndexedEntity {
         name = "\(subject) \(topic.name.replacingOccurrences(of: " · ", with: " "))".lowercased().capitalizedFirst
         value = topic.current.map { claim in
             if topic.behavior == .event, let date = claim.date { return date.display + (claim.label.map { " · \($0)" } ?? "") }
-            return claim.value.text.map { SimpleDate(iso: $0)?.display ?? $0 } ?? "ends in \(claim.value.hint ?? "····")"
+            return claim.value.text.map { SimpleDate(iso: $0)?.display ?? $0 } ?? claim.value.hint.map { "ends in \($0)" } ?? "Hidden number"
         } ?? "Unknown"
         person = topic.person
     }
@@ -190,10 +190,8 @@ struct KnowledgeEntityQuery: EntityStringQuery {
             if topic.person == knowledge.owner { return 0 }
             return topic.person == KnowledgeBuilder.household ? 1 : 2
         }
-        return Array(topics.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element).prefix(limit))
+        return Array(topics.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element).prefix(SiriPhrases.facts))
     }
-
-    nonisolated static let limit = 400
 }
 
 struct GetFactIntent: AppIntent {
@@ -207,9 +205,11 @@ struct GetFactIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        SiriLog.logger.notice("Get a fact: \(fact.id, privacy: .public)")
-        let spoken = "\(fact.name) is \(fact.value)."
-        return .result(value: fact.value, dialog: "\(spoken)")
+        SiriLog.logger.notice("Get a fact: \(fact.id, privacy: .private)")
+        let knowledge = try KnowledgeSnapshot.knowledge(in: VaultStore.container.mainContext)
+        // The name in the list is yours to say ("My passport expires"); Siri says "Your passport expires…".
+        let spoken = knowledge.topic(fact.id).flatMap { topic in topic.current.map { KnowledgeSpeech.sentence(topic, $0, knowledge: knowledge) } } ?? fact.value
+        return .result(value: fact.value, dialog: "\(spoken).")
     }
 }
 
@@ -220,26 +220,42 @@ enum KnowledgeIndexer {
 
     static var isOn: Bool { UserDefaults.standard.bool(forKey: settingKey) }
 
+    /// False when it stopped before the end: its task was cancelled, or something was saved meanwhile.
     @MainActor
-    static func refresh() async {
-        let index = CSSearchableIndex.default()
-        guard isOn, let knowledge = try? KnowledgeSnapshot.knowledge(in: VaultStore.container.mainContext) else {
-            try? await index.deleteAppEntities(ofType: KnowledgeEntity.self)
-            return
+    static func refresh() async -> Bool {
+        guard isOn else {
+            await clear()
+            return true
         }
-        let entities = knowledge.topics.map { KnowledgeEntity($0, knowledge: knowledge) }.filter { !$0.isSensitive }
-        try? await index.deleteAppEntities(ofType: KnowledgeEntity.self)
+        guard let knowledge = await KnowledgeSnapshot.prepare(in: VaultStore.container.mainContext) else { return false }
+        var entities: [KnowledgeEntity] = []
+        var turns = ShortTurns()
+        for topic in knowledge.topics {
+            await turns.pause()
+            let entity = KnowledgeEntity(topic, knowledge: knowledge)
+            if !entity.isSensitive { entities.append(entity) }
+        }
+        guard !Task.isCancelled else { return false }
+        await clear()
         do {
-            try await index.indexAppEntities(entities)
+            try await CSSearchableIndex.default().indexAppEntities(entities)
             SiriLog.logger.notice("Spotlight: indexed \(entities.count) facts")
         } catch {
             SiriLog.logger.error("Spotlight: indexing failed: \(error.localizedDescription, privacy: .public)")
         }
+        return !Task.isCancelled
+    }
+
+    /// Takes every fact out of the index, as when the setting is off or all data is deleted.
+    @MainActor
+    static func clear() async {
+        try? await CSSearchableIndex.default().deleteAppEntities(ofType: KnowledgeEntity.self)
     }
 }
 
 /// What Siri asked and what Dossier found, in the device log (Console › subsystem liziyue.Dossier, category Siri),
-/// to tell a question Dossier couldn't answer from one that never reached it. Names of facts only, never values.
+/// to tell a question Dossier couldn't answer from one that never reached it. The log can leave the iPhone, in a
+/// report about a problem: so your words, the names in your documents and the model's reply are private in it.
 enum SiriLog {
     static let logger = Logger(subsystem: "liziyue.Dossier", category: "Siri")
 
@@ -247,10 +263,10 @@ enum SiriLog {
         let question = KnowledgeQuestion(text, knowledge: knowledge)
         let top = KnowledgeSearch.search(question, in: knowledge, limit: 5)
             .map { "\($0.topic.person) · \($0.topic.name) (\(String(format: "%.1f", $0.score)))" }.joined(separator: "; ")
-        logger.notice("\(route, privacy: .public): \"\(text, privacy: .public)\" · owner \(knowledge.owner ?? "none", privacy: .public) · \(knowledge.topics.count) facts · about \(question.people.joined(separator: ","), privacy: .public) · top: \(top, privacy: .public)")
+        logger.notice("\(route, privacy: .public): \"\(text, privacy: .private)\" · owner \(knowledge.owner ?? "none", privacy: .private) · \(knowledge.topics.count) facts · about \(question.people.joined(separator: ","), privacy: .private) · top: \(top, privacy: .private)")
     }
 
     static func answered(_ answer: KnowledgeAnswer) {
-        logger.notice("Answered by \(answer.method.rawValue, privacy: .public), found \(answer.found) · \(answer.note ?? "", privacy: .public)")
+        logger.notice("Answered by \(answer.method.rawValue, privacy: .public), found \(answer.found) · \(answer.note ?? "", privacy: .private)")
     }
 }

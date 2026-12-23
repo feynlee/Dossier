@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delivery address (made up)</title>
+<!-- A checkout: the site's own autofill hints, states that load after the country is chosen, a phone number split in
+     three, and a card form that Dossier leaves alone. -->
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 520px; padding: 18px; color: #1a1a1a; }
+  .row { display: flex; gap: 10px; } .row > * { flex: 1; min-width: 0; } .f { margin: 10px 0; }
+  label { display: block; font-size: 13px; color: #555; } input, select { font: inherit; width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #bbb; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>Checkout</h1>
+<form onsubmit="return false">
+  <h2>Delivery</h2>
+  <div class="f"><label for="country">Country/Region</label><select id="country" name="countryCode" autocomplete="shipping country" data-want="US"><option value="">Choose</option><option value="CA">Canada</option><option value="UM">United States Minor Outlying Islands</option><option value="US">United States</option></select></div>
+  <div class="row">
+    <div class="f"><input name="firstName" placeholder="First name (optional)" autocomplete="shipping given-name" data-want="ANNA"></div>
+    <div class="f"><input name="lastName" placeholder="Last name" autocomplete="shipping family-name" data-want="ERIKSSON"></div>
+  </div>
+  <div class="f"><input name="address1" placeholder="Address" autocomplete="shipping address-line1" data-want="88 Pine Ave"></div>
+  <div class="f"><input name="address2" placeholder="Apartment, suite, etc. (optional)" autocomplete="shipping address-line2" data-want="Apt 12"></div>
+  <div class="row">
+    <div class="f"><input name="city" placeholder="City" autocomplete="shipping address-level2" data-want="Portland"></div>
+    <div class="f"><label for="zone">State</label><select id="zone" name="zone" autocomplete="shipping address-level1" data-want="OR"><option value="">Choose a country first</option></select></div>
+    <div class="f"><input name="postalCode" placeholder="ZIP code" autocomplete="shipping postal-code" data-want="97205"></div>
+  </div>
+  <fieldset class="f"><legend>Phone</legend><div class="row">
+    <input name="phone_area" maxlength="3" aria-label="Area code" data-want="503">
+    <input name="phone_prefix" maxlength="3" aria-label="Prefix" data-want="555">
+    <input name="phone_line" maxlength="4" aria-label="Line number" data-want="0134">
+  </div></fieldset>
+  <h2>Payment</h2>
+  <div class="f"><label for="cn">Card number</label><input id="cn" name="cardnumber" autocomplete="cc-number"></div>
+  <div class="f"><label for="cx">Expiration date (MM/YY)</label><input id="cx" name="exp" autocomplete="cc-exp"></div>
+  <div class="f"><label for="cname">Name on card</label><input id="cname" name="ccname" autocomplete="cc-name"></div>
+  <div class="f"><label for="gift">Gift card or discount code</label><input id="gift" name="discount"></div>
+</form>
+<script>
+  const zones = { US: [['CA', 'California'], ['OR', 'Oregon'], ['WA', 'Washington']], CA: [['BC', 'British Columbia'], ['ON', 'Ontario']] };
+  document.getElementById('country').addEventListener('change', (e) => {
+    const zone = document.getElementById('zone');
+    setTimeout(() => { zone.replaceChildren(new Option('State', '')); (zones[e.target.value] || []).forEach(([v, t]) => zone.add(new Option(t, v))); }, 400);
+  });
+</script>
+</body>
+</html>

@@ -46,6 +46,10 @@ nonisolated struct KnowledgeValue: Sendable, Equatable, Codable {
         return hint.map { "a number ending in \($0)" } ?? "a hidden number"
     }
 
+    /// You typed it in Personal information. The number of a document can then be another one than its page shows.
+    var isEdited: Bool { factID?.hasPrefix(Self.editedPrefix) == true }
+    static let editedPrefix = "edited-by-you|"
+
     /// For comparing two readings: the clear text, or the fingerprint of a sensitive value.
     var comparable: String? { text ?? fingerprint }
 }
@@ -91,6 +95,13 @@ nonisolated struct KnowledgeSource: Sendable, Hashable, Codable {
     var documentID: String
     var title: String
     var kind: DocumentKind
+    /// The country of a passport, or the one in the title of a visa, by the names people use for it: "China Chinese CHN".
+    var country: String?
+    /// The year it's known by: the one a tax form is for, the one in its title, or the one it starts in.
+    var year: Int?
+
+    /// Whether it's a US paper. A passport has to say so. The rest are, unless they name another country.
+    var isUS: Bool { country.map { $0.contains("USA") } ?? (kind != .passport) }
 }
 
 /// One document's statement about a topic.
@@ -107,6 +118,13 @@ nonisolated struct KnowledgeClaim: Sendable, Codable, Identifiable {
     var validUntil: SimpleDate?
     /// Extra words that help find it, such as a vaccine's brand or a dose number.
     var label: String?
+    /// Its document isn't in use any more: it ended, or a newer one took its place.
+    var isEnded = false
+
+    /// Where to say that the value is from: a number that you corrected isn't on its document.
+    var origin: KnowledgeSource {
+        value.isEdited ? KnowledgeSource(documentID: source.documentID, title: "Edited by you", kind: .addedByYou) : source
+    }
 }
 
 nonisolated struct KnowledgeTopic: Sendable, Codable, Identifiable {
@@ -160,6 +178,8 @@ nonisolated struct Knowledge: Sendable, Codable {
     var people: [KnowledgePerson]
     var topics: [KnowledgeTopic]
     var trips: [KnowledgeTrip]
+    /// Whose each document is, by its id. The household's are the owner's.
+    var holders: [String: String] = [:]
 
     func topics(for person: String) -> [KnowledgeTopic] { topics.filter { $0.person == person } }
     func topic(_ id: String) -> KnowledgeTopic? { topics.first { $0.id == id } }
@@ -224,6 +244,9 @@ nonisolated enum KnowledgeText {
         }
         return found.sorted { $0.0.lowerBound < $1.0.lowerBound }.map { $0.1 }
     }
+
+    /// The country, and not the word "us".
+    static var unitedStates: Regex<Substring> { #/\bU\.S\.(?:A\.)?|\b(?:US|(?i:usa|the\s+states|united\s+states(?:\s+of\s+america)?|american?))\b/# }
 
     static func days(from: SimpleDate, to: SimpleDate) -> Int {
         Int((to.date.timeIntervalSince(from.date) / 86_400).rounded())

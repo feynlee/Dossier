@@ -136,7 +136,8 @@ nonisolated enum LibraryFolder {
         while contains(current.appending(path: "x"), root: root), current.standardizedFileURL != root.standardizedFileURL,
               !destination.standardizedFileURL.path.hasPrefix(current.standardizedFileURL.path + "/"),
               let contents = try? FileManager.default.contentsOfDirectory(atPath: current.path),
-              contents.allSatisfy({ $0.hasPrefix(".") }) {
+              // A ".name.icloud" placeholder is a file that isn't downloaded, so the folder isn't empty.
+              contents.allSatisfy({ $0.hasPrefix(".") && !$0.hasSuffix(".icloud") }) {
             try? FileManager.default.removeItem(at: current)
             current = current.deletingLastPathComponent()
         }

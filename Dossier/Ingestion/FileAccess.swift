@@ -97,15 +97,26 @@ nonisolated enum FileAccess {
         var writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { url in
             do {
-                let handle = try FileHandle(forWritingTo: url)
-                defer { try? handle.close() }
-                try handle.truncate(atOffset: 0)
-                try handle.write(contentsOf: data)
+                let old = try Data(contentsOf: url)
+                do {
+                    try overwrite(url, with: data)
+                } catch {
+                    // It stopped halfway, on a full iPhone say. The file gets its old contents back.
+                    try? overwrite(url, with: old)
+                    throw error
+                }
             } catch {
                 writeError = error
             }
         }
         if let error = coordinationError ?? writeError { throw error }
+    }
+
+    private static func overwrite(_ file: URL, with data: Data) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: data)
+        try handle.truncate(atOffset: UInt64(data.count))
     }
 
     static func isPDF(_ url: URL) -> Bool {

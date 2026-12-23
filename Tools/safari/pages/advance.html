@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Your details</title></head>
+<body><h2>Your details</h2><form onsubmit="return false"><p><label>First name <input id="first"></label></p><p><label>Last name <input id="last"></label></p>
+<p>Phone <input id="a" maxlength="3" size="3" aria-label="Area code"> <input id="b" maxlength="3" size="3" aria-label="Phone prefix"> <input id="c" maxlength="4" size="4" aria-label="Phone line number"></p><p><label>Notes <textarea id="notes"></textarea></label></p></form>
+<script>
+  // Goes to the next box once one is full: at once, and a moment later as React does.
+  const boxes = ['a', 'b', 'c', 'notes'].map((id) => document.getElementById(id));
+  boxes.slice(0, 3).forEach((box, i) => box.addEventListener('input', () => { if (box.value.length === box.maxLength) { boxes[i + 1].focus(); setTimeout(() => boxes[i + 1].focus(), 30); } }));
+</script></body></html>

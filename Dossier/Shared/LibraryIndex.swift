@@ -41,9 +41,13 @@ nonisolated struct LibraryIndex: Codable, Equatable, Sendable {
         filesDirectory?.appending(path: entry.fileExtension.isEmpty ? entry.id : "\(entry.id).\(entry.fileExtension)")
     }
 
-    static func load() -> LibraryIndex? {
-        guard let url = indexURL, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(LibraryIndex.self, from: data)
+    static func load() -> LibraryIndex? { try? read() }
+
+    /// Nil when there's no library. Throws when there is one that can't be read, because the iPhone is locked: Files
+    /// asks then too, and must not take that for an empty library.
+    static func read(from url: URL? = indexURL) throws -> LibraryIndex? {
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(LibraryIndex.self, from: Data(contentsOf: url))
     }
 
     func save() throws {

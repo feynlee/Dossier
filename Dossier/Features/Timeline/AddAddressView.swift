@@ -5,7 +5,6 @@ import SwiftUI
 /// home has a lease on file.
 struct AddAddressView: View {
     let gap: LifeTimeline.Gap
-    let onSave: () -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -27,6 +26,8 @@ struct AddAddressView: View {
                 } footer: {
                     Text("Marked as added by you. It isn’t checked against a document.")
                 }
+                // Dates are stored as calendar days at midnight UTC.
+                .environment(\.timeZone, .gmt)
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(Color.dsWarning)
                 }
@@ -50,6 +51,8 @@ struct AddAddressView: View {
     private func save() {
         do {
             let line = address.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: ", ")
+            // The picker shows the first day when you move that past the last day, and keeps the old last day.
+            let end = max(start, end)
             let document = SourceDocument(
                 contentHash: "added-\(UUID().uuidString)", fileName: "Added by you", relativePath: "",
                 kind: .addedByYou, title: "Home at \(line.components(separatedBy: ",").first ?? line)",
@@ -68,7 +71,6 @@ struct AddAddressView: View {
                 modelContext.insert(fact)
             }
             try modelContext.save()
-            onSave()
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

@@ -14,7 +14,7 @@ enum ScreenCheck {
     static func pass(reason: String) async -> Bool {
         guard isOn else { return true }
         guard let context = try? await Authenticator.authenticate(reason: reason, fresh: true) else { return false }
-        VaultSession.shared.begin(context)
+        await VaultSession.shared.start(context)
         return true
     }
 }
@@ -40,6 +40,7 @@ private struct ScreenCheckGate: ViewModifier {
                         } actions: {
                             Button("Unlock") { Task { await check() } }
                                 .buttonStyle(.borderedProminent)
+                                .tint(Color.dsTintFill)
                                 .disabled(isChecking)
                         }
                     }

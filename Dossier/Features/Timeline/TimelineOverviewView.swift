@@ -6,63 +6,80 @@ import SwiftUI
 struct TimelineOverviewView: View {
     let timeline: LifeTimeline
 
-    @State private var selectedDate: Date?
-
-    private var domain: ClosedRange<Date> {
-        let years = timeline.years
-        return (SimpleDate(year: years.lowerBound, month: 1, day: 1) ?? .distantPast).date...(SimpleDate(year: years.upperBound + 1, month: 1, day: 1) ?? .distantFuture).date
-    }
+    /// Read only by the views that show it: this one, with both charts, isn't drawn again while a finger moves.
+    @State private var selection = SelectedDate()
 
     var body: some View {
         List {
             Section {
-                lanes
-                    .frame(height: CGFloat(80 + 26 * laneCount))
+                Lanes(lanes: TimelineLanes(timeline), selection: selection)
             } footer: {
                 Text("Tap or drag across the chart to see a date.")
             }
 
-            if let selectedDate {
-                OnDateCard(timeline: timeline, date: SimpleDate(utc: selectedDate))
-            }
+            OnSelectedDate(timeline: timeline, selection: selection)
 
             Section("Days outside the US") {
-                daysAbroad.frame(height: 150)
+                DaysAbroadChart(timeline: timeline).frame(height: 150)
             }
         }
     }
+}
 
-    private var laneCount: Int { 3 + timeline.documents.count }
+/// The date you chose on the chart.
+@Observable
+private final class SelectedDate {
+    /// Where the crosshair is.
+    private(set) var date: Date?
+    /// The day it's on. A finger passes many positions within one day.
+    private(set) var day: SimpleDate?
 
-    private var lanes: some View {
+    func select(_ date: Date) {
+        if date != self.date { self.date = date }
+        let day = SimpleDate(utc: date)
+        if day != self.day { self.day = day }
+    }
+}
+
+/// The chart with the bands of the chosen day lit. The chart is drawn again only when other bands light up.
+private struct Lanes: View {
+    let lanes: TimelineLanes
+    let selection: SelectedDate
+
+    var body: some View {
+        LanesChart(lanes: lanes, active: lanes.active(on: selection.day), selection: selection)
+            .equatable()
+            .frame(height: CGFloat(80 + 26 * lanes.count))
+    }
+}
+
+private struct LanesChart: View, Equatable {
+    let lanes: TimelineLanes
+    let active: Set<TimelineLanes.Band.ID>
+    let selection: SelectedDate
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.active == rhs.active && lhs.lanes == rhs.lanes && lhs.selection === rhs.selection
+    }
+
+    var body: some View {
         Chart {
-            ForEach(timeline.homes) { home in
-                band(lane: "Homes", name: home.address.components(separatedBy: ",").first ?? home.address, start: home.start, end: home.end)
-            }
-            ForEach(timeline.gaps, id: \.start) { gap in
+            ForEach(lanes.homes) { mark($0) }
+            ForEach(lanes.gaps, id: \.start) { gap in
                 RectangleMark(xStart: .value("From", gap.start.date), xEnd: .value("To", gap.end.date), y: .value("Lane", "Homes"), height: 18)
                     .foregroundStyle(Color.dsWarning.opacity(0.35))
             }
-            ForEach(timeline.statuses) { status in
-                band(lane: "Status", name: status.name, start: status.start, end: status.end)
-            }
-            ForEach(timeline.documents) { document in
-                band(lane: document.name, name: "", start: document.start, end: document.end)
-            }
-            ForEach(timeline.trips) { trip in
+            ForEach(lanes.statuses) { mark($0) }
+            ForEach(lanes.documents) { mark($0) }
+            ForEach(lanes.trips) { trip in
                 PointMark(x: .value("Departed", trip.departure.date), y: .value("Lane", "Trips"))
                     .symbol { Capsule().fill(Color.dsTint).frame(width: 3, height: 14) }
             }
-            if let selectedDate {
-                RuleMark(x: .value("Selected", selectedDate))
-                    .foregroundStyle(Color.dsTint)
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-            }
-            RuleMark(x: .value("Today", timeline.today.date))
+            RuleMark(x: .value("Today", lanes.today.date))
                 .foregroundStyle(.primary)
                 .lineStyle(StrokeStyle(lineWidth: 1))
         }
-        .chartXScale(domain: domain)
+        .chartXScale(domain: lanes.range)
         .chartXAxis {
             AxisMarks(values: .stride(by: .year)) { _ in
                 AxisGridLine()
@@ -76,25 +93,55 @@ struct TimelineOverviewView: View {
                 }
             }
         }
-        .chartDateSelection { selectedDate = $0 }
-    }
-
-    @ChartContentBuilder
-    private func band(lane: String, name: String, start: SimpleDate?, end: SimpleDate?) -> some ChartContent {
-        let from = start ?? SimpleDate(utc: domain.lowerBound)
-        let to = end ?? timeline.today
-        let active = selectedDate.map { SimpleDate(utc: $0) }.map { from <= $0 && $0 <= to } ?? (end == nil)
-        RectangleMark(xStart: .value("From", max(from.date, domain.lowerBound)), xEnd: .value("To", min(to.date, domain.upperBound)), y: .value("Lane", lane), height: 18)
-            .foregroundStyle(active ? Color.dsTintFill : Color.dsTintSoft)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .annotation(position: .overlay, alignment: .leading) {
-                if !name.isEmpty {
-                    Text(name).font(.system(size: 9, weight: .semibold)).foregroundStyle(active ? Color.white : Color.primary).padding(.leading, 4).lineLimit(1)
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let plotFrame = proxy.plotFrame {
+                    Crosshair(selection: selection, proxy: proxy, plot: geometry[plotFrame])
                 }
             }
+        }
+        .chartDateSelection { selection.select($0) }
     }
 
-    private var daysAbroad: some View {
+    private func mark(_ band: TimelineLanes.Band) -> some ChartContent {
+        let isActive = active.contains(band.id)
+        return RectangleMark(
+            xStart: .value("From", max(band.start.date, lanes.range.lowerBound)),
+            xEnd: .value("To", min(band.end.date, lanes.range.upperBound)),
+            y: .value("Lane", band.lane), height: 18
+        )
+        .foregroundStyle(isActive ? Color.dsTintFill : Color.dsTintSoft)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .annotation(position: .overlay, alignment: .leading) {
+            if !band.name.isEmpty {
+                Text(band.name).font(.system(size: 9, weight: .semibold)).foregroundStyle(isActive ? Color.white : Color.primary).padding(.leading, 4).lineLimit(1)
+            }
+        }
+    }
+}
+
+/// The dashed line on the chosen date. Over the chart and not a mark in it: a finger that moves draws this line,
+/// and not the whole chart.
+private struct Crosshair: View {
+    let selection: SelectedDate
+    let proxy: ChartProxy
+    let plot: CGRect
+
+    var body: some View {
+        if let date = selection.date, let x = proxy.position(forX: date) {
+            Path { path in
+                path.move(to: CGPoint(x: plot.minX + x, y: plot.minY))
+                path.addLine(to: CGPoint(x: plot.minX + x, y: plot.maxY))
+            }
+            .stroke(Color.dsTint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+        }
+    }
+}
+
+private struct DaysAbroadChart: View {
+    let timeline: LifeTimeline
+
+    var body: some View {
         Chart(Array(timeline.years), id: \.self) { year in
             let days = timeline.daysAbroad(in: year)
             BarMark(x: .value("Year", String(year)), y: .value("Days", days))
@@ -104,6 +151,15 @@ struct TimelineOverviewView: View {
                 }
         }
         .chartYAxis(.hidden)
+    }
+}
+
+private struct OnSelectedDate: View {
+    let timeline: LifeTimeline
+    let selection: SelectedDate
+
+    var body: some View {
+        if let day = selection.day { OnDateCard(timeline: timeline, date: day) }
     }
 }
 

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visa application (made up)</title>
+<!-- In the style of the DS-160: ASP.NET names, dates split in three, "Does Not Apply" boxes, a contact person
+     who isn't you. data-want is the value Dossier should enter; a field without it must stay empty. -->
+<style>
+  body { font: 15px Arial, sans-serif; margin: 12px; color: #222; }
+  h2 { background: #1b3a5d; color: #fff; font-size: 16px; padding: 6px 8px; margin: 22px 0 8px; }
+  .field-groups { padding: 6px 0; } .field { margin: 8px 0; }
+  label, .q { display: block; font-size: 13px; margin-bottom: 3px; }
+  input[type=text], select { font-size: 16px; padding: 5px; border: 1px solid #999; }
+  td { vertical-align: top; padding: 3px 6px 3px 0; } .hint { font-size: 11px; color: #666; }
+</style>
+</head>
+<body>
+<h1>Online Nonimmigrant Visa Application</h1>
+<form name="aspnetForm" method="post" onsubmit="return false">
+  <h2>Personal Information 1</h2>
+  <div class="field-groups">
+    <div class="field"><label for="ctl00_tbxAPP_SURNAME">Surnames</label>
+      <input type="text" id="ctl00_tbxAPP_SURNAME" name="ctl00$SiteContentPlaceHolder$FormView1$tbxAPP_SURNAME" maxlength="33" data-want="ERIKSSON">
+      <div class="hint">(e.g., Hernandez Garcia)</div></div>
+    <div class="field"><label for="ctl00_tbxAPP_GIVEN_NAME">Given Names</label>
+      <input type="text" id="ctl00_tbxAPP_GIVEN_NAME" name="ctl00$SiteContentPlaceHolder$FormView1$tbxAPP_GIVEN_NAME" maxlength="33" data-want="ANNA MARIA"></div>
+    <div class="field"><label for="ctl00_tbxAPP_FULL_NAME_NATIVE">Full Name in Native Alphabet</label>
+      <input type="text" id="ctl00_tbxAPP_FULL_NAME_NATIVE" name="ctl00$SiteContentPlaceHolder$FormView1$tbxAPP_FULL_NAME_NATIVE">
+      <input type="checkbox" id="cbna"><label for="cbna" style="display:inline">Does Not Apply/Technology Not Available</label></div>
+    <div class="field"><span class="q">Have you ever used other names (i.e., maiden, religious, professional, alias, etc.)?</span>
+      <table><tr><td><input id="rblOther_0" type="radio" name="ctl00$rblOtherNames" value="Y"><label for="rblOther_0">Yes</label></td>
+        <td><input id="rblOther_1" type="radio" name="ctl00$rblOtherNames" value="N"><label for="rblOther_1">No</label></td></tr></table></div>
+    <div class="field"><h4>Other Names Used</h4>
+      <label for="alias1">Other Surnames Used (maiden, religious, professional, aliases, etc.)</label><input type="text" id="alias1" name="ctl00$DListAlias$ctl00$tbxSURNAME">
+      <label for="alias2">Other Given Names Used</label><input type="text" id="alias2" name="ctl00$DListAlias$ctl00$tbxGIVEN_NAME"></div>
+    <div class="field"><label for="ddlGender">Sex</label>
+      <select id="ddlGender" name="ctl00$ddlAPP_GENDER" data-want="FEMALE"><option value="">- SELECT ONE -</option><option value="M">MALE</option><option value="F">FEMALE</option></select></div>
+    <div class="field"><label for="ddlMarital">Marital Status</label>
+      <select id="ddlMarital" name="ctl00$ddlAPP_MARITAL_STATUS" data-want="MARRIED"><option value="">- SELECT ONE -</option><option value="M">MARRIED</option><option value="C">COMMON LAW MARRIAGE</option><option value="S">SINGLE</option><option value="W">WIDOWED</option><option value="D">DIVORCED</option><option value="L">LEGALLY SEPARATED</option></select></div>
+    <h4>Date and Place of Birth</h4>
+    <div class="field"><span class="q">Date</span>
+      <select id="ddlDOBDay" name="ctl00$ddlDOBDay" class="days" data-want="12"><option value=""></option></select>
+      <select id="ddlDOBMonth" name="ctl00$ddlDOBMonth" class="months" data-want="AUG"><option value=""></option></select>
+      <input type="text" id="tbxDOBYear" name="ctl00$tbxDOBYear" maxlength="4" size="4" data-want="1990">
+      <div class="hint">(Format: DD-MMM-YYYY)</div></div>
+    <div class="field"><label for="tbxAPP_POB_CITY">City</label><input type="text" id="tbxAPP_POB_CITY" name="ctl00$tbxAPP_POB_CITY" data-want="STOCKHOLM"></div>
+    <div class="field"><label for="tbxAPP_POB_ST">State/Province</label><input type="text" id="tbxAPP_POB_ST" name="ctl00$tbxAPP_POB_ST_PROVINCE">
+      <input type="checkbox" id="pobna"><label for="pobna" style="display:inline">Does Not Apply</label></div>
+    <div class="field"><label for="ddlPOB">Country/Region</label>
+      <select id="ddlPOB" name="ctl00$ddlAPP_POB_CNTRY" class="countries" data-want="SWEDEN"><option value="">- SELECT ONE -</option></select></div>
+  </div>
+
+  <h2>Personal Information 2</h2>
+  <div class="field"><label for="ddlNat">Country/Region of Origin (Nationality)</label>
+    <select id="ddlNat" name="ctl00$ddlAPP_NATL" class="countries" data-want="SWEDEN"><option value="">- SELECT ONE -</option></select></div>
+  <div class="field"><label for="tbxNID">National Identification Number</label><input type="text" id="tbxNID" name="ctl00$tbxAPP_NATIONAL_ID"></div>
+  <div class="field"><label for="tbxSSN1">U.S. Social Security Number</label>
+    <input type="text" id="tbxSSN1" name="ctl00$tbxAPP_SSN1" maxlength="3" size="3" data-want="000"> -
+    <input type="text" id="tbxSSN2" name="ctl00$tbxAPP_SSN2" maxlength="2" size="2" data-want="12"> -
+    <input type="text" id="tbxSSN3" name="ctl00$tbxAPP_SSN3" maxlength="4" size="4" data-want="3456"></div>
+  <div class="field"><label for="tbxTAX">U.S. Taxpayer ID Number</label><input type="text" id="tbxTAX" name="ctl00$tbxAPP_TAX_ID"></div>
+
+  <h2>Address and Phone Information</h2>
+  <h4>Home Address</h4>
+  <div class="field"><label for="ln1">Street Address (Line 1)</label><input type="text" id="ln1" name="ctl00$tbxAPP_ADDR_LN1" data-want="88 Pine Ave"></div>
+  <div class="field"><label for="ln2">Street Address (Line 2) <em>*Optional</em></label><input type="text" id="ln2" name="ctl00$tbxAPP_ADDR_LN2" data-want="Apt 12"></div>
+  <div class="field"><label for="hcity">City</label><input type="text" id="hcity" name="ctl00$tbxAPP_ADDR_CITY" data-want="Portland"></div>
+  <div class="field"><label for="hst">State/Province</label><input type="text" id="hst" name="ctl00$tbxAPP_ADDR_STATE" data-want="OR"></div>
+  <div class="field"><label for="hzip">Postal Zone/ZIP Code</label><input type="text" id="hzip" name="ctl00$tbxAPP_ADDR_POSTAL_CD" data-want="97205"></div>
+  <div class="field"><label for="hcountry">Country/Region</label>
+    <select id="hcountry" name="ctl00$ddlCountry" class="countries" data-want="UNITED STATES OF AMERICA"><option value="">- SELECT ONE -</option></select></div>
+  <h4>Phone</h4>
+  <div class="field"><label for="ph1">Primary Phone Number</label><input type="text" id="ph1" name="ctl00$tbxAPP_HOME_TEL" data-want="(503) 555-0134"></div>
+  <div class="field"><label for="ph2">Secondary Phone Number</label><input type="text" id="ph2" name="ctl00$tbxAPP_MOBILE_TEL"></div>
+  <div class="field"><label for="ph3">Work Phone Number</label><input type="text" id="ph3" name="ctl00$tbxAPP_BUS_TEL"></div>
+  <div class="field"><label for="em">Email Address</label><input type="text" id="em" name="ctl00$tbxAPP_EMAIL_ADDR" data-want="anna@example.com"></div>
+
+  <h2>Passport/Travel Document Information</h2>
+  <div class="field"><label for="ppt">Passport/Travel Document Type</label>
+    <select id="ppt" name="ctl00$ddlPPT_TYPE"><option value="">- SELECT ONE -</option><option value="R">REGULAR</option><option value="O">OFFICIAL</option><option value="D">DIPLOMATIC</option></select></div>
+  <div class="field"><label for="ppn">Passport/Travel Document Number</label><input type="text" id="ppn" name="ctl00$tbxPPT_NUM" data-want="C01234567"></div>
+  <div class="field"><label for="ppb">Passport Book Number</label><input type="text" id="ppb" name="ctl00$tbxPPT_BOOK_NUM"></div>
+  <div class="field"><label for="ppc">Country/Authority that Issued Passport/Travel Document</label>
+    <select id="ppc" name="ctl00$ddlPPT_ISSUED_CNTRY" class="countries" data-want="SWEDEN"><option value="">- SELECT ONE -</option></select></div>
+  <h4>Where was the Passport/Travel Document Issued?</h4>
+  <div class="field"><label for="ppic">City</label><input type="text" id="ppic" name="ctl00$tbxPPT_ISSUED_IN_CITY"></div>
+  <div class="field"><label for="ppis">State/Province *If shown on passport</label><input type="text" id="ppis" name="ctl00$tbxPPT_ISSUED_IN_STATE"></div>
+  <div class="field"><span class="q">Issuance Date</span>
+    <select name="ctl00$ddlPPT_ISSUED_DTEDay" id="pid" class="days" data-want="14"><option value=""></option></select>
+    <select name="ctl00$ddlPPT_ISSUED_DTEMonth" id="pim" class="months" data-want="MAR"><option value=""></option></select>
+    <input type="text" name="ctl00$tbxPPT_ISSUEDYear" id="piy" maxlength="4" size="4" data-want="2019"></div>
+  <div class="field"><span class="q">Expiration Date</span>
+    <select name="ctl00$ddlPPT_EXPIRE_DTEDay" id="pxd" class="days" data-want="14"><option value=""></option></select>
+    <select name="ctl00$ddlPPT_EXPIRE_DTEMonth" id="pxm" class="months" data-want="MAR"><option value=""></option></select>
+    <input type="text" name="ctl00$tbxPPT_EXPIREYear" id="pxy" maxlength="4" size="4" data-want="2029"></div>
+
+  <h2>U.S. Point of Contact Information</h2>
+  <div class="field"><label for="cs">Surnames</label><input type="text" id="cs" name="ctl00$tbxUS_POC_SURNAME"></div>
+  <div class="field"><label for="cg">Given Names</label><input type="text" id="cg" name="ctl00$tbxUS_POC_GIVEN_NAME"></div>
+  <div class="field"><label for="co">Organization Name</label><input type="text" id="co" name="ctl00$tbxUS_POC_ORGANIZATION"></div>
+  <div class="field"><label for="ca">U.S. Street Address (Line 1)</label><input type="text" id="ca" name="ctl00$tbxUS_POC_ADDR_LN1"></div>
+  <div class="field"><label for="cc">City</label><input type="text" id="cc" name="ctl00$tbxUS_POC_ADDR_CITY"></div>
+  <div class="field"><label for="cp">Phone Number</label><input type="text" id="cp" name="ctl00$tbxUS_POC_HOME_TEL"></div>
+
+  <h2>Family Information: Relatives</h2>
+  <h4>Father's Full Name and Date of Birth</h4>
+  <div class="field"><label for="fs">Surnames</label><input type="text" id="fs" name="ctl00$tbxFATHER_SURNAME" data-want="ERIKSSON"></div>
+  <div class="field"><label for="fg">Given Names</label><input type="text" id="fg" name="ctl00$tbxFATHER_GIVEN_NAME" data-want="ERIK"></div>
+  <div class="field"><span class="q">Date of Birth</span>
+    <select name="ctl00$ddlFathersDOBDay" id="fd" class="days" data-want="03"><option value=""></option></select>
+    <select name="ctl00$ddlFathersDOBMonth" id="fm" class="months" data-want="FEB"><option value=""></option></select>
+    <input type="text" name="ctl00$tbxFathersDOBYear" id="fy" maxlength="4" size="4" data-want="1958"></div>
+  <h4>Mother's Full Name and Date of Birth</h4>
+  <div class="field"><label for="ms">Surnames</label><input type="text" id="ms" name="ctl00$tbxMOTHER_SURNAME" data-want="BERG"></div>
+  <div class="field"><label for="mg">Given Names</label><input type="text" id="mg" name="ctl00$tbxMOTHER_GIVEN_NAME" data-want="KARIN"></div>
+  <p><button type="submit">Next: Work</button></p>
+</form>
+<script>
+  const pad = (n) => String(n).padStart(2, '0');
+  document.querySelectorAll('.days').forEach((s) => { for (let d = 1; d <= 31; d++) s.add(new Option(pad(d), d)); });
+  document.querySelectorAll('.months').forEach((s) => ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'].forEach((m) => s.add(new Option(m, m))));
+  const countries = [['AFGH', 'AFGHANISTAN'], ['CAN', 'CANADA'], ['CHIN', 'CHINA'], ['SWDN', 'SWEDEN'], ['SWTZ', 'SWITZERLAND'], ['GRBR', 'UNITED KINGDOM'], ['UMI', 'UNITED STATES MINOR OUTLYING ISLANDS'], ['USA', 'UNITED STATES OF AMERICA'], ['VTNM', 'VIETNAM']];
+  document.querySelectorAll('.countries').forEach((s) => countries.forEach(([v, t]) => s.add(new Option(t, v))));
+</script>
+</body>
+</html>

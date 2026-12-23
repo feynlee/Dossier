@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Open an account</title>
+<style>body { font: 16px system-ui; margin: 16px; } label { display: block; margin-top: 10px; } input, select { font: inherit; width: 100%; box-sizing: border-box; }
+/* What a site keeps at the bottom, over the page. */
+footer { position: fixed; inset: auto 0 0 0; padding: 12px; background: #fff; border-top: 1px solid #ccc; } footer button { width: 100%; height: 44px; }</style></head>
+<body><h1>Open an account</h1><form id="form" onsubmit="return false"></form><footer><button id="next">Continue</button></footer>
+<script>
+  // Draws one step at a time, as React does.
+  const steps = [
+    '<h2>About you</h2><label for="a">First name</label><input id="a"><label for="b">Last name</label><input id="b"><label for="c">Date of birth</label><input id="c" placeholder="MM/DD/YYYY"><label for="d">Email</label><input id="d" type="email">',
+    '<h2>Where you live</h2><label for="e">Street address</label><input id="e"><label for="f">City</label><input id="f"><label for="g">ZIP code</label><input id="g"><label for="h">Social Security number</label><input id="h">',
+    '<h2>Thank you</h2><p>We’ll write to you.</p>',
+  ];
+  let step = 0;
+  const draw = () => { document.getElementById('form').innerHTML = steps[step]; };
+  document.getElementById('next').onclick = () => { step += 1; draw(); };
+  draw();
+</script></body></html>

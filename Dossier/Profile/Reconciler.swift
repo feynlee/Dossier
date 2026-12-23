@@ -143,7 +143,8 @@ nonisolated enum Reconciler {
 
     /// The form values are compared in. For sensitive keys this is what gets fingerprinted.
     static func normalize(_ value: String, for key: ProfileKey) -> String {
-        let folded = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US")).uppercased()
+        // A passport in two scripts ("四川/SICHUAN") and a card in one say the same.
+        let folded = TwoScripts.latin(value).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US")).uppercased()
         switch key {
         case .surname, .givenNames:
             let letters = folded.map { $0.isLetter ? $0 : " " }
@@ -151,7 +152,7 @@ nonisolated enum Reconciler {
         case .dateOfBirth:
             return SimpleDate(iso: value)?.iso ?? folded
         case .sex:
-            return String(folded.first { $0.isLetter } ?? " ")
+            return TwoScripts.sex(folded) ?? " "
         case .placeOfBirth, .nationality:
             return String(folded.filter(\.isLetter))
         case .alienNumber:
@@ -168,8 +169,11 @@ nonisolated enum Reconciler {
         case .surname, .givenNames:
             return namesCompatible(lhs, rhs)
         case .placeOfBirth, .nationality:
-            // "UTOPIA" and "UTOPIAN", "SWEDEN" and "SWEDISH" name the same country.
-            return lhs.count >= 4 && rhs.count >= 4 && lhs.prefix(4) == rhs.prefix(4)
+            // "UTOPIA" and "UTOPIAN", "SWEDEN" and "SWEDISH" name the same country: a shared stem of 4 or more
+            // letters, with at most 2 letters of the shorter name left over. "UNITED STATES" and "UNITED
+            // KINGDOM" share only "UNITED", so they differ.
+            let shared = zip(lhs, rhs).prefix { $0 == $1 }.count
+            return shared >= 4 && min(lhs.count, rhs.count) - shared <= 2
         default:
             return false
         }

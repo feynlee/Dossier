@@ -15,18 +15,28 @@ extension View {
     }
 }
 
+extension EnvironmentValues {
+    /// The Vault's stage, on the page of a document that is open there: going back closes the page. Nil on a page that
+    /// was pushed: that one closes with `dismiss`.
+    @Entry var pageStage: VaultStage?
+}
+
 private struct RemoveDocumentsModifier: ViewModifier {
     @Binding var documents: [SourceDocument]
     let leavingScreen: Bool
     let onRemove: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.pageStage) private var pageStage
     @Environment(ImportCoordinator.self) private var importer
     @Environment(\.modelContext) private var modelContext
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
-    @Query private var all: [SourceDocument]
 
-    private var removesEverything: Bool { !all.isEmpty && documents.count >= all.count }
+    /// Counted only while the question shows. A query here would read every document again after each change.
+    private var removesEverything: Bool {
+        guard !documents.isEmpty, let all = try? modelContext.fetchCount(FetchDescriptor<SourceDocument>()) else { return false }
+        return all > 0 && documents.count >= all
+    }
 
     private var title: String {
         if documents.count == 1 { return "Remove “\(documents[0].title)”?" }
@@ -43,7 +53,9 @@ private struct RemoveDocumentsModifier: ViewModifier {
                 let removed = documents
                 let everything = removesEverything
                 documents = []
-                if leavingScreen {
+                if leavingScreen, let pageStage {
+                    pageStage.back { remove(removed, everything: everything) }
+                } else if leavingScreen {
                     dismiss()
                     Task {
                         // Let the screen close first, so it never shows a removed document.
@@ -103,12 +115,16 @@ struct EmptyVault: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Add your documents", systemImage: "doc.badge.plus")
+            VStack(spacing: 20) {
+                StackDrawing()
+                Text("Add your documents")
+            }
         } description: {
             Text("Scan your passport, green card, visa, lease or travel records with the camera, or choose files from iCloud Drive. Dossier reads only what you add and never changes your files.")
         } actions: {
             Button("Scan Documents", systemImage: "doc.viewfinder") { isScanning = true }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.dsTintFill)
             Button("Choose Files", systemImage: "doc") { isPickingFiles = true }
         }
         .tint(.dsTint)
@@ -121,14 +137,17 @@ struct AddDocumentsMenuItems: View {
     @Binding var isPickingFiles: Bool
     @Binding var isScanning: Bool
 
+    @Environment(Unlimited.self) private var unlimited
+    @Environment(\.modelContext) private var modelContext
+
     var body: some View {
-        Button { isScanning = true } label: {
+        Button { unlimited.ifRoom(in: modelContext) { isScanning = true } } label: {
             Label {
                 Text("Scan Documents")
                 Text("Use the camera")
             } icon: { Image(systemName: "doc.viewfinder") }
         }
-        Button { isPickingFiles = true } label: {
+        Button { unlimited.ifRoom(in: modelContext) { isPickingFiles = true } } label: {
             Label {
                 Text("Choose Files")
                 Text("Tap a file to add it, or Select for several")

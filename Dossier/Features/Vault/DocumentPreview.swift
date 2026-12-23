@@ -5,14 +5,33 @@ import UIKit
 /// The original file, zoomable and pannable, with the selected fact outlined where it was read.
 struct DocumentPreview: UIViewRepresentable {
     let pdf: PDFDocument
-    /// 1-based page and the normalized (top-left origin) box of the selected fact.
-    var highlight: (page: Int, rect: CGRect)?
-
-    private static let highlightName = "dossier-highlight"
+    /// Where the selected fact was read.
+    var highlight: PageSpot?
 
     final class Coordinator {
+        /// What the view shows. An update that brings nothing new changes nothing.
+        fileprivate var shown: Shown?
+        /// The outline on the page now.
+        private var outline: (page: PDFPage, annotation: PDFAnnotation)?
         /// The highlight last zoomed to, so re-renders don't undo your own zooming.
-        var lastHighlight: String?
+        fileprivate var lastHighlight: PageSpot?
+
+        fileprivate func add(_ annotation: PDFAnnotation, to page: PDFPage) {
+            page.addAnnotation(annotation)
+            outline = (page, annotation)
+        }
+
+        fileprivate func removeOutline() {
+            if let outline { outline.page.removeAnnotation(outline.annotation) }
+            outline = nil
+        }
+    }
+
+    fileprivate struct Shown: Equatable {
+        var pdf: ObjectIdentifier
+        var highlight: PageSpot?
+        /// The outline is drawn in the tint for light or dark.
+        var colorScheme: ColorScheme
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -28,13 +47,13 @@ struct DocumentPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        let coordinator = context.coordinator
+        let shown = Shown(pdf: ObjectIdentifier(pdf), highlight: highlight, colorScheme: context.environment.colorScheme)
+        guard coordinator.shown != shown else { return }
+        coordinator.shown = shown
+
         if view.document !== pdf { view.document = pdf }
-        for index in 0..<pdf.pageCount {
-            guard let page = pdf.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.userName == Self.highlightName {
-                page.removeAnnotation(annotation)
-            }
-        }
+        coordinator.removeOutline()
         guard let highlight, let page = pdf.page(at: highlight.page - 1) else { return }
         let bounds = page.bounds(for: .mediaBox)
         let r = highlight.rect
@@ -46,25 +65,28 @@ struct DocumentPreview: UIViewRepresentable {
         ).insetBy(dx: -4, dy: -3)
 
         let annotation = PDFAnnotation(bounds: box, forType: .square, withProperties: nil)
-        annotation.userName = Self.highlightName
         let tint = UIColor(Color.dsTint)
         annotation.color = tint
         annotation.interiorColor = tint.withAlphaComponent(0.15)
         let border = PDFBorder()
         border.lineWidth = 2
         annotation.border = border
-        page.addAnnotation(annotation)
+        coordinator.add(annotation, to: page)
 
         // Zoom in on a newly selected fact so the value is legible next to what was extracted.
-        let key = "\(highlight.page)#\(r.debugDescription)"
-        guard context.coordinator.lastHighlight != key else { return }
-        context.coordinator.lastHighlight = key
+        guard coordinator.lastHighlight != highlight else { return }
+        coordinator.lastHighlight = highlight
         let fit = view.scaleFactorForSizeToFit
         if fit > 0 {
             view.autoScales = false
             view.scaleFactor = min(fit * 2.5, view.maxScaleFactor)
         }
         view.go(to: box.insetBy(dx: -24, dy: -24), on: page)
+    }
+
+    /// The file stays open for the next preview of it (`PreviewFile`), which draws its own outline.
+    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        coordinator.removeOutline()
     }
 
     // MARK: Loading
@@ -84,59 +106,59 @@ struct DocumentPreview: UIViewRepresentable {
     }
 }
 
-/// The preview pane on a document's screen. A document with a document number shows its file only after
-/// Face ID, because the file shows the number in full. The screen's Face ID unlock covers the file and the
-/// numbers together.
-struct PreviewPane: View {
-    let document: SourceDocument
-    let highlight: (page: Int, rect: CGRect)?
-    let reveal: RevealState
-    let onUnlock: () -> Void
+/// The file of the document on screen, opened once for its page. It stays open while the viewer is closed, so opening
+/// that again doesn't read the file again. It goes with the page, and one that shows a number also goes when Dossier
+/// locks.
+@Observable
+final class PreviewFile {
+    private(set) var pdf: PDFDocument?
+    private(set) var errorMessage: String?
+    /// The file that `pdf` was opened from.
+    @ObservationIgnored private var version: Version?
+    /// The file that the page asked for last. Nil after `close()`.
+    @ObservationIgnored private var wanted: Version?
 
-    @State private var pdf: PDFDocument?
-    @State private var errorMessage: String?
+    typealias Load = (_ bookmark: Data?, _ fileName: String) async throws -> PDFDocument
+    @ObservationIgnored private let load: Load
 
-    private var isUnlocked: Bool { reveal.isUnlocked }
+    init(load: @escaping Load = DocumentPreview.load) { self.load = load }
 
-    private var needsFaceID: Bool {
-        document.facts.contains { $0.isSensitive || $0.cropRevealsNumber }
+    /// A file as it was read: Edit Pages and a scan write new pages into the same file, and reading them gives the
+    /// document another hash.
+    struct Version: Equatable {
+        var bookmark: Data?
+        var hash: String
+
+        /// Whether `other` has the same pages. A file that waited to be read gets its first hash from reading it.
+        func hasPages(of other: Version) -> Bool {
+            bookmark == other.bookmark && (hash == other.hash || other.hash.hasPrefix(SourceDocument.pendingPrefix))
+        }
     }
 
-    var body: some View {
-        ZStack {
-            Color(uiColor: .secondarySystemGroupedBackground)
-            if needsFaceID, !isUnlocked {
-                // The document page asks for Face ID once when it opens; the file appears when that passes.
-                // There's no separate lock here: if you cancelled, tapping runs the page's check again.
-                VStack(spacing: 6) {
-                    Image(systemName: "doc.text").font(.title2).foregroundStyle(.tertiary)
-                    if !reveal.isAuthenticating {
-                        Text("Locked · tap to unlock").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onUnlock)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Locked")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Unlocks this document with Face ID.")
-            } else if let pdf {
-                DocumentPreview(pdf: pdf, highlight: highlight)
-            } else if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.secondary).padding()
-            } else {
-                ProgressView("Opening the file…").font(.footnote)
-            }
-        }
-        .task(id: document.bookmark) {
-            do {
-                pdf = try await DocumentPreview.load(bookmark: document.bookmark, fileName: document.fileName)
-            } catch {
-                errorMessage = "The file can’t be opened. It may have been moved or deleted."
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: isUnlocked)
+    /// Opens the file, if its pages aren't open already. The pages on screen stay until the new ones are there.
+    func open(_ version: Version, fileName: String) async {
+        wanted = version
+        guard !hasPages(of: version) else { return }
+        let pages = try? await load(version.bookmark, fileName)
+        // Files can open in another order than they were asked for, and Dossier can lock meanwhile.
+        guard let wanted, wanted.hasPages(of: version), !hasPages(of: wanted) else { return }
+        pdf = pages
+        self.version = wanted
+        errorMessage = pages == nil ? "The file can’t be opened. It may have been moved or deleted." : nil
+    }
+
+    /// Whether the pages of this version are open. They count as this version from then on.
+    private func hasPages(of version: Version) -> Bool {
+        guard pdf != nil, let opened = self.version, version.hasPages(of: opened) else { return false }
+        self.version = version
+        return true
+    }
+
+    /// Dossier locked: pages that show a number in full don't stay in memory.
+    func close() {
+        wanted = nil
+        version = nil
+        pdf = nil
+        errorMessage = nil
     }
 }

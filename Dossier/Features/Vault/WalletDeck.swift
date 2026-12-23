@@ -2,126 +2,171 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-/// The Key documents as a deck of cards at the top of the Vault, like Apple Wallet. Each card shows its top
-/// edge over the next one; the last card shows whole.
+/// The Key documents at the top of the stack, like Apple Wallet. Each card shows its top edge over the next one, and
+/// the last one shows whole.
 ///
-/// - Tap a card: it comes forward (`WalletFocusView`). The same card view moves from here to there with
-///   `matchedGeometryEffect`, so it flies into place, and the other cards drop to the bottom.
-/// - Touch and hold a card, then drag it up or down: the other cards make room, and the new order is saved
-///   when you let go.
-struct WalletDeck: View {
-    /// Top of the screen first.
-    let cards: [SourceDocument]
-    /// The namespace the deck and the focus view share, so a card can fly between them.
-    let namespace: Namespace.ID
-    /// The card brought forward, by content hash: the focus view draws it, and the deck keeps its place.
-    /// The other cards fade and sink while it's forward, so only that card shows.
-    let lifted: String?
-    let onSelect: (SourceDocument) -> Void
-    /// The new order, top of the screen first, as content hashes.
-    let onReorder: ([String]) -> Void
-
-    /// The card you're moving, by content hash.
-    @State private var dragged: String?
-    /// How far you've moved it, up or down.
-    @State private var dragOffset: CGFloat = 0
-
-    private var height: CGFloat {
-        WalletStack.cardHeight + CGFloat(max(cards.count - 1, 0)) * WalletStack.peek
-    }
+/// - Tap a card: it comes forward, and everything else falls away. Its page draws it from then on (`FlyingCard`).
+/// - When there are many, only the front ones show, and a tap on the edges of the others unfolds the deck.
+/// - Touch and hold a card, then drag it up or down: the other cards make room, and the new order is saved when you
+///   let go.
+struct CardInStack: View {
+    let card: VaultCard
+    let index: Int
+    let count: Int
+    /// How many cards at the back are folded away.
+    let folded: Int
+    /// It lies behind the last card that shows an edge.
+    let isCovered: Bool
+    let place: Place
+    let role: Placed.Role
+    /// No other card lies on it, so it shows whole.
+    let isLast: Bool
+    /// Something is open, so it lies in the thin stack at the bottom.
+    let isAside: Bool
+    let delay: Double
+    let metrics: VaultMetrics
+    let stage: VaultStage
+    let actions: VaultActions
+    let drag: DeckDrag
+    let onUnfold: () -> Void
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ForEach(Array(cards.enumerated()), id: \.element.persistentModelID) { index, card in
-                if card.contentHash != lifted {
-                    cardView(card, index: index)
-                        .opacity(lifted == nil ? 1 : 0)
-                        .offset(y: lifted == nil ? 0 : 60)
-                        .allowsHitTesting(lifted == nil)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: height, alignment: .top)
-        .sensoryFeedback(.impact(weight: .medium), trigger: dragged) { _, new in new != nil }
-        .sensoryFeedback(.selection, trigger: target)
-    }
-
-    private func cardView(_ card: SourceDocument, index: Int) -> some View {
-        let isDragged = dragged == card.contentHash
-        let slot = displayIndex(of: index)
-        let isFront = slot == cards.count - 1 && dragged == nil
-        return WalletCard(document: card, isFront: isFront)
-            .frame(height: WalletStack.cardHeight)
-            .matchedGeometryEffect(id: card.contentHash, in: namespace)
-            // `transition(.identity)`: the card doesn't fade; matchedGeometryEffect moves it.
-            .transition(.identity)
+        let isFolded = index < folded
+        // Its page draws it while it's out of the deck.
+        let isAway = stage.fronts.contains(.card(card.id)), isDragged = drag.card == card.id
+        WalletCard(card: card, isFront: isLast && !isDragged, peek: metrics.peek)
+            .frame(width: metrics.cardWidth, height: metrics.cardHeight)
             .scaleEffect(isDragged ? 1.03 : 1)
             .shadow(color: .black.opacity(isDragged ? 0.25 : 0), radius: 16, y: 10)
-            .offset(y: isDragged ? dragOffset : 0)
-            .padding(.top, isDragged ? CGFloat(index) * WalletStack.peek : CGFloat(slot) * WalletStack.peek)
-            .zIndex(isDragged ? 100 : Double(slot))
-            .animation(.snappy(duration: 0.25), value: slot)
-            .onTapGesture { onSelect(card) }
-            .gesture(reorder(card, index: index))
+            .onTapGesture { isFolded ? onUnfold() : actions.open(card, stage: stage) }
+            .gesture(reorder)
             .accessibilityElement(children: .combine)
+            // Only the part that shows: the next card or a folder lies on the rest.
+            .contentShape(.accessibility, Rectangle().size(width: metrics.cardWidth, height: isLast ? metrics.cardHeight * FolderStack.lastCard : metrics.peek))
             .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("card \(card.libraryName ?? card.title)")
-            .accessibilityHint("Brings the card forward. Touch and hold, then drag, to move it.")
+            .accessibilityIdentifier("card \(card.name)")
+            .accessibilityHint("Opens the document. Touch and hold, then drag, to move the card.")
             .accessibilityActions {
-                if index > 0 {
-                    Button("Move up") { move(index, to: index - 1) }
+                if index > folded {
+                    Button("Move up") { drag.move(index, to: index - 1) }
                 }
-                if index < cards.count - 1 {
-                    Button("Move down") { move(index, to: index + 1) }
+                if index < count - 1 {
+                    Button("Move down") { drag.move(index, to: index + 1) }
                 }
             }
+            .modifier(DraggedCard(isDragged: isDragged, drag: drag))
+            .opacity(isAway ? 0 : 1)
+            // The first and the last frame of its flight look just like it, so it goes and comes at once.
+            .animation(nil, value: isAway)
+            .allowsHitTesting(!isAway)
+            // It stays solid while the deck folds, and goes when the others lie on it. A card that fades would show
+            // the names of the cards behind it.
+            .opacity(isCovered ? 0 : 1)
+            // A short fade while it's still covered: the shadows of many cards add up to a dark edge.
+            .animation(isCovered ? .easeOut(duration: 0.2).delay(0.3) : .easeOut(duration: 0.12), value: isCovered)
+            .overlay { if isAway, !stage.isOpen { EmptyPlace { actions.open(card, stage: stage) } } }
+            .modifier(Placed(place: place, role: role, stage: stage, isMoved: stage.isOpen))
+            .moves(with: stage.front) { $0.delay(stage.isOpen ? delay : 0) }
+            .allowsHitTesting(!isAside)
+            .accessibilityHidden(while: isAside || isAway || isFolded || isCovered || place.opacity == 0)
     }
 
-    // MARK: Reorder
+    /// Touch and hold, then drag. A UIKit long press, so the Vault still scrolls when you drag a card
+    /// straight away: SwiftUI's long press and drag held on to the touch and stopped the scroll.
+    private var reorder: HoldAndDrag {
+        HoldAndDrag { offset in
+            drag.drag(card.id, at: index, by: offset)
+        } onEnded: {
+            drag.end()
+        }
+    }
+}
 
-    /// Where the card you're moving would go if you let go now.
-    private var target: Int? {
-        guard let dragged, let from = cards.firstIndex(where: { $0.contentHash == dragged }) else { return nil }
-        return Self.target(from: from, offset: dragOffset, count: cards.count)
+/// Moves the card under your finger. Only this reads how far it is.
+private struct DraggedCard: ViewModifier {
+    let isDragged: Bool
+    let drag: DeckDrag
+
+    func body(content: Content) -> some View {
+        content.offset(y: isDragged ? drag.offset : 0)
+    }
+}
+
+// MARK: Reordering
+
+/// The card that you move in the deck, and the slot it would go to.
+@Observable
+final class DeckDrag {
+    private(set) var card: PersistentIdentifier?
+    private(set) var from = 0
+    /// Where it goes when you let go. The other cards make room for it.
+    private(set) var to = 0
+    private(set) var offset: CGFloat = 0
+
+    /// The deck as it's shown now.
+    struct Deck: Equatable {
+        /// The cards' content hashes.
+        var hashes: [String] = []
+        /// How many at the back are folded away. A card can't go there.
+        var folded = 0
+        /// How far apart the cards are.
+        var peek: CGFloat = 56
+        /// Not while a search shows only some of the cards.
+        var canChange = true
     }
 
-    /// The slot a card moved `offset` points from slot `from` lands in.
-    nonisolated static func target(from: Int, offset: CGFloat, count: Int) -> Int {
-        let moved = Int((offset / WalletStack.peek).rounded())
-        return min(max(from + moved, 0), max(count - 1, 0))
+    /// When other cards come or go, the one you move goes back to its place.
+    @ObservationIgnored var deck = Deck() {
+        didSet {
+            guard card != nil, deck != oldValue else { return }
+            card = nil
+            offset = 0
+        }
     }
 
-    /// The slot a card is drawn in while another card is moved: the cards between make room.
-    private func displayIndex(of index: Int) -> Int {
-        guard let dragged, let from = cards.firstIndex(where: { $0.contentHash == dragged }), let to = target else { return index }
-        if index == from { return to }
+    func drag(_ card: PersistentIdentifier, at index: Int, by offset: CGFloat) {
+        guard deck.canChange, index >= deck.folded, deck.hashes.indices.contains(index), deck.hashes.count > 1 else { return }
+        if self.card != card {
+            withAnimation(.snappy(duration: 0.2)) {
+                self.card = card
+                from = index
+                to = index
+            }
+        }
+        self.offset = offset
+        let slot = Self.target(from: from, offset: offset, first: deck.folded, count: deck.hashes.count, peek: deck.peek)
+        if slot != to { withAnimation(.snappy(duration: 0.25)) { to = slot } }
+    }
+
+    func end() {
+        guard card != nil else { return }
+        withAnimation(.spring(duration: 0.35, bounce: 0.2)) {
+            if to != from { save(Self.moved(deck.hashes, from: from, to: to)) }
+            card = nil
+            offset = 0
+        }
+    }
+
+    func move(_ index: Int, to destination: Int) {
+        withAnimation(.snappy) { save(Self.moved(deck.hashes, from: index, to: destination)) }
+    }
+
+    private func save(_ hashes: [String]) { KeyDocuments.update { $0.reorder(hashes) } }
+
+    /// The slot that a card is drawn in while another one is moved. The one you move keeps its own: it follows your
+    /// finger from there.
+    func slot(of index: Int, count: Int) -> Int {
+        // The deck can change under your finger. Then `from` and `to` are still those of the old one.
+        guard card != nil, index != from, max(from, to) < count else { return index }
         if from < to, index > from, index <= to { return index - 1 }
         if to < from, index >= to, index < from { return index + 1 }
         return index
     }
 
-    /// Touch and hold, then drag. A UIKit long press, so the Vault still scrolls when you drag a card
-    /// straight away: SwiftUI's long press and drag held on to the touch and stopped the scroll.
-    private func reorder(_ card: SourceDocument, index: Int) -> HoldAndDrag {
-        HoldAndDrag { offset in
-            if dragged != card.contentHash {
-                withAnimation(.snappy(duration: 0.2)) { dragged = card.contentHash }
-            }
-            dragOffset = offset
-        } onEnded: {
-            guard dragged == card.contentHash else { return }
-            let to = Self.target(from: index, offset: dragOffset, count: cards.count)
-            withAnimation(.spring(duration: 0.35, bounce: 0.2)) {
-                if to != index { onReorder(Self.moved(cards.map(\.contentHash), from: index, to: to)) }
-                dragged = nil
-                dragOffset = 0
-            }
-        }
-    }
-
-    private func move(_ index: Int, to destination: Int) {
-        withAnimation(.snappy) { onReorder(Self.moved(cards.map(\.contentHash), from: index, to: destination)) }
+    /// The slot a card moved `offset` points from slot `from` lands in.
+    nonisolated static func target(from: Int, offset: CGFloat, first: Int = 0, count: Int, peek: CGFloat) -> Int {
+        let moved = Int((offset / peek).rounded())
+        return min(max(from + moved, first), max(count - 1, 0))
     }
 
     /// The hashes with one moved from `from` to `to`.

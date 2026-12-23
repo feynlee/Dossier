@@ -104,6 +104,8 @@ struct CategoryListTests {
         CategoryList.update { $0.add("Pets") }
         #expect(CategoryList.current.names.contains("Pets"))
         #expect(LibraryNaming.starterCategories.contains("Pets"))
+        CategoryList.update { $0.rename("Pets", to: "Animals") }
+        #expect(CategoryList.current.names.contains("Animals"), "The list that stays decoded follows each change")
     }
 
     @Test func aReorderIsNotAFilingChange() {

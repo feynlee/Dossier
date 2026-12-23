@@ -44,9 +44,12 @@ nonisolated struct SimpleDate: Hashable, Comparable, Codable, Sendable {
     var iso: String { String(format: "%04d-%02d-%02d", year, month, day) }
 
     /// `14 Mar 2029`: the unambiguous format the design system uses everywhere in the UI.
-    var display: String {
+    var display: String { "\(dayAndMonth) \(year)" }
+
+    /// `14 Mar`, for a day in the next months.
+    var dayAndMonth: String {
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        return "\(day) \(months[month - 1]) \(year)"
+        return "\(day) \(months[month - 1])"
     }
 
     /// Midnight UTC on this date, for sorting and for "expires in N months" arithmetic.

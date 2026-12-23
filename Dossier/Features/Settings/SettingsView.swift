@@ -1,5 +1,4 @@
 import AppIntents
-import AuthenticationServices
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
@@ -7,6 +6,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
     @Environment(AppLock.self) private var appLock
+    @Environment(FillSetup.self) private var fillSetup
     @State private var lockEnabled = true
     @State private var lockTimeout = AppLockPolicy.defaultTimeout
     @AppStorage(ScreenCheck.settingKey) private var checkEachScreen = false
@@ -15,9 +15,10 @@ struct SettingsView: View {
     @AppStorage(DetailRequest.findsUsefulDetailsKey) private var findsUsefulDetails = true
     @AppStorage(KnowledgeIndexer.settingKey) private var indexKnowledge = false
     @State private var requestedSummary = ""
-    @State private var autoFillEnabled = false
     @State private var scanFolder: URL?
     @State private var lastScanFolder: URL?
+    /// iCloud Drive › Dossier, when there is one: scans go there unless you choose a folder.
+    @State private var libraryFolder: URL?
     @State private var isChoosingScanFolder = false
     @State private var scanFolderError: String?
     @Environment(ImportCoordinator.self) private var importer
@@ -29,12 +30,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                UnlimitedSection()
+
                 Section {
                     NavigationLink {
                         CategoriesSettingsView()
                             .onAppear { if filingAtOpen == nil { filingAtOpen = CategoryList.current.filingSignature } }
                     } label: {
-                        TileRow(symbol: "square.stack.3d.up", badge: nil, title: "Categories", subtitle: "The Vault’s shelves and how documents are filed")
+                        TileRow(symbol: "square.stack.3d.up", badge: nil, title: "Categories", subtitle: "The Vault’s folders and how documents are filed")
                     }
                     .accessibilityIdentifier("settings categories")
                     NavigationLink {
@@ -43,6 +46,12 @@ struct SettingsView: View {
                         TileRow(symbol: "rectangle.stack", badge: nil, title: "Key documents", subtitle: "The IDs at the top of the Vault")
                     }
                     .accessibilityIdentifier("settings key documents")
+                    NavigationLink {
+                        RemindersSettingsView()
+                    } label: {
+                        TileRow(symbol: "bell", badge: nil, title: "Reminders", subtitle: "Before a document expires")
+                    }
+                    .accessibilityIdentifier("settings reminders")
                 } header: {
                     Text("Library")
                 }
@@ -82,14 +91,14 @@ struct SettingsView: View {
                     Menu {
                         Button("Choose Folder…", systemImage: "folder") { isChoosingScanFolder = true }
                         if scanFolder != nil {
-                            Button("Use Last Folder", systemImage: "clock.arrow.circlepath") {
+                            Button(libraryFolder == nil ? "Use Last Folder" : "Use the Dossier Folder", systemImage: libraryFolder == nil ? "clock.arrow.circlepath" : "icloud") {
                                 try? ScanFolders.setDefaultFolder(nil)
                                 scanFolder = nil
                             }
                         }
                     } label: {
                         LabeledContent("Save scans to") {
-                            Text(scanFolder.map { FolderAccess.displayPath(for: $0) } ?? "Last folder used")
+                            Text((scanFolder ?? libraryFolder).map { FolderAccess.displayPath(for: $0) } ?? "Last folder used")
                                 .multilineTextAlignment(.trailing)
                         }
                     }
@@ -97,7 +106,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Scanning")
                 } footer: {
-                    if scanFolder == nil {
+                    if scanFolder == nil, libraryFolder != nil {
+                        Text("Dossier names each scan and files it with your other documents. You can choose another folder for each scan; it must be in iCloud Drive.")
+                    } else if scanFolder == nil {
                         Text(lastScanFolder.map { "Scans go to the folder you saved to last (\(FolderAccess.displayPath(for: $0))). You can change the folder for each scan." }
                             ?? "Scans go to the folder you saved to last. You can change the folder for each scan; it must be in iCloud Drive.")
                     } else {
@@ -148,24 +159,23 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent {
-                        Text(autoFillEnabled ? "On" : "Off")
-                    } label: {
-                        TileRow(symbol: "character.cursor.ibeam", badge: nil, title: "AutoFill in other apps", subtitle: "Touch and hold a field › AutoFill › Dossier")
-                    }
-                    if !autoFillEnabled {
-                        Button("Turn On in Settings", systemImage: "gear") { ASSettingsHelper.openCredentialProviderAppSettings() }
-                    }
                     NavigationLink {
                         SafariSettingsView()
                     } label: {
-                        TileRow(symbol: "safari", badge: nil, title: "Safari", subtitle: "Fill whole web forms, and choose what Safari can fill")
+                        FillStateRow(symbol: "safari", title: "Safari", subtitle: "Fill whole web forms, and choose what Safari can fill", isOn: fillSetup.safari.state.onOrOff)
                     }
                     .accessibilityIdentifier("settings safari")
+                    Button { fillSetup.open(.otherApps) } label: {
+                        FillStateRow(symbol: "character.cursor.ibeam", title: "Other apps", subtitle: "Touch and hold a field › AutoFill › Dossier", isOn: fillSetup.otherApps.onOrOff)
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("settings other apps")
+                    Button(fillSetup.isAllOn ? "How to Fill Forms" : "Turn On Filling", systemImage: "play.circle") { fillSetup.open(.start) }
+                        .accessibilityIdentifier("settings fill guide")
                 } header: {
                     Text("AutoFill")
                 } footer: {
-                    Text("Fill a field in Safari, Chrome or any app with one of your values, after Face ID. Turn on Dossier in Settings › General › AutoFill & Passwords. In Safari, Dossier can also fill a whole form.")
+                    Text("Dossier fills a whole web form in Safari, or one field in any app. It asks for Face ID first, and it never presses Submit.")
                 }
 
                 Section {
@@ -199,14 +209,10 @@ struct SettingsView: View {
             } message: {
                 Text(scanFolderError ?? "")
             }
-            .onAppear {
-                ASCredentialIdentityStore.shared.getState { state in
-                    Task { @MainActor in autoFillEnabled = state.isEnabled }
-                }
-            }
             .task {
                 scanFolder = ScanFolders.defaultFolder
                 lastScanFolder = ScanFolders.lastFolder
+                libraryFolder = await LibraryFolder.findRoot()
                 privateCloudStatus = DocumentExtractor.privateCloudStatus()
                 lockEnabled = appLock.isEnabled
                 lockTimeout = appLock.timeout

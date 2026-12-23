@@ -1,0 +1,5 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Open an account</title>
+<style>body { font: 16px system-ui; margin: 16px; } main { overflow: hidden; } form { display: flex; transition: translate .9s; } section { flex: none; width: 100%; }</style></head>
+<body><h1>Open an account</h1><main><form onsubmit="return false"><section><h2>About you</h2><p><label>First name <input id="a"></label></p><p><label>Last name <input id="b"></label></p></section>
+<section><h2>Where you live</h2><p><label>Street address <input id="c"></label></p><p><label>City <input id="d"></label></p><p><label>ZIP code <input id="e"></label></p></section></form></main><button id="next">Continue</button>
+<script>document.getElementById('next').onclick = () => { document.querySelector('form').style.translate = '-100%'; };</script></body></html>

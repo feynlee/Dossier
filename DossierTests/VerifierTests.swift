@@ -17,6 +17,36 @@ struct VerifierTests {
         #expect(results.first { $0.key == .dateOfBirth }?.status == .verified)
     }
 
+    @Test func hintSkipsSpacesAndHidesShortNumbers() {
+        #expect(Verifier.hint("L898902C3") == "02C3")
+        #expect(Verifier.hint("123 456 789") == "6789")
+        #expect(Verifier.hint("A-12") == "")
+        #expect(Verifier.hint("1234") == "")
+    }
+
+    @Test func findsTheNumberInARow() {
+        for (row, number) in [
+            ("987-65-4321 · Daughter", "987-65-4321"), ("Ella 987 65-4321", "987 65-4321"), ("Policy 8841 2209 7731", "8841 2209 7731"),
+            ("Routing 021000021 · Account 123456789012 · Checking", "123456789012"), ("4111 1111 1111 1234 · 12/26", "4111 1111 1111 1234"),
+            ("A123-456-789 · Class E26", "A123-456-789"), ("IOE0912345678 · Approved", "IOE0912345678"), ("PX-441208 · Active", "PX-441208"),
+            ("C01X00T47 · Germany", "C01X00T47"), ("900405-1234 · Sweden", "900405-1234"), ("Phone 206-555-0134 · Member 98-7654321", "98-7654321"),
+        ] {
+            #expect(Verifier.numbers(in: row).last == number, "\(row)")
+            #expect(Verifier.hint(row) == String(Verifier.compact(number).suffix(4)), "\(row)")
+        }
+        #expect(Verifier.masked("Account 4821 9930 1123, card 4111-1111-1111-1234") == "Account •••• 1123, card •••• 1234")
+    }
+
+    @Test func aRowWithoutAnIdentificationNumberStaysReadable() {
+        for row in [
+            "(206) 555-0142", "206-555-0142 · Clinic", "1-800-555-0199", "+47 22 12 34 56", "Phone: 2065550142", "Email: 123456789@example.com",
+            "2019-04-02 · Lot 1805029 · King County clinic", "04-01-2019 - 04-30-2019", "2019 - 2023", "88 Pine Ave, Seattle, WA 98101-1234", "12345 67th Ave NE",
+            "92 · 70-100 mg/dL", "250 150 - 400", "B12 450 200 - 1100", "250000 · 150000-450000 · /uL", "148250.00", "$1482500", "OMB No. 1545-0008",
+        ] {
+            #expect(Verifier.numbers(in: row).isEmpty && Verifier.masked(row) == row, "\(row)")
+        }
+    }
+
     @Test func doesNotCompareNationalityNamesWithZoneCodes() throws {
         let results = Verifier.verify([.init(key: .nationality, value: "UTOPIAN", page: 1)], pages: [["UTOPIAN"]], mrz: mrz, license: nil)
         let nationality = try #require(results.first { $0.key == .nationality })

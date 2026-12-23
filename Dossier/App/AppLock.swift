@@ -42,6 +42,8 @@ final class AppLock {
     /// Set when you cancel the prompt, so it isn't shown again until you tap Unlock.
     @ObservationIgnored private var declined = false
     @ObservationIgnored private var lockWatch: UIBackgroundTaskIdentifier = .invalid
+    /// Counts the times Dossier locked, so an unlock that was still finishing doesn't undo a lock.
+    @ObservationIgnored private var locks = 0
 
     var isEnabled: Bool {
         get { Self.isEnabledByDefault }
@@ -70,8 +72,9 @@ final class AppLock {
 
     func didEnterBackground() {
         backgroundedAt = .now
-        // With the app lock off, Dossier never locks: numbers need Face ID again after each visit.
-        if !isEnabled { VaultSession.shared.end() }
+        // With the app lock off, Dossier never locks: numbers need Face ID again after each visit. With
+        // "Immediately", Dossier locks when you come back, so the numbers can go now.
+        if !isEnabled || timeout == 0 { VaultSession.shared.end() }
         watchForDeviceLock()
     }
 
@@ -96,9 +99,7 @@ final class AppLock {
 
     func didBecomeActive() {
         if isEnabled, let backgroundedAt, AppLockPolicy.shouldLock(afterBackground: .now - backgroundedAt, timeout: timeout) {
-            isLocked = true
-            VaultSession.shared.end()
-            declined = false
+            lock()
         }
         backgroundedAt = nil
         endLockWatch()
@@ -115,6 +116,11 @@ final class AppLock {
     /// The iPhone locked: always lock.
     func deviceDidLock() {
         guard isEnabled else { return }
+        lock()
+    }
+
+    private func lock() {
+        locks += 1
         isLocked = true
         VaultSession.shared.end()
         declined = false
@@ -142,8 +148,11 @@ final class AppLock {
         }
         do {
             try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Dossier")
-            // This check opens every number until the app locks again.
-            VaultSession.shared.begin(context)
+            // This check opens every number until the app locks again. The numbers on screen open behind
+            // the lock screen, so the app doesn't stop for them as it appears.
+            let locks = locks
+            await VaultSession.shared.start(context)
+            guard locks == self.locks else { return }
             isLocked = false
             errorMessage = nil
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
@@ -161,15 +170,34 @@ final class AppLock {
 
     /// "Face ID", "Touch ID" or "Passcode", for button titles.
     static var methodName: String {
-        let context = LAContext()
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        switch context.biometryType {
-        case .faceID: return "Face ID"
-        case .touchID: return "Touch ID"
-        case .opticID: return "Optic ID"
-        default: return "Passcode"
+        if knownMethod == nil { knownMethod = askForMethod() }
+        return knownMethod ?? "Passcode"
+    }
+
+    /// Asks for the name before a screen needs it. Another process of iOS answers, and the first page you open would
+    /// wait for it.
+    static func learnMethodName() {
+        guard knownMethod == nil else { return }
+        Task {
+            let name = await Task.detached(priority: .utility) { askForMethod() }.value
+            if let name { knownMethod = name }
         }
     }
+
+    /// Nil when the iPhone has no sensor it can use.
+    nonisolated private static func askForMethod() -> String? {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return switch context.biometryType {
+        case .faceID: "Face ID"
+        case .touchID: "Touch ID"
+        case .opticID: "Optic ID"
+        default: nil
+        }
+    }
+
+    /// A screen shows the name several times. The iPhone's sensor stays the same, so its name is asked for once.
+    private static var knownMethod: String?
 }
 
 // MARK: Covering the screen
@@ -195,9 +223,16 @@ final class CoverWindow {
         window?.isHidden = false
     }
 
+    /// The cover fades, and what is behind it can be used right away. A new cover doesn't wait for the old one.
     func hide() {
-        window?.isHidden = true
-        window = nil
+        guard let window else { return }
+        self.window = nil
+        window.isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
+            window.alpha = 0
+        } completion: { _ in
+            window.isHidden = true
+        }
     }
 }
 
@@ -224,6 +259,7 @@ struct LockedView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
+                .tint(Color.dsTintFill)
                 .disabled(lock.isAuthenticating)
                 if let message = lock.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)

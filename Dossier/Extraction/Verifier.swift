@@ -88,6 +88,42 @@ nonisolated enum Verifier {
 
     // MARK: Identification numbers
 
+    /// The last four letters and digits of a number, which Dossier shows and Siri says without Face ID.
+    /// Spaces and dashes don't count ("123 456 789" gives "6789"). A number of four or fewer is never shown.
+    /// In a row of a table it's the number's end, not the row's.
+    static func hint(_ value: String) -> String {
+        let characters = (numbers(in: value).last ?? value).filter { $0.isLetter || $0.isNumber }
+        return characters.count > 4 ? String(characters.suffix(4)) : ""
+    }
+
+    /// A label is stored as plain text, so a number in it keeps only its end: "Account •••• 1123".
+    static func masked(_ label: String) -> String {
+        numbers(in: label).reduce(label) { $0.replacingOccurrences(of: $1, with: "•••• \(hint($1))") }
+    }
+
+    /// The identification numbers in a row of a table, a detail or a line of the page. The model marks only a number that
+    /// stands alone, not the one in "987-65-4321 · Daughter". When it isn't clear, it counts as one: an unlock shows the
+    /// value. Phone and lot numbers, ZIP codes and results stay readable, because questions and forms need them.
+    static func numbers(in text: String) -> [String] {
+        let named = #"(?i)(\b(phone|tel|mobile|cell|fax|contact|(lot|batch|ndc|npi)\b)\D{0,15}|[+$€£¥] ?)$"#
+        // The range next to a result ("250 150 - 400"), and what looks like one: "98101-1234", "555-0134".
+        let range = #"(^|\h)(\d{1,5}\h?\p{Pd}\h?\d{1,5}|\d{5,6}\h?\p{Pd}\h?\d{6})$"#
+        func digits(_ number: String) -> [Int] {
+            number.split { !$0.isNumber && !$0.isLetter }.map { $0.filter(\.isNumber).count }.filter { $0 > 0 }
+        }
+        return LibraryNaming.numbers(in: text).compactMap { found in
+            guard text[..<found.lowerBound].range(of: named, options: .regularExpression) == nil, !text[found.upperBound...].hasPrefix("@") else { return nil }
+            let number = String(text[found])
+            // A Social Security number, also when a dash got lost.
+            if digits(number) == [3, 2, 4] { return number }
+            let parts = digits(number.replacingOccurrences(of: range, with: "", options: .regularExpression))
+            if [[3, 3, 4], [1, 3, 3, 4]].contains(parts) { return nil }
+            // An amount or a result can have 6 digits.
+            let isLong = parts.contains { $0 >= (number.contains(where: \.isLetter) ? 6 : 7) } || parts.reduce(0, +) >= (parts.count > 2 ? 9 : 8)
+            return isLong ? number : nil
+        }
+    }
+
     /// Whether a value the model called a number is an identification number to keep hidden, rather than an
     /// amount, a date, a time or a measurement ("$2,950.00", "2023-10-02" and "32 ng/mL" were hidden in testing,
     /// so Siri said "a number ending in 0000").
@@ -287,7 +323,9 @@ nonisolated enum Verifier {
 
     static func matches(_ lhs: String, _ rhs: String, key: FactKey) -> Bool {
         if key.isDate { return SimpleDate(iso: lhs) == SimpleDate(iso: rhs) }
-        return compact(lhs) == compact(rhs)
+        // The zone says "F" and "LI" where the page can say "Female" or "女/F", and "李/LI".
+        if key == .sex { return TwoScripts.sex(lhs) == TwoScripts.sex(rhs) }
+        return compact(TwoScripts.latin(lhs)) == compact(TwoScripts.latin(rhs))
     }
 
     /// Uppercased letters and digits only: "X12 345-678" and "x12345678" compare equal.
@@ -313,10 +351,10 @@ nonisolated enum Verifier {
     }
 
     /// Whether an OCR line shows any of the sensitive values read from the same document, such as an I-94
-    /// line that prints the name and the passport number together.
+    /// line that prints the name and the passport number together, or another number to keep hidden.
     static func line(_ line: String, showsAnyOf facts: [VerifiedFact]) -> Bool {
         let compacted = compact(line)
-        return facts
+        return !numbers(in: line).isEmpty || facts
             .filter(\.key.isSensitive)
             .flatMap { [$0.value, $0.alternate].compactMap { $0 } }
             .map(compact)
