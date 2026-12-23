@@ -10,10 +10,8 @@ final class RereadingTapTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-SampleVault", "-SampleVaultStale"]
         app.launch()
-        // Personal is the first tab, so Dossier opens on it.
-        XCTAssertTrue(app.navigationBars["Personal"].waitForExistence(timeout: 15), "Personal didn't open first")
-        app.tabBars.buttons["Vault"].tap()
-        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 5), "The Vault didn't open")
+        // The Vault is the first tab, so Dossier opens on it.
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 15), "The Vault didn't open first")
     }
 
     private var card: XCUIElement { app.buttons["card Li · Passport · 2019-03-14 to 2029-03-14"] }

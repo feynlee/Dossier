@@ -97,12 +97,12 @@ struct MainTabView: View {
 
     var body: some View {
         TabView {
-            // Your details first: the values you copy most often, in full.
-            Tab("Personal", systemImage: "person.crop.circle") {
-                PersonalView()
-            }
+            // Dossier opens on the first one: your documents.
             Tab("Vault", systemImage: "folder") {
                 VaultView()
+            }
+            Tab("Personal", systemImage: "person.crop.circle") {
+                PersonalView()
             }
             Tab("Timeline", systemImage: "clock") {
                 TimelineView()
