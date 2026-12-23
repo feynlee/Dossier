@@ -61,9 +61,18 @@ final class Unlimited {
     /// How many more documents fit.
     func room(for count: Int) -> Int { isUnlocked ? .max : max(Self.freeDocuments - count, 0) }
 
-    func hasRoom(in context: ModelContext) -> Bool {
-        room(for: (try? context.fetchCount(FetchDescriptor<SourceDocument>())) ?? 0) > 0
+    /// The documents that count. An address that you typed in isn't one.
+    nonisolated static var counted: Predicate<SourceDocument> {
+        let typedIn = DocumentKind.addedByYou.rawValue
+        return #Predicate { $0.kindRaw != typedIn }
     }
+
+    /// How many more documents fit in this vault.
+    func room(in context: ModelContext) -> Int {
+        room(for: (try? context.fetchCount(FetchDescriptor(predicate: Self.counted))) ?? 0)
+    }
+
+    func hasRoom(in context: ModelContext) -> Bool { room(in: context) > 0 }
 
     /// Runs the action when another document fits, and else shows how to make room.
     func ifRoom(in context: ModelContext, _ action: () -> Void) {

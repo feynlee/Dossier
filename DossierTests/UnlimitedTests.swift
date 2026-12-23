@@ -70,6 +70,18 @@ struct UnlimitedTests {
         #expect(unlimited.hasRoom(in: context))
     }
 
+    @Test func anAddressThatYouTypedInIsNotADocument() throws {
+        for index in 0..<5 {
+            context.insert(SourceDocument(contentHash: "added-\(index)", fileName: "", kind: .addedByYou, title: "Home", engine: .onDevice, pageCount: 0))
+        }
+        try context.save()
+        #expect(unlimited.room(in: context) == 5)
+        let importer = ImportCoordinator(unlimited: unlimited)
+        #expect(importer.add(try files(6), context: context, preferPrivateCloud: false) == 5)
+        importer.cancel()
+        #expect(importer.held.count == 1)
+    }
+
     @Test func aRefundBringsTheLimitBackAndKeepsTheDocuments() throws {
         unlimited.set(isBought: true)
         let importer = ImportCoordinator(unlimited: unlimited)

@@ -11,7 +11,8 @@ struct UnlimitedView: View {
     @Environment(Unlimited.self) private var unlimited
     @Environment(\.purchase) private var purchase
     @Environment(\.dismiss) private var dismiss
-    @Query private var documents: [SourceDocument]
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Query(filter: Unlimited.counted) private var documents: [SourceDocument]
 
     private var isBuying: Bool { unlimited.step == .buying }
 
@@ -33,9 +34,13 @@ struct UnlimitedView: View {
                     TileRow(symbol: "square.stack.3d.up", badge: nil, title: "As many documents as you like", subtitle: "Passports, leases, cards and records for everyone at home")
                     TileRow(symbol: "checkmark.seal", badge: nil, title: "Pay once", subtitle: "No subscription, and nothing to cancel")
                     TileRow(symbol: "person.2", badge: nil, title: "Share it with your family", subtitle: "Works with Apple’s Family Sharing")
-                    TileRow(symbol: "lock.open", badge: nil, title: "What you added stays yours", subtitle: "Your free documents keep working if you don’t buy")
+                    if !unlimited.isBought {
+                        TileRow(symbol: "lock.open", badge: nil, title: "What you added stays yours", subtitle: "Your free documents keep working if you don’t buy")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // With very large text the bar at the bottom has room for the price only.
+                if textSize.isAccessibilitySize { restore.padding(.top, 24) }
             }
             .padding(.horizontal, 28)
             .padding(.bottom, 24)
@@ -76,7 +81,11 @@ struct UnlimitedView: View {
             }
             Button(action: act) {
                 ZStack {
-                    Text(label).opacity(isBuying ? 0 : 1)
+                    // The price always shows whole.
+                    Text(label)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(isBuying ? 0 : 1)
                     if isBuying { ProgressView().tint(.white) }
                 }
                 .font(.headline)
@@ -88,21 +97,25 @@ struct UnlimitedView: View {
             .tint(Color.dsTintFill)
             .disabled(isBuying || unlimited.step == .waiting || (unlimited.product == nil && !unlimited.isBought && !hasFailed))
             .accessibilityIdentifier("unlock")
-            if !unlimited.isBought {
-                Button("Restore Purchase") { Task { await unlimited.restore() } }
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
-                    .disabled(isBuying)
-                    .accessibilityIdentifier("restore purchase")
-            }
+            if !textSize.isAccessibilitySize { restore }
         }
         .padding(.horizontal, 28)
         .padding(.top, 12)
-        .padding(.bottom, unlimited.isBought ? 16 : 0)
+        .padding(.bottom, unlimited.isBought || textSize.isAccessibilitySize ? 16 : 0)
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
         .background(.bar)
         .animation(.snappy(duration: 0.25), value: unlimited.step)
+    }
+
+    @ViewBuilder private var restore: some View {
+        if !unlimited.isBought {
+            Button("Restore Purchase") { Task { await unlimited.restore() } }
+                .font(.subheadline)
+                .frame(minHeight: 44)
+                .disabled(isBuying)
+                .accessibilityIdentifier("restore purchase")
+        }
     }
 
     private var hasFailed: Bool { if case .failed = unlimited.step { true } else { false } }
@@ -166,18 +179,30 @@ struct UnlimitedHost: ViewModifier {
 
 /// "4 of 5 free documents", under the folders. Only when you're close to the limit.
 struct FreeDocumentsNote: View {
-    let count: Int
-
     @Environment(Unlimited.self) private var unlimited
 
     var body: some View {
-        if !unlimited.isUnlocked, count >= Unlimited.freeDocuments - 2 {
+        if !unlimited.isUnlocked { FreeDocumentsCount() }
+    }
+}
+
+/// Counts the documents only while there is a limit.
+private struct FreeDocumentsCount: View {
+    @Environment(Unlimited.self) private var unlimited
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Query(filter: Unlimited.counted) private var documents: [SourceDocument]
+
+    var body: some View {
+        if documents.count >= Unlimited.freeDocuments - 2 {
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             Button { unlimited.isOffered = true } label: {
-                HStack {
-                    Text("\(min(count, Unlimited.freeDocuments)) of \(Unlimited.freeDocuments) free documents used").foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
+                layout {
+                    Text("\(min(documents.count, Unlimited.freeDocuments)) of \(Unlimited.freeDocuments) free documents used")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text("Unlock more").fontWeight(.semibold).foregroundStyle(Color.dsTint)
                 }
+                .multilineTextAlignment(.leading)
                 .font(.subheadline)
                 .padding(.horizontal, 24)
                 .frame(minHeight: 44)
@@ -192,7 +217,7 @@ struct FreeDocumentsNote: View {
 /// Settings: what you have, and the way to the unlock screen.
 struct UnlimitedSection: View {
     @Environment(Unlimited.self) private var unlimited
-    @Query private var documents: [SourceDocument]
+    @Query(filter: Unlimited.counted) private var documents: [SourceDocument]
 
     var body: some View {
         @Bindable var unlimited = unlimited
@@ -201,7 +226,12 @@ struct UnlimitedSection: View {
                 HStack {
                     TileRow(symbol: "square.stack.3d.up", badge: nil, title: "Dossier Unlimited", subtitle: subtitle)
                     Spacer(minLength: 8)
-                    if !unlimited.isBought { VaultChevron() }
+                    if !unlimited.isBought {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .contentShape(Rectangle())
             }
