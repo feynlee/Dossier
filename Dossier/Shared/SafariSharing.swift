@@ -103,8 +103,10 @@ nonisolated enum SafariSharing {
         set { defaults.set(newValue, forKey: fillButtonKey) }
     }
 
+    /// A number that needs Face ID counts as an ID number too, wherever it's kept: a Social Security number is among the
+    /// other details, and a relative's passport number among the family.
     static func allows(_ entry: FormEntry, in kinds: Set<Kind> = shared) -> Bool {
-        kinds.contains(kind(ofSlot: entry.slot))
+        kinds.contains(kind(ofSlot: entry.slot)) && (!entry.isSensitive || kinds.contains(.numbers))
     }
 
     // MARK: Someone else
