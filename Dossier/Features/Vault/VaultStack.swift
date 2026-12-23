@@ -15,6 +15,8 @@ struct VaultStack: View {
 
     @State private var drag = DeckDrag()
     @State private var isSettled = true
+    /// All Key documents show, also when there are many.
+    @AppStorage("unfoldsKeyDocuments") private var isUnfolded = false
     @Environment(AppLock.self) private var appLock
 
     /// A folder lists this many of the documents that were found in it. For more, you open it.
@@ -23,20 +25,29 @@ struct VaultStack: View {
     var body: some View {
         let folders = library.folders.map { folder in found.map(folder.showing) ?? folder }
         let lines = folders.map { found == nil ? [] : Array($0.papers.prefix(Self.mostLines)) }
+        // A search shows every card that it found.
+        let canFold = found == nil && library.cards.count > FolderStack.mostCards
         let stack = FolderStack(
             metrics: metrics, cards: library.cards.map { card in found?.contains(card.id) ?? true },
-            folders: folders.enumerated().map { $1.papers.isEmpty ? nil : lines[$0].count }, isSearching: isSearching
+            folders: folders.enumerated().map { $1.papers.isEmpty ? nil : lines[$0].count }, isSearching: isSearching,
+            deck: !canFold ? .short : isUnfolded ? .unfolded : .folded
         )
         let front = front(in: library), order = front.map(order) ?? 0
         ZStack(alignment: .topLeading) {
+            if canFold {
+                DeckHeader(count: library.cards.count, isUnfolded: isUnfolded, metrics: metrics) { unfold(!isUnfolded) }
+                    .modifier(StepsAside(isAside: front != nil))
+                    .transition(.opacity)
+            }
             ForEach(Array(library.cards.enumerated()), id: \.element.id) { index, card in
                 CardInStack(
-                    card: card, index: index, count: library.cards.count, place: place(card: index, in: stack, front: front),
+                    card: card, index: index, count: library.cards.count, folded: stack.folded, place: place(card: index, in: stack, front: front),
                     role: role(card: index, in: stack, front: front), isLast: stack.frontCard == index && !isSearching && drag.card == nil,
-                    isAside: front != nil && front != .card(index), delay: delay(index, from: order), metrics: metrics, stage: stage, actions: actions, drag: drag
+                    isAside: front != nil && front != .card(index), delay: delay(index, from: order), metrics: metrics, stage: stage, actions: actions, drag: drag,
+                    onUnfold: { unfold(true) }
                 )
                 .modifier(Settling(order: index, isSettled: isSettled))
-                .zIndex(drag.card == card.id ? 90 : Double(drag.slot(of: index)))
+                .zIndex(drag.card == card.id ? 90 : Double(drag.slot(of: index, count: library.cards.count)))
             }
             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
                 let isOpen = front == .folder(index)
@@ -66,11 +77,15 @@ struct VaultStack: View {
         .animation(.spring(duration: 0.42, bounce: 0.1), value: stack)
         .sensoryFeedback(.impact(weight: .medium), trigger: drag.card) { _, new in new != nil }
         .sensoryFeedback(.selection, trigger: drag.to)
-        .onChange(of: DeckDrag.Deck(hashes: library.cards.map(\.hash), peek: metrics.peek, canChange: !isSearching), initial: true) { _, deck in
+        .onChange(of: DeckDrag.Deck(hashes: library.cards.map(\.hash), folded: stack.folded, peek: metrics.peek, canChange: !isSearching), initial: true) { _, deck in
             drag.deck = deck
         }
         // While Dossier is locked, the stack lies a little lower. It settles as the lock screen goes.
         .onChange(of: appLock.isLocked, initial: true) { _, isLocked in isSettled = !isLocked }
+    }
+
+    private func unfold(_ isUnfolded: Bool) {
+        withAnimation(.spring(duration: 0.42, bounce: 0.1)) { self.isUnfolded = isUnfolded }
     }
 
     // MARK: Places
@@ -97,7 +112,7 @@ struct VaultStack: View {
     private func delay(_ order: Int, from front: Int) -> Double { Self.delay * Double(min(abs(order - front), 6)) }
 
     private func place(card index: Int, in stack: FolderStack, front: FolderStack.Front?) -> Place {
-        guard let front, front != .card(index) else { return stack.card(drag.slot(of: index)) }
+        guard let front, front != .card(index) else { return stack.card(drag.slot(of: index, count: library.cards.count)) }
         return stack.tuckedCard(index, front: front, underPage: stage.showsPage).moved(y: -stage.openTop)
     }
 
@@ -133,6 +148,38 @@ struct VaultStack: View {
             guard case .card(let id) = front, let index = library.cards.firstIndex(where: { $0.id == id }), let document = actions.document(id) else { return nil }
             return OpenCard(index: index, card: library.cards[index], document: document)
         }
+    }
+}
+
+/// The line above a deck of many cards. It shows them all, or folds away all but the ones in front.
+private struct DeckHeader: View {
+    let count: Int
+    let isUnfolded: Bool
+    let metrics: VaultMetrics
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                Text("Key documents").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(isUnfolded ? "Show fewer" : "Show all \(count)").foregroundStyle(Color.dsTint)
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+                    .foregroundStyle(Color.dsTint)
+                    .rotationEffect(.degrees(isUnfolded ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .padding(.horizontal, 6)
+            .frame(width: metrics.cardWidth, height: FolderStack.headerHeight(metrics), alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .offset(x: metrics.cardX)
+        .accessibilityIdentifier("all key documents")
     }
 }
 

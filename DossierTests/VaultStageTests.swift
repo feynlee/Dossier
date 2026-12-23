@@ -103,6 +103,16 @@ struct VaultStageTests {
         #expect(stage.page == paper && stage.pages == [paper])
     }
 
+    @Test func onlyTheLastOfTwoPapersGetsAPage() {
+        let first = add("a", .passport, in: "Identity").persistentModelID, second = add("b", .passport, in: "Identity").persistentModelID
+        open(identity)
+        stage.open(page: first)
+        stage.open(page: second)
+        #expect(stage.pages == [second], "The other one stays in the folder")
+        stage.arrive()
+        #expect(stage.page == second && stage.pages == [second])
+    }
+
     @Test func theSameTapTwiceWaitsForTheFirstFrame() {
         stage.open(identity)
         stage.open(identity)

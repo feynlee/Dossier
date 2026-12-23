@@ -187,6 +187,9 @@ struct VaultSearchBar: View {
     private struct Request: Equatable {
         var query: String
         var changes: Int
+        /// Something opened from what was found. The results stay as they are until it's back in its place: a document
+        /// that no longer fits them would go while you read it.
+        var isCovered: Bool
     }
 
     var body: some View {
@@ -212,7 +215,9 @@ struct VaultSearchBar: View {
         .onChange(of: isOn) { if !isOn { isFocused = false } }
         // You feel when it's far enough to let go.
         .sensoryFeedback(.impact(weight: .light), trigger: pull.isFar) { _, isFar in isFar && !search.isOpen && !stage.isOpen }
-        .task(id: Request(query: query, changes: search.changes)) { if search.isOpen { await search.find(query) } }
+        .task(id: Request(query: query, changes: search.changes, isCovered: !stage.fronts.isEmpty)) {
+            if search.isOpen, stage.fronts.isEmpty { await search.find(query) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in search.documentsChanged() }
     }
 

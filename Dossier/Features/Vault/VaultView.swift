@@ -40,6 +40,8 @@ private struct VaultScreen: View {
     @ScaledMetric(relativeTo: .subheadline) private var smallText: CGFloat = 100
 
     private var isSelecting: Bool { actions.selecting != nil }
+    /// The cards and folders are on the screen, and not a list.
+    private var isHome: Bool { !isSelecting && !library.folders.isEmpty }
 
     var body: some View {
         // The size of the screen is read around the navigation. Its bars come and go, and the Vault stays where it is.
@@ -49,7 +51,7 @@ private struct VaultScreen: View {
                     .navigationTitle(isSelecting ? selectionTitle : "Vault")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { toolbar }
-                    .modifier(VaultBars(stage: stage, search: search, isSelecting: isSelecting))
+                    .modifier(VaultBars(stage: stage, search: search, isSelecting: isSelecting, isHome: isHome))
                     .navigationDestination(for: VaultRoute.self) { destination($0) }
                     .addDocuments(choosingFiles: $isPickingFiles, folder: $pickedFolder)
                     .onDrop(of: [.item], isTargeted: nil) { providers in
@@ -67,6 +69,8 @@ private struct VaultScreen: View {
             actions.update(documents, importer: importer, context: modelContext)
             search.update(documents)
         }
+        // Not in the stack: that isn't there any more when the last folder goes.
+        .onChange(of: library) { _, library in stage.follow(library) }
         .onChange(of: library.isEmpty) { _, isEmpty in
             if isEmpty { endSelecting() }
         }
@@ -86,7 +90,7 @@ private struct VaultScreen: View {
 
     /// The cards and folders. A plain list while you select, and before anything is sorted.
     @ViewBuilder private func vault(_ metrics: VaultMetrics) -> some View {
-        if !isSelecting, !library.folders.isEmpty {
+        if isHome {
             VaultHome(library: library, search: search, metrics: metrics, stage: stage, actions: actions)
         } else {
             VaultList(library: library, actions: actions, selection: $selection, isPickingFiles: $isPickingFiles, isScanning: $isScanning)
@@ -198,13 +202,15 @@ private struct VaultBars: ViewModifier {
     let stage: VaultStage
     let search: VaultSearch
     let isSelecting: Bool
+    /// A list has no Back button of its own, so the bars stay.
+    let isHome: Bool
 
     /// Something took their place, or is still leaving it.
     @State private var areAway = false
     @Environment(ImportCoordinator.self) private var importer
 
     func body(content: Content) -> some View {
-        let needsRoom = stage.isOpen || search.isOpen, isHidden = needsRoom || areAway
+        let needsRoom = isHome && (stage.isOpen || search.isOpen), isHidden = needsRoom || areAway
         content
             .navigationSubtitle(isSelecting ? "" : reading)
             .toolbar(isHidden ? .hidden : .automatic, for: .navigationBar)

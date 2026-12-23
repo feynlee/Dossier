@@ -126,6 +126,7 @@ private struct FolderFront: View {
                 .padding(.top, metrics.pitch)
                 .modifier(fall)
                 .allowsHitTesting(!isOpen)
+                .accessibilityHidden(while: isOpen)
             }
         }
     }

@@ -41,7 +41,6 @@ struct VaultHome: View {
         }
         .onDisappear { isOnScreen = false }
         .onChange(of: library) { old, new in
-            stage.follow(new)
             arrivals.follow(from: old, to: new, stackTop: stage.stackTop, canFly: isOnScreen && !isSearching && !isOpen && !reduceMotion)
         }
         .onChange(of: isSearching) { _, isSearching in
@@ -152,13 +151,14 @@ private struct BarEdge: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(!isScrolled, for: .top)
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 5 } action: { _, new in isScrolled = new }
     }
 }
 
 /// What lies around the stack makes room while something is open.
-private struct StepsAside: ViewModifier {
+struct StepsAside: ViewModifier {
     let isAside: Bool
 
     func body(content: Content) -> some View {

@@ -20,6 +20,8 @@ struct DocumentDetailView: View {
 
     var body: some View {
         DocumentScreen(document: document, page: DocumentPage(document), focus: focus, flight: flight)
+            // The Vault under it doesn't scroll. The page does, and so do the sheets that it opens.
+            .environment(\.isScrollEnabled, true)
     }
 }
 
@@ -32,6 +34,7 @@ private struct DocumentScreen: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ImportCoordinator.self) private var importer
     @Environment(AppLock.self) private var appLock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Settings.usePrivateCloudKey) private var usePrivateCloud = true
     @AppStorage(KeyDocuments.storageKey) private var keyDocumentsJSON = ""
     @State private var reveal = RevealState()
@@ -51,8 +54,8 @@ private struct DocumentScreen: View {
     @State private var scroll = ScrollSpot()
     /// What the page says about the file: where it is, and whether it's a PDF. Nil until Dossier looked.
     @State private var source: SourceFile?
-    /// The fact being edited and its current value.
-    @State private var editing: (fact: Fact, value: String)?
+    /// The fact being edited and its current value. By its ID: reading the document again deletes the fact.
+    @State private var editing: (fact: PersistentIdentifier, value: String)?
     /// "Also confirmed on …", shown for a moment after a confirmation reaches other documents.
     @State private var sharedNote: String?
     @State private var showingMissing = false
@@ -104,7 +107,6 @@ private struct DocumentScreen: View {
                 }
             }
             .swipeActionsContainer()
-            .environment(\.isScrollEnabled, true)
             .tracksScroll(scroll)
             .task(id: focus) {
                 guard let focus, let field = page.field(focus) else { return }
@@ -123,7 +125,14 @@ private struct DocumentScreen: View {
         .onAppear { flight?.stage.pageScroll = scroll }
         // Opening a document asks for Face ID once, which shows the file and every number together. They stay
         // shown until you leave the page or Dossier locks; editing or scanning from here isn't leaving.
-        .task { unlockAutomatically() }
+        .task {
+            // With Reduce Motion, this page is made again when it opens and when it goes back. Only the one that stays asks.
+            if reduceMotion, let flight {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, flight.isOpen else { return }
+            }
+            unlockAutomatically()
+        }
         .onChange(of: appLock.isLocked) { _, locked in
             if locked {
                 reveal.hide()
@@ -133,6 +142,12 @@ private struct DocumentScreen: View {
                 // Just unlocked the app: that check opens the document too, without asking again.
                 unlockAutomatically()
             }
+        }
+        // With the app lock off, nothing covers a file that is open when you come back to Dossier.
+        .onChange(of: canShowFile) { _, canShow in
+            guard !canShow, !appLock.isEnabled else { return }
+            viewing = nil
+            file.close()
         }
         // A number that was edited or read again shows in full like the others.
         .onChange(of: page.numbers) { reveal.update(facts) }
@@ -523,10 +538,10 @@ private struct DocumentScreen: View {
             } message: {
                 Text(reveal.error ?? "")
             }
-            .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-                if let editing {
-                    FactEditSheet(fact: editing.fact, value: editing.value, showsCrop: !editing.fact.cropNeedsFaceID || reveal.value(for: editing.fact) != nil) {
-                        confirm(editing.fact, value: $0)
+            .sheet(isPresented: Binding(get: { editing.flatMap { fact($0.fact) } != nil }, set: { if !$0 { editing = nil } })) {
+                if let editing, let fact = fact(editing.fact) {
+                    FactEditSheet(fact: fact, value: editing.value, showsCrop: !fact.cropNeedsFaceID || reveal.value(for: fact) != nil) {
+                        confirm(fact, value: $0)
                     }
                 }
             }
@@ -601,8 +616,10 @@ private struct DocumentScreen: View {
     private var facts: [Fact] { document.facts.filter { $0.status != .superseded } }
 
     /// The fact behind a field, or nil if the document was read again meanwhile.
-    private func fact(_ field: DocumentField) -> Fact? {
-        document.facts.first { $0.persistentModelID == field.id }
+    private func fact(_ field: DocumentField) -> Fact? { fact(field.id) }
+
+    private func fact(_ id: PersistentIdentifier) -> Fact? {
+        document.facts.first { $0.persistentModelID == id }
     }
 
     /// Shows the file and every number, after Face ID if it's needed.
@@ -703,14 +720,14 @@ private struct DocumentScreen: View {
 
     /// Numbers are revealed with Face ID before they can be edited.
     private func edit(_ field: DocumentField) {
-        guard let fact = fact(field) else { return }
+        guard fact(field) != nil else { return }
         if !field.isNumber {
-            editing = (fact, field.value ?? "")
+            editing = (field.id, field.value ?? "")
         } else if let value = reveal.value(for: field) {
-            editing = (fact, value)
+            editing = (field.id, value)
         } else {
             showNumbers {
-                if let value = reveal.value(for: field) { editing = (fact, value) }
+                if let value = reveal.value(for: field) { editing = (field.id, value) }
             }
         }
     }

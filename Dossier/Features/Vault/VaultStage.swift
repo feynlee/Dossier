@@ -92,6 +92,7 @@ final class VaultStage {
         if let next, next.front == front, next.page == page { return }
         // A second tap came before the first thing opened: only the last one opens.
         if let next, next.front != front { fronts.removeAll { $0 == next.front } }
+        if let other = next?.page, other != page { pages.removeAll { $0 == other } }
         next = (front, page)
         var isMade = true
         if !fronts.contains(front) {
