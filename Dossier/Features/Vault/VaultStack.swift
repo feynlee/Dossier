@@ -45,6 +45,7 @@ struct VaultStack: View {
                 CardInStack(
                     card: card, index: index, folded: stack.folded, isCovered: stack.isCovered(index), place: place(card: index, in: stack, front: front),
                     role: role(card: index, in: stack, front: front), isLast: stack.frontCard == index && !isSearching && drag.item == nil,
+                    showsDetails: !isSearching && (stack.frontCard == index || drag.slot(of: index, count: library.cards.count) == library.cards.count - 1),
                     isAside: front != nil && front != .card(index), delay: delay(index, from: order), metrics: metrics, stage: stage, actions: actions, drag: drag,
                     onUnfold: { unfold(true) }
                 )

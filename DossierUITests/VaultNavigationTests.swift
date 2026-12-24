@@ -160,7 +160,13 @@ final class VaultNavigationTests: XCTestCase {
         app.launch()
         XCTAssertTrue(folders.firstMatch.waitForExistence(timeout: 15))
         XCTAssertEqual(order(), expected, "The new order wasn't kept")
-        name.press(forDuration: 0.6, thenDragTo: name.withOffset(CGVector(dx: 0, dy: 62)), withVelocity: .slow, thenHoldForDuration: 0.3)
+
+        // Back as it was, for the other tests.
+        let other = app.buttons[before[1]].coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 30))
+        other.press(forDuration: 0.6, thenDragTo: other.withOffset(CGVector(dx: 0, dy: 62)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let back = Date().addingTimeInterval(4)
+        while Date() < back, order() != before { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertEqual(order(), before)
     }
 
     func testDraggingACardReordersTheDeck() {

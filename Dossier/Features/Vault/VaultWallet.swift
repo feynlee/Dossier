@@ -194,6 +194,8 @@ struct WalletCard: View {
             // Behind the papers of the first folder in a search, when only the top row shows.
             .padding(.top, 12)
             .opacity(showsDetails ? 1 : 0)
+            // At once when you lift the card, and slowly when the next one comes over it.
+            .transaction(value: showsDetails) { if showsDetails { $0.animation = nil } }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
