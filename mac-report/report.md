@@ -1,5 +1,32 @@
 # Report from the Mac
 
+## Two stacks, drag to reorder, Vault first (23 December 2026, app code `a2f6655`)
+
+Simulator: iPhone 17, iOS 27. Sample data only. Based on `main` (`6a5a88c`).
+
+**Causes**
+
+1. *A card stays at the top behind the open one.* The page of a card stays for 2 to 3 seconds after the card is back, because its animation ends slowly. If you opened another card in that time, the copy of the first card on that page did not go down. Now that page goes when the other card starts to move (`VaultStage.arrive`).
+2. *Text shows on other cards.* The page of a card lies over the cards that were above it, and its text came in on them while they fell. Now the page shows only above the top edge of the falling stack (`AboveTheOthers`). There is no longer delay.
+3. *Half pictures between the cards.* Each card left at another time. Now all leave together, and a card shows its lower part only when nothing lies on it.
+
+**Tests**
+
+| What | Result |
+|---|---|
+| Unit tests | 540 passed, 0 failed |
+| UI tests, one full run without the speed tests, before the last small fix | 28 passed, 1 failed (`testPullingDownOnTheFoldersOpensSearch`) |
+| That test again, 5 times | 5 of 5 passed. In the failed run the Vault moved, but not far enough. Probably the Mac was slow; not proved. |
+| Both drag tests after the last fix | passed |
+
+Looked at frame by frame: opening and closing in a folded and an unfolded deck (light), a short deck (light and dark), a half pull, and quick taps from card to card.
+
+**Not checked**: a real finger on the iPhone, haptics, VoiceOver Move up and Move down by voice, very large text with the new gap, Reduce Motion, sideways, and launch speed with the Vault as the first tab. The folded deck was not filmed in dark while a card opens.
+
+**To know**: in a search, the first folder still lies on the last card, so that more fits above the keyboard. "Other" stays the last folder, as in Settings.
+
+Pictures: `stacks-closed.jpg`, `stacks-card-open.jpg`, `stacks-opening-frames.jpg`, `stacks-card-drag.jpg`, `stacks-folder-drag.jpg`.
+
 ## Paid unlock, folded deck and 35 bug fixes (22 December 2026, app code `5b3fdb7`)
 
 Simulator: iPhone 17, iOS 27. Sample data only.
