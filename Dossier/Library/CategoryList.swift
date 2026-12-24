@@ -180,6 +180,19 @@ nonisolated struct CategoryList: Codable, Equatable, Sendable {
         self = normalized()
     }
 
+    /// Whether you can move this category: it's in the list, and it isn't Other, which stays last.
+    func canMove(_ name: String) -> Bool { resolve(name).map { $0 != Self.other } ?? false }
+
+    /// Puts these categories in this order, as you moved their folders. They share the places they had, so a category
+    /// that isn't among them keeps its own.
+    mutating func reorder(_ names: [String]) {
+        var seen = Set<String>()
+        let moved = names.compactMap { canMove($0) ? resolve($0) : nil }.filter { seen.insert($0).inserted }
+        let places = categories.indices.filter { seen.contains(categories[$0].name) }
+        let items = moved.compactMap { name in categories.first { $0.name == name } }
+        for (place, item) in zip(places, items) { categories[place] = item }
+    }
+
     /// Saves a rule in your words as one of your "What goes here" lines, first on the category's page. The
     /// on-device model follows your lines before its own. Nothing when the text is blank or already there.
     mutating func addRule(_ text: String, to name: String) {

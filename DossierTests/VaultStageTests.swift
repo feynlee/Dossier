@@ -103,6 +103,20 @@ struct VaultStageTests {
         #expect(stage.page == paper && stage.pages == [paper])
     }
 
+    @Test func aCardThatWentBackGoesDownWithTheOthers() throws {
+        let window = try showWhatMoves { [stage] in CGSize(width: 0, height: stage.isOpen ? 100 : 0) }
+        defer { window.isHidden = true }
+        let first = VaultStage.Front.card(add("a", .passport, in: "Identity").persistentModelID)
+        let second = VaultStage.Front.card(add("b", .visa, in: "Immigration").persistentModelID)
+        open(first)
+        stage.back()
+        #expect(stage.fronts == [first], "Its page draws it on its way back")
+        stage.open(second)
+        #expect(stage.fronts == [first, second], "Until the other one moves")
+        stage.arrive()
+        #expect(stage.fronts == [second], "Else it would stay at the top, behind the one that opens")
+    }
+
     @Test func onlyTheLastOfTwoPapersGetsAPage() {
         let first = add("a", .passport, in: "Identity").persistentModelID, second = add("b", .passport, in: "Identity").persistentModelID
         open(identity)

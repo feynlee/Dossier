@@ -137,4 +137,14 @@ struct CategoryListTests {
         #expect(list.rules.isEmpty)
         #expect(!list.promptText.contains("owner's rules"))
     }
+
+    @Test func foldersThatYouMoveKeepTheOthersInPlace() {
+        var list = CategoryList(categories: ["Identity", "Pets", "Health", "Money", "Other"].map { CategoryDefinition(name: $0) })
+        // "Pets" has no documents, so it has no folder in the Vault.
+        list.reorder(["Money", "Identity", "Health", "Other"])
+        #expect(list.names == ["Money", "Pets", "Identity", "Health", "Other"])
+        list.reorder(["Other", "Unknown", "Health", "Money"])
+        #expect(list.names == ["Health", "Pets", "Identity", "Money", "Other"], "Other stays last, and a name that isn't in the list does nothing")
+        #expect(!list.canMove("Other") && !list.canMove("Unknown") && list.canMove("health"))
+    }
 }

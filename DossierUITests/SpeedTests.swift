@@ -90,7 +90,7 @@ final class SpeedTests: XCTestCase {
 
     private func launch() {
         app.launch()
-        XCTAssertTrue(app.navigationBars["Personal"].waitForExistence(timeout: 60), "Personal didn't open first")
+        XCTAssertTrue(app.navigationBars["Vault"].waitForExistence(timeout: 60), "The Vault didn't open first")
     }
 
     private func openVault() {
