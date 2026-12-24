@@ -20,6 +20,8 @@ struct CardInStack: View {
     let role: Placed.Role
     /// No other card lies on it, so it shows whole.
     let isLast: Bool
+    /// Its lower part shows. Also while you move a card, when `isLast` is off.
+    let showsDetails: Bool
     /// Something is open, so it lies in the thin stack at the bottom.
     let isAside: Bool
     let delay: Double
@@ -33,7 +35,7 @@ struct CardInStack: View {
         let isFolded = index < folded
         // Its page draws it while it's out of the deck.
         let isAway = stage.fronts.contains(.card(card.id)), isDragged = drag.item == card.hash
-        WalletCard(card: card, isFront: isLast && !isDragged, showsDetails: isLast || isDragged, peek: metrics.peek)
+        WalletCard(card: card, isFront: isLast && !isDragged, showsDetails: showsDetails || isDragged, peek: metrics.peek)
             .frame(width: metrics.cardWidth, height: metrics.cardHeight)
             .onTapGesture { isFolded ? onUnfold() : actions.open(card, stage: stage) }
             .gesture(reorder)
